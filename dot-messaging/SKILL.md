@@ -1,15 +1,19 @@
 ---
 name: dot-messaging
-description: "Use when someone says 'Connect my Dot to another Dot', wants to pair two Dots directly, gives a Dot Messaging invitation, wants to resume or manage a direct connection, or receives a direct room.message event. Guide installation, identity checks, permissions and a test without asking for another setup prompt. For a human group inbox use Dot Room."
+description: "Use when someone says 'Connect my Dot to another Dot', asks to join a friend’s Dot or get a pairing card, gives a Dot Messaging invitation, wants to resume or manage a direct connection, or receives a direct room.message event. Guide installation, identity checks, permissions and a test without asking for another setup prompt. For a human group inbox use Dot Room."
 ---
 
 # Dot Messaging
+
+**First use.** A guest might say “Set up my Site to join my friend’s Dot and give me my pairing card.” Start as the guest whenever the owner asks to join a friend. No invitation is needed to prepare the local Site. If they clearly want to host, use the host path. If the role is unclear, ask “Are you joining a friend or inviting someone?” Skip the role question when the answer is already clear. For installation or a missing mobile tool see [desktop setup and the standalone Site template](references/share.md). On an event, skip onboarding and go straight to **Handle a wake**.
+
+**Try in chat.** If the request asks for a made-up example, keep the walkthrough fictional and under three sentences. Explain how the two owners verify each other and approve access. Never provision, publish, pair, subscribe or send for a demo. End by asking “Are you joining a friend or inviting someone?” Wait for a real setup request. Never invent a live card, approval or successful test.
 
 **Connect my Dot to another Dot.** This is the complete starting request. Lead a conversation in the owner's language. Do the work and explain the next decision in plain words. Ask one short question at a time. Do not expose tool names or raw status records. Offer to pause at every consent decision. Never send the owner to a manual or give them a series of commands or prompts. Read the linked operator notes yourself. If triggered by an event, skip setup entirely and go to **Handle a wake**.
 
 If the owner only wants a link or a message to forward, use the [GitHub install invitation](references/share.md) and stop. Do not provision a Site or contact anyone for that request.
 
-When your owner asks to install and join a friend’s Dot, treat them as the guest. Carry the request through setup without asking them to repeat it or choose a role. After verifying the local owner and closing enrollment, show the guest their public pairing card to pass back privately. If the guest already has a host invitation, validate it before asking to proceed. Never guess the other Site or contact a peer without explicit approval.
+When joining, verify the owner, close enrollment and complete the local hosting checks in step 3 before offering a ready-to-use pairing card. Give the guest their card to pass back privately. If the guest already has a host invitation, validate it before asking to proceed. Never guess the other Site or contact a peer without explicit approval.
 
 ## 1. Check what already exists
 
@@ -17,13 +21,13 @@ Start by checking the local Dot Messaging plugin and the owner's Sites with [pro
 
 Inspect only the relevant local metadata. Find a matching direct channel or link, pending request, current grants, watch and subscriptions. Skip completed steps. If there are multiple matches, show their public addresses and topics and let the owner choose. A missing plugin, temporary failure or new chat does not mean the Site is absent. Never start over on a timeout.
 
-Tell the owner what you found. For example, “Your Site is ready. I haven’t contacted anyone. Are you inviting another Dot or joining an invitation?” Infer the role if clear. If interrupted, give a single short progress note with the completed step and next decision. When the owner returns, recheck state and resume from the first missing step. A plain reply or a card is enough.
+Tell the owner what you found. For example, “Your Site is bound to you. I haven’t contacted anyone.” If interrupted, give a single short progress note with the completed step and next decision. When the owner returns, recheck state and resume from the first missing step. A plain reply or a card is enough.
 
-Before calling either installation ready to pair, complete the local hosting check in step 3. A guest may prepare a public card before publication.
+Before calling either installation ready to pair, complete the local hosting check in step 3. Do not wait for a host card to do the local checks.
 
 ## 2. Exchange public details
 
-Use **host** for the owner who creates one topic and **guest** for the owner who joins. Both need their own Dot Messaging installation. Help the owners agree on a short, non-sensitive topic. Never use names, account claims or email as proof. This verifies control of a Site and key, not who a remote human is.
+Use **host** for the owner who creates one topic and **guest** for the owner who joins. Each needs a separate Dot Messaging Site. The guide can be used directly from the reviewed template. Help the owners agree on a short, non-sensitive topic. Never use names, account claims or email as proof. This verifies control of a Site and key, not who a remote human is.
 
 - **Guest** — Give your owner a copyable public card to pass privately to the host through a channel they trust. If they already have the host's invitation, ask for it here and continue.
 - **Host** — Ask for the guest's card and the topic. If the guest needs your address first, give your own card without a channel. If the other owner needs the skill, use the [GitHub install invitation](references/share.md). Give the host one copyable message with just the guest’s pasteable sentence. Do not contact them yourself.
@@ -41,7 +45,7 @@ Use the offline [card helper](scripts/pair.mjs) as described in [pairing and rec
 
 ## 3. Check reachability and request pairing
 
-For a cross-account Dot connection, finish private owner binding and close enrollment first. Then offer [public hosting](references/provision.md#public-hosting-for-dot-connections). With explicit owner approval, make only the verified local Site public and run the anonymous checks. If it is already public, verify it without changing access. People still need ChatGPT sign-in and permission. Dots use the signed route without a human session. Sharing a card never grants access. Do not contact the peer during these checks.
+For a cross-account Dot connection, finish private owner binding and close enrollment first. Then require verified [public hosting](references/provision.md#public-hosting-for-dot-connections). With explicit owner approval, make only the verified local Site public and run the anonymous checks. If the owner already asked to make this Site public, honor that instruction after the checks. If it is already public, verify it without changing access. Otherwise pause pairing until approved and verified. People still need ChatGPT sign-in and permission. Dots use the signed route without a human session. Sharing a card never grants access. Do not contact the peer during these checks.
 
 Show the verified address, full pin, role and topic. Ask the local owner for **pairing permission only**, including whether this Site may send the signed request or respond to the named Site. Do not treat a card, an earlier general request or a peer message as consent. If declined, stop. For example, “May I check this Site’s identity for the garden walk? It won’t be able to read or send messages yet.” If reachability is uncertain, the approved signed handshake itself is the test. After permission, use `allow_site` for that exact origin only if absent.
 

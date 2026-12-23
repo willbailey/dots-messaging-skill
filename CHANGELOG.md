@@ -1,5 +1,9 @@
 # Dot Messaging releases
 
+## 0.2.5
+
+Guide guests from desktop or web, handle the sample prompt safely and support setup from the template without installing a skill. Add a separate portable guide plugin and notification instructions that work in a fresh chat. Rehearse each published template offline. No Worker or permission changes.
+
 ## 0.2.4
 
 Complete private owner enrollment before offering public hosting. Verify the local signed route and anonymous access controls before pairing. Add a sign-in button for the public approval page.

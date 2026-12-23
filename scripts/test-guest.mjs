@@ -1,0 +1,82 @@
+// Rehearse an unpacked release with synthetic Sites identities and no installer.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+
+assert.equal(process.argv.length, 3, "Usage: node scripts/test-guest.mjs EXTRACTED_SKILL");
+const skill = resolve(process.argv[2]);
+const read = (dir, file) => readFileSync(join(dir, file), "utf8");
+const load = (dir, file) => import(pathToFileURL(join(dir, file)).href);
+const name = JSON.parse(readFileSync(new URL("../package.json", import.meta.url))).name;
+assert.ok(read(skill, "SKILL.md").split(/\r?\n/).includes("name: " + name));
+const project = "appgprj_guestrehearsal01";
+const root = realpathSync(mkdtempSync(join(tmpdir(), "guest-build-")));
+globalThis.fetch = () => assert.fail("Unexpected external request");
+
+function build(mode) {
+  const dest = join(root, mode);
+  const args = ["scripts/bootstrap.mjs", dest, project];
+  if (mode === "starter") {
+    mkdirSync(join(dest, ".openai"), { recursive: true });
+    writeFileSync(join(dest, ".openai/hosting.json"), JSON.stringify({ project_id: project }));
+    writeFileSync(join(dest, "package.json"), '{"name":"sites-worker-esm-starter"}');
+    args.push("--starter");
+  }
+  execFileSync(process.execPath, args, { cwd: skill, env: { HOME: root }, stdio: "inherit" });
+  const manifest = JSON.parse(read(dest, "dist/.openai/hosting.json"));
+  assert.equal(manifest.project_id, project);
+  assert.equal(manifest.d1, "DB");
+  assert.ok(manifest.capabilities.includes("mcp") && !manifest.static);
+  const migration = "drizzle/0000_room.sql";
+  assert.equal(read(dest, "dist/" + migration), read(dest, migration));
+  return dest;
+}
+
+async function rehearse(dest) {
+  const { default: worker } = await load(dest, "dist/server/index.js");
+  const { database } = await load(dest, "scripts/local-db.mjs");
+  const { checkPublic } = await load(skill, "scripts/check-public.mjs");
+  const origin = "https://guest.synthetic.chatgpt.site";
+  const env = {
+    ROOM_ORIGIN: origin, ROOM_SETUP: "private-enroll", DB: database(),
+    ROOM_SEAL: Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64"),
+  };
+  const send = (url, init) => worker.fetch(new Request(url, init), env);
+  const api = (op, user = "synthetic-owner") => send(origin + "/api", {
+    method: "POST", body: JSON.stringify({ op }),
+    headers: { origin, "content-type": "application/json", "oai-authenticated-user-id": user },
+  });
+
+  try {
+    assert.equal((await (await api("session")).json()).canEnroll, true);
+    const { fingerprint } = await (await api("enroll")).json();
+    assert.match(fingerprint, /^[a-f0-9]{64}$/);
+    delete env.ROOM_SETUP;
+    const session = await (await api("session")).json();
+    assert.ok(session.enrolled && session.owner && !session.canEnroll);
+    assert.equal((await api("enroll", "synthetic-visitor")).status, 403);
+    const status = await (await api("room_status")).json();
+    assert.equal(status.origin, origin);
+    assert.equal(status.fingerprint, fingerprint);
+    await checkPublic(origin, send);
+    if (name === "dot-messaging") {
+      const { card, parseCard } = await load(skill, "scripts/pair.mjs");
+      assert.deepEqual(parseCard(card(status)), { origin, fingerprint });
+    }
+  } finally {
+    env.DB.sql.close();
+  }
+}
+
+try {
+  const fresh = build("fresh");
+  const starter = build("starter");
+  assert.equal(read(fresh, "dist/server/index.js"), read(starter, "dist/server/index.js"));
+  await rehearse(fresh);
+  console.log(name + " passed offline guest setup. No deployment, pairing or wake attempted.");
+} finally {
+  rmSync(root, { recursive: true, force: true });
+}

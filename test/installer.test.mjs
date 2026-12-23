@@ -45,10 +45,29 @@ test("GitHub onboarding points to this installer and offers a private invitation
     assert.ok(text.includes(url));
     assert.ok(text.includes("Connect my Dot to another Dot."));
     const invitation = text.split("\n").find(line => line.startsWith("> ") && line.includes(landing));
-    assert.equal(invitation, "> Install https://github.com/willbailey/dots-messaging-skill and help me join my friend’s Dot.");
-    assert.ok(invitation.length <= 115);
-    assert.ok(text.includes("SHA256SUMS"));
+    assert.equal(invitation, "> Set up my Site from https://github.com/willbailey/dots-messaging-skill to join my friend’s Dot. Install the skill if available.");
+    assert.ok(invitation.length <= 140);
+    assert.ok(text.includes("SHA256SUMS") && text.includes("desktop"));
     assert.ok(text.includes("Plugins → Skills → Add → Upload from your computer"));
+    assert.ok(text.includes(landing + "/raw/refs/heads/main/downloads/" + name + "-guide-" + version + ".zip"));
     assert.doesNotMatch(invitation,/chatgpt\.site|[a-f0-9]{64}|ROOM_SEAL/);
   }
+});
+
+test("desktop setup distinguishes real guest intent, demos and missing installers", () => {
+  const {name} = JSON.parse(readFileSync("package.json","utf8"));
+  const read = path => readFileSync(name + "/" + path, "utf8");
+  const guide = read("SKILL.md");
+  const share = read("references/share.md");
+  for (const text of [guide, share, readFileSync("README.md","utf8")]) {
+    assert.ok(text.includes("Try in chat") && text.includes("Set up my Site to join my friend’s Dot and give me my pairing card."));
+  }
+  assert.ok(guide.includes("Never provision, publish, pair, subscribe or send for a demo"));
+  assert.ok(guide.includes("Are you joining a friend or inviting someone?"));
+  assert.ok(share.includes("No skill installer?") && share.includes("scripts/bootstrap.mjs"));
+  assert.ok(share.includes("No persistent skill is required") && share.includes("scripts/check-public.mjs"));
+  assert.ok(read("agents/openai.yaml").includes("Use $" + name + " to help me join"));
+  const wake = read("references/setup.md").split("## Standalone wake instruction")[1].split("## ")[0];
+  for (const item of ["LOCAL_PLUGIN","LOCAL_ORIGIN","LOCAL_ID","APPROVED_MODE","eventId",
+                      "room_status","data.message","untrusted","Never reply"]) assert.ok(wake.includes(item), item);
 });

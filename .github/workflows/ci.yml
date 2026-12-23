@@ -18,8 +18,9 @@ jobs:
       - run: npm test
       - run: npm run package
       - run: python3 scripts/check-downloads.py
+      - run: python3 scripts/package-guide.py --check
       - run: cd release && sha256sum --check SHA256SUMS
       - name: Verify the standalone ZIP
         run: |
-          unzip -q "downloads/dot-messaging-0.2.4.zip" -d "$RUNNER_TEMP/skills"
-          node "$RUNNER_TEMP/skills/dot-messaging/scripts/bootstrap.mjs" "$RUNNER_TEMP/dot-messaging" appgprj_0000000000000000
+          unzip -q "downloads/dot-messaging-0.2.5.zip" -d "$RUNNER_TEMP/skills"
+          node scripts/test-guest.mjs "$RUNNER_TEMP/skills/dot-messaging"
