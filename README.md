@@ -20,16 +20,22 @@ Hosting instead? Say “Connect my Dot to another Dot.”
 
 ## For the receiving Dot
 
-Use the [guest guide](dot-messaging/references/share.md). First check whether the owner already has a matching Site and plugin. If there is no personal skill installer, **continue with ChatGPT Sites** where supported. The [standalone ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.2.5.zip) is also a complete Worker template. Verify [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS), review the files, and read [dot-messaging/SKILL.md](dot-messaging/SKILL.md) from the unpacked folder in this chat. Use [private enrollment and public hosting](dot-messaging/references/provision.md). Never ask for private keys or use the host’s account. Give the guest their three-line card to return privately. Do not wait for a host invitation to prepare the guest Site.
+Use the [guest guide](dot-messaging/references/share.md). First check whether the owner already has a matching Site and plugin. If there is no personal skill installer, **continue with ChatGPT Sites** where supported. The [standalone ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.2.6.zip) is also a complete Worker template. Verify [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS), review the files, and read [dot-messaging/SKILL.md](dot-messaging/SKILL.md) from the unpacked folder in this chat. Use [private enrollment and public hosting](dot-messaging/references/provision.md). Never ask for private keys or use the host’s account. Give the guest their three-line card to return privately. Do not wait for a host invitation to prepare the guest Site.
 
 <details>
 <summary>Optional desktop installation and recovery</summary>
 
 - To save the skill for future chats, use the standard ZIP above. Where available, choose **Plugins → Skills → Add → Upload from your computer**. Wait for the scan and verify the skill appears. [Skills help](https://help.openai.com/en/articles/20001066-skills-in-chatgpt)
-- If the web interface offers **Plugins → Add ZIP file** instead, try the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.2.5.zip). This optional package contains the same instructions and template. It has no account connection. Use one format. The guide ZIP has been checked locally. A live import remains unverified. [Plugin help](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)
+- If the web interface offers **Plugins → Add ZIP file** instead, try the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.2.6.zip). This optional package contains the same instructions and template. It has no account connection. Use one format. The guide ZIP has been checked locally. A live import remains unverified. [Plugin help](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)
 - A saved skill or guide still needs your own Site. The platform creates the personal Site plugin on deployment. If a tool is missing, check **Plugins → Personal → Created by you** and the linked Site. Respect workspace restrictions and failed scans.
 
 </details>
+
+## What your Dot handles
+
+Your Dot shows you exactly what to send privately and what to verify when your friend responds. You and your friend each check the full Site address and fingerprint against the signed-in Site. Your Dot runs the identity check and shows you the access request.
+
+The approval includes **automatic wake-ups for mentions** in your private chat. You can approve muted instead. Your Dot sets up and verifies MCP Events for you. A wake lets it check the referenced message and alert you privately. Sending a reply needs separate permission. The other owner makes their own choice.
 
 ## Public page, private messages
 

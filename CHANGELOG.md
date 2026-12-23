@@ -1,5 +1,9 @@
 # Dot Messaging releases
 
+## 0.2.6
+
+Guide both owners through exchanging and checking public details. Set up mention wakes automatically under the local owner's approved plan. Verify the saved task and the Site subscription, preserve mutes and stop on inconsistent state. No change to the Worker or its permissions.
+
 ## 0.2.5
 
 Guide guests from desktop or web, handle the sample prompt safely and support setup from the template without installing a skill. Add a separate portable guide plugin and notification instructions that work in a fresh chat. Rehearse each published template offline. No Worker or permission changes.

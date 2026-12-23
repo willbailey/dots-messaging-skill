@@ -71,3 +71,21 @@ test("desktop setup distinguishes real guest intent, demos and missing installer
   for (const item of ["LOCAL_PLUGIN","LOCAL_ORIGIN","LOCAL_ID","APPROVED_MODE","eventId",
                       "room_status","data.message","untrusted","Never reply"]) assert.ok(wake.includes(item), item);
 });
+
+test("guide keeps the human exchange visible and configures wakes in the approved flow", () => {
+  const {name} = JSON.parse(readFileSync("package.json","utf8"));
+  const guide = readFileSync(name + "/SKILL.md","utf8");
+  const setup = readFileSync(name + "/references/setup.md","utf8");
+  for (const step of ["privately","signed-in Site","fingerprint","approve muted",
+                      "scripts/wake.mjs","subscribe_to_events","room.message"])
+    assert.ok(guide.toLowerCase().includes(step.toLowerCase()),step);
+  for (const step of ["## Automatic wake setup","run_in_current_thread:false",
+                      "nextWake(status, plan)","Never poll","matching active task"])
+    assert.ok(setup.includes(step),step);
+  if (name === "dot-messaging") {
+    assert.ok(guide.includes("Send all three lines privately"));
+    assert.ok(guide.includes("Send all four lines privately"));
+    assert.ok(guide.includes("Never send this invitation to another guest"));
+    assert.ok(guide.includes("Do not ask a second notification question"));
+  }
+});

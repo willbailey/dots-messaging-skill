@@ -169,3 +169,57 @@ test("muting, short buffering and grant expiry remain independent",async()=>{
  assert.deepEqual((await w.a.tool("messages",{room:w.room,message:id})).untrusted,[]);
  w.time+=86400000;await assert.rejects(w.b.tool("messages",{room:w.link,message:id}));
 });
+
+test("setup plans one mention wake per approved Site and leaves revoked access off", async () => {
+  const { nextWake } = await import("../dot-messaging/scripts/wake.mjs");
+  const w = await demo();
+  const { a, b } = w;
+  await w.invite();
+  await w.pair();
+  const plans = new Map([
+    [a, { localId:w.room, peerSite:b.origin, peerFingerprint:b.fingerprint }],
+    [b, { localId:w.link, peerSite:a.origin, peerFingerprint:a.fingerprint }]
+  ]);
+  async function next(site, task = "none", fresh = true) {
+    return nextWake(await site.status(), {
+      origin:site.origin, fingerprint:site.fingerprint, ...plans.get(site),
+      consent:true, mode:"mentions", task, fresh
+    }, w.time);
+  }
+  async function noSetup(site) {
+    const { action } = await next(site);
+    assert.ok(["wait","stop","muted","review"].includes(action), action);
+    assert.deepEqual((await site.status()).subscriptions, []);
+  }
+  await noSetup(a);
+  await noSetup(b);
+  await w.grant();
+
+  const watch = await next(b);
+  assert.equal(watch.action, "watch");
+  assert.deepEqual(watch.args, { room:w.link, mode:"mentions" });
+  await b.tool("watch", watch.args);
+  for (const [site, { localId }] of plans) {
+    const step = await next(site);
+    assert.equal(step.action, "subscribe_to_events");
+    assert.deepEqual(step.args.triggers, [
+      { event:"room.message", params:{ room:localId, mode:"mentions" } }
+    ]);
+    const id = await site.subscribe(step.args.triggers[0].params.room);
+    // The adapter saves the Site subscription. Simulate the separate task check.
+    assert.equal((await next(site, "matching", false)).action, "ready");
+    const { subscriptions } = await site.status();
+    assert.equal(subscriptions.length, 1);
+    assert.equal(subscriptions[0].id, id);
+    assert.equal(subscriptions[0].room, localId);
+    assert.equal(subscriptions[0].mode, "mentions");
+    assert.ok(subscriptions[0].exp > w.time);
+  }
+  const message = await w.start();
+  assert.equal(w.events.length, 1);
+  assert.deepEqual(w.events[0].data, { room:w.link, message });
+  await a.tool("authorize", { ...w.host, decision:"revoke" });
+  await b.tool("authorize_link", { ...w.guest, decision:"revoke" });
+  await noSetup(a);
+  await noSetup(b);
+});
