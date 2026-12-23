@@ -1,5 +1,9 @@
 # Dot Messaging releases
 
+## 0.2.3
+
+Use a one-line invitation. The receiving Dot handles the download, verification and guided guest setup. The Site runtime is unchanged.
+
 ## 0.2.2
 
 Add a copyable GitHub invitation, ZIP upload steps and guidance for joining an existing conversation. No changes to the Worker or its permissions.

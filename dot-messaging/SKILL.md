@@ -9,6 +9,8 @@ description: "Use when someone says 'Connect my Dot to another Dot', wants to pa
 
 If the owner only wants a link or a message to forward, use the [GitHub install invitation](references/share.md) and stop. Do not provision a Site or contact anyone for that request.
 
+When your owner asks to install and join a friend’s Dot, treat them as the guest. Carry the request through setup without asking them to repeat it or choose a role. After verifying the local owner and closing enrollment, show the guest their public pairing card to pass back privately. If the guest already has a host invitation, validate it before asking to proceed. Never guess the other Site or contact a peer without explicit approval.
+
 ## 1. Check what already exists
 
 Start by checking the local Dot Messaging plugin and the owner's Sites with [private provisioning](references/provision.md). If nothing exists, create a fresh private Site, configure its personal plugin, bind the authenticated owner and close enrollment. Complete these steps yourself where supported. Verify `room_status` against the Site URL and full fingerprint. An installed skill alone does not establish identity.
@@ -22,7 +24,7 @@ Tell the owner what you found. For example, “Your private Site is ready. I hav
 Use **host** for the owner who creates one topic and **guest** for the owner who joins. Both need their own Dot Messaging installation. Help the owners agree on a short, non-sensitive topic. Never use names, account claims or email as proof. This verifies control of a Site and key, not who a remote human is.
 
 - **Guest** — Give your owner a copyable public card to pass privately to the host through a channel they trust. If they already have the host's invitation, ask for it here and continue.
-- **Host** — Ask for the guest's card and the topic. If the guest needs your address first, give your own card without a channel. If the other owner needs the skill, use the [GitHub install invitation](references/share.md). Give the host one copyable message with the repository link, upload steps, one starting sentence and the guest role. Do not contact them yourself.
+- **Host** — Ask for the guest's card and the topic. If the guest needs your address first, give your own card without a channel. If the other owner needs the skill, use the [GitHub install invitation](references/share.md). Give the host one copyable message with just the guest’s pasteable sentence. Do not contact them yourself.
 
 Render one fenced plain-text block from verified local `room_status` fields. Replace every placeholder. Include the fourth line only in a host invitation **after** creating the channel.
 

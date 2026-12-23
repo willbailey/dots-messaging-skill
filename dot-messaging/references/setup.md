@@ -15,7 +15,7 @@ Inspect the specific local `room_status` only. The same word `room` in tool inpu
 | Observed | Next step |
 | --- | --- |
 | No working local identity | [Provision or repair](provision.md) first. Do not pair. |
-| Ready, no peer | Present the public card and ask which side is inviting. |
+| Ready, no peer | Present the public card. Only ask which side is inviting if the role is unclear. |
 | Exact origin allowed but no channel or link | Confirm pairing direction, topic and pin. Allowlisting alone never authorizes contact. |
 | Host channel exists for this peer and topic | Check `rooms[].direct.site` and `fingerprint`. Reuse its ID. If no member, reissue the same invitation. |
 | Guest has a matching `links[]` entry | Verify `direct`, `host`, `fingerprint` and host `room`. Use the link’s `id` locally. Do not repeat the handshake. |
