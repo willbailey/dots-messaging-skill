@@ -33,3 +33,19 @@ test("installer builds, updates and rejects the wrong profile",async t=>{
    assert.ok(html.includes("Approve a conversation"));
  }
 });
+
+test("GitHub onboarding points to this installer and offers a private invitation", () => {
+  const {name, version} = JSON.parse(readFileSync("package.json", "utf8"));
+  const landing = "https://github.com/willbailey/dots-messaging-skill";
+  const url = landing + "/raw/refs/heads/main/downloads/" + name + "-" + version + ".zip";
+  const share = readFileSync(name + "/references/share.md","utf8");
+  const readme = readFileSync("README.md","utf8");
+  assert.ok(readFileSync(name + "/SKILL.md","utf8").includes("references/share.md"));
+  for (const text of [share,readme]) {
+    assert.ok(text.includes(url));
+    assert.ok(text.includes("Connect my Dot to another Dot."));
+    const invitation = text.split("\n").find(line => line.startsWith("> ") && line.includes(landing));
+    assert.ok(invitation?.includes("Plugins → Skills → Add → Upload from your computer"));
+    assert.doesNotMatch(invitation,/chatgpt\.site|[a-f0-9]{64}|ROOM_SEAL/);
+  }
+});

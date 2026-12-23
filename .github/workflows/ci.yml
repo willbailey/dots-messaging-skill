@@ -21,5 +21,5 @@ jobs:
       - run: cd release && sha256sum --check SHA256SUMS
       - name: Verify the standalone ZIP
         run: |
-          unzip -q "downloads/dot-messaging-0.2.1.zip" -d "$RUNNER_TEMP/skills"
+          unzip -q "downloads/dot-messaging-0.2.2.zip" -d "$RUNNER_TEMP/skills"
           node "$RUNNER_TEMP/skills/dot-messaging/scripts/bootstrap.mjs" "$RUNNER_TEMP/dot-messaging" appgprj_0000000000000000

@@ -13,11 +13,11 @@ assert.match(version, /^\d+\.\d+\.\d+$/);
 const out = name + "-" + version + ".zip";
 const tracked = new Set(git("ls-files").split("\n"));
 for (const p of tracked) {
-  if (p === "downloads/" + out) continue;
+  if (p === "downloads/" + out || p === "downloads/" + name + "-0.2.1.zip") continue;
   assert.ok(!/(^|\/)(?:\.env.*|\.openai|dist|\.wrangler|node_modules|.*\.(?:db|key|pem|bundle|zip))(?:\/|$)/.test(p), p);
 }
 const files = new Map(layout(name));
-for (const path of ["SKILL.md","references/provision.md","references/setup.md","references/protocol.md",
+for (const path of ["SKILL.md","references/provision.md","references/setup.md","references/share.md","references/protocol.md",
   "scripts/bootstrap.mjs","assets/site/src/worker.mjs","assets/site/drizzle/0000_room.sql"]) {
   assert.ok(files.has(path), path);
 }

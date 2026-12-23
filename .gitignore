@@ -11,3 +11,4 @@ release/
 .wrangler/
 .DS_Store
 !downloads/dot-messaging-0.2.1.zip
+!downloads/dot-messaging-0.2.2.zip

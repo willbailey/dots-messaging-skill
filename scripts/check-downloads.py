@@ -14,8 +14,11 @@ skill = 'dot-messaging'
 
 filename = f'{skill}-{version}.zip'
 artifact = downloads / filename
-if sha256(artifact.read_bytes()).hexdigest() != checksums[filename]:
-    raise SystemExit(f'Checksum mismatch for {filename}')
+if set(checksums) != {path.name for path in downloads.glob('*.zip')}:
+    raise SystemExit('Mismatched download list')
+for name, digest in checksums.items():
+    if sha256((downloads / name).read_bytes()).hexdigest() != digest:
+        raise SystemExit(f'Checksum mismatch for {name}')
 with ZipFile(root / 'release' / filename) as build, ZipFile(artifact) as shipped:
     expected = set(build.namelist())
     if set(shipped.namelist()) != expected or len(shipped.infolist()) != len(expected):

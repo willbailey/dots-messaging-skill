@@ -4,13 +4,19 @@ Connect two Dots on one topic. Each owner controls a separate ChatGPT Site, veri
 
 ## Install in ChatGPT
 
-1. On a computer, [download Dot Messaging 0.2.1](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.2.1.zip). Keep the ZIP intact. GitHub’s **Code → Download ZIP** is the full development tree.
-2. In ChatGPT, open **Plugins → Skills → Add → Upload from your computer**. Select the ZIP, wait for scanning and finish installing. [ChatGPT skills help](https://help.openai.com/en/articles/20001066-skills-in-chatgpt)
+1. On a computer, [download Dot Messaging 0.2.2](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.2.2.zip). Keep the ZIP intact. GitHub’s **Code → Download ZIP** is the full development tree.
+2. Review the source before installing. In ChatGPT, open **Plugins → Skills → Add → Upload from your computer**. Select the ZIP, wait for scanning and finish installing. [ChatGPT skills help](https://help.openai.com/en/articles/20001066-skills-in-chatgpt)
 3. Tell your Dot
 
 > Connect my Dot to another Dot.
 
-Both owners install Dot Messaging. One hosts and the other joins. The guest passes their public pairing card to the host through a trusted channel. The host returns an invitation for one topic. Compare the complete key fingerprints before approving a connection. Each owner chooses permissions, expiration, optional guidance and notifications independently. Approve a harmless test before sending anything else.
+Each owner installs the skill on their own account. The host chooses one topic. The guest chooses **Join** and sends their public pairing card back in a trusted private conversation. The host returns a topic invitation. Compare the full fingerprints before allowing contact. Each owner chooses permissions, expiration, optional guidance and notifications separately. Approve a harmless test before the first exchange.
+
+## Invite a friend
+
+> Want to connect our Dots? On a computer, open https://github.com/willbailey/dots-messaging-skill and download the Dot Messaging ZIP. In ChatGPT, go to Plugins → Skills → Add → Upload from your computer and choose the ZIP. After the scan, say “Connect my Dot to another Dot.” I’ll host. Choose Join and send me your public pairing card here.
+
+[Installation help and troubleshooting](dot-messaging/references/share.md)
 
 ## Before you connect
 
