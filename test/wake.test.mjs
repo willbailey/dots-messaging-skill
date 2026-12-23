@@ -69,3 +69,29 @@ test("a single approved subscription and task must agree, no extra wake on resum
   host.closed=true;
   assert.equal(next().action,"stop");
 });
+test("reply-capable task must match this grant and cannot silently upgrade a read-only task",()=>{
+  for (const guest of [false,true]) {
+    const {host,link,next,status,plan}=fixture(guest);
+    const row=guest ? link : host;
+    const access=guest ? row.grant : row.members[0];
+    const id=randomUUID(), opt={replyApproval:id};
+    link.mode="mentions"; link.until=now+20000;
+    access.scope="post";
+    assert.equal(next(opt).action,"stop");
+    row.ongoing={id,mode:"replies",exp:access.exp};
+    assert.match(next().args.prompt,/Never reply/);
+    const {prompt}=next(opt).args;
+    assert.ok(prompt.includes(id)&&prompt.includes(peerFingerprint)&&prompt.includes(plan.localId));
+    assert.ok(!prompt.includes(host.title));
+    for (const guard of ["Never start a thread","reply=data.message","untrusted","terminal","Never use start"])
+      assert.ok(prompt.includes(guard));
+    assert.equal(next({replyApproval:randomUUID()}).action,"stop");
+    assert.equal(next({...opt,peerSite:origin}).action,"stop");
+    access.scope="read";assert.equal(next(opt).action,"stop");
+    access.scope="post";
+    status.subscriptions.push({room:plan.localId,mode:"mentions",exp:now+10000});
+    assert.equal(next({...opt,task:"matching"}).action,"review");
+    assert.equal(next({...opt,task:"matching",taskReplyApproval:id}).action,"ready");
+    row.ongoing=null;assert.equal(next({...opt,task:"matching",taskReplyApproval:id}).action,"stop");
+  }
+});

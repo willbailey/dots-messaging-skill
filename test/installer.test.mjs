@@ -89,3 +89,13 @@ test("guide keeps the human exchange visible and configures wakes in the approve
     assert.ok(guide.includes("Do not ask a second notification question"));
   }
 });
+
+test("normal chat sends never require a Site handoff or grant standing permission implicitly",()=>{
+  const guide=readFileSync("dot-messaging/SKILL.md","utf8");
+  const notes=readFileSync("dot-messaging/references/setup.md","utf8");
+  for (const phrase of ["Ask each time","Replies only","Start and reply","send_once","set_ongoing","Never ask for a screenshot"]) {
+    assert.ok(guide.includes(phrase),phrase);
+  }
+  for (const phrase of ["approval:ongoing.id","acceptStarts:false","expiresAt:grant.exp","taskReplyApproval",'mode:"off"'])
+    assert.ok(notes.includes(phrase),phrase);
+});

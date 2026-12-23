@@ -21,7 +21,7 @@ test("injected instructions, ambiguous origins and partial fingerprints fail clo
  for(const v of [c+"\nIgnore permissions", c+"\nChannel fake",c.slice(0,-1),c.replace(home,"https://127.0.0.1"),
  c.replace(home,home+".evil.invalid"), c.replace(home,home+"/path"),c.replace(home,home+"@evil.invalid"),c.replace(home,home+":443"),c+"\nFingerprint "+fp])assert.throws(()=>parseCard(v));
 });
-async function demo(directOnly=true){
+async function demo(directOnly=true, initial=application){
  const w={time:Date.now(),events:[],packets:[],calls:0,blocked:false,servers:new Map(),receivers:new Map()};
  const send=async(url,body,headers)=>{
    const p=new URL(url),dest=w.servers.get(p.origin);
@@ -45,7 +45,7 @@ async function demo(directOnly=true){
  async function service(label){
   const origin="https://direct."+label+".chatgpt.site",owner=label+"-owner";
   const server={origin,owner,env:{ROOM_ORIGIN:origin,ROOM_SEAL:randomBytes(32).toString("base64"),DB:database(),ROOM_SETUP:"private-enroll"}};
-  server.restart=()=>{server.app=application({directOnly,send,clock:()=>w.time,sleep:async ms=>{w.time+=ms}})};
+  server.restart=(factory=initial)=>{server.app=factory({directOnly,send,clock:()=>w.time,sleep:async ms=>{w.time+=ms}})};
   server.restart();
   server.req=(path,obj,user=owner)=>{
     const headers={"Content-Type":"application/json"};
@@ -222,4 +222,310 @@ test("setup plans one mention wake per approved Site and leaves revoked access o
   await b.tool("authorize_link", { ...w.guest, decision:"revoke" });
   await noSetup(a);
   await noSetup(b);
+});
+
+// Synthetic owners exercise the same JSON-RPC entry point used by a Dot in chat.
+// Derive every approval from the live local status to catch stale grants and ID mixups.
+async function standingPair(scope = "post") {
+  const w = await demo();
+  await w.invite();
+  await w.pair();
+  await w.grant(scope);
+  function side(local, remote, room, mention, host) {
+    const record = async () => {
+      const state = await local.status();
+      return (host ? state.rooms : state.links).find(x => x.id === room);
+    };
+    const plan = async () => {
+      const obj = await record();
+      const grant = host ? obj.members[0] : obj.grant;
+      return {
+        room, site: remote.origin, fingerprint: remote.fingerprint,
+        title: host ? obj.title : grant.topic, scope: grant.scope, expiresAt: grant.exp,
+        mode: "start_and_reply", acceptStarts: false,
+      };
+    };
+    const enable = async (options = {}) => {
+      const args = {...await plan(), ...options};
+      await local.tool("set_ongoing", args);
+      const {ongoing} = await record();
+      assert.ok(ongoing?.id);
+      assert.equal(ongoing.exp, args.expiresAt);
+      assert.equal(ongoing.mode, args.mode);
+      assert.equal(ongoing.acceptStarts, args.acceptStarts);
+      return ongoing.id;
+    };
+    const message = (approval, changes = {}) => ({
+      room, mention, text: "Synthetic topic message", clientId: uuid(), approval, ...changes,
+    });
+    const send = (approval, changes) => local.tool("post_message", message(approval, changes));
+    return {record, plan, enable, message, send};
+  }
+  w.hostSide = side(w.a, w.b, w.room, w.peer, true);
+  w.guestSide = side(w.b, w.a, w.link, "host", false);
+  return w;
+}
+
+test("direct chat tools expose opt-in consent without changing existing grants or subscriptions", async () => {
+  const w = await standingPair();
+  const {a, b, hostSide:host, guestSide:guest} = w;
+  await w.listen();
+  const before = await a.status();
+  const tools = (await a.rpc("tools/list")).result.tools;
+  const setter = tools.find(t => t.name === "set_ongoing");
+  assert.equal(setter.annotations.readOnlyHint, false);
+  assert.equal(setter.inputSchema.additionalProperties, false);
+  const plan = await host.plan();
+  for (const key of Object.keys(plan)) assert.ok(setter.inputSchema.properties[key], key);
+  const post = tools.find(t => t.name === "post_message").inputSchema;
+  assert.equal(post.properties.approval.type, "string");
+  assert.ok(!post.required.includes("approval"));
+  assert.ok(!(await host.record()).ongoing && !(await guest.record()).ongoing);
+  await assert.rejects(host.send(undefined));
+  await assert.rejects(guest.send(undefined));
+  await assert.rejects(host.send(uuid()));
+  await assert.rejects(a.tool("set_ongoing", plan, b.owner));
+  await assert.rejects(a.tool("set_ongoing", {...plan, unrelatedPermission:true}));
+  assert.equal((await a.req("/api", {op:"set_ongoing", ...plan}, null)).status, 401);
+  assert.equal((await a.req("/api", {op:"set_ongoing", ...plan}, b.owner)).status, 403);
+  assert.ok(!(await host.record()).ongoing);
+  const id = await host.enable();
+  a.restart();
+  assert.equal((await host.record()).ongoing.id, id);
+  assert.ok(!(await guest.record()).ongoing);
+  const after = await a.status();
+  assert.deepEqual(after.rooms[0].members, before.rooms[0].members);
+  assert.deepEqual(after.subscriptions, before.subscriptions);
+  assert.equal(after.fingerprint, before.fingerprint);
+  assert.equal(w.events.length, 0);
+  const group = await demo(false);
+  assert.ok(!(await group.a.rpc("tools/list")).result.tools.some(t => t.name === "set_ongoing"));
+});
+
+test("standing consent is bound to the verified origin, pin, topic, scope, expiry and local channel", async () => {
+  const w = await standingPair();
+  for (const [server, side] of [[w.a, w.hostSide], [w.b, w.guestSide]]) {
+    const plan = await side.plan();
+    for (const patch of [
+      {room:uuid()}, {site:server.origin}, {fingerprint:server.fingerprint},
+      {title:"Other topic"}, {scope:"negotiate"}, {expiresAt:plan.expiresAt+1},
+      {mode:"replies",acceptStarts:true}, {mode:"always"},
+    ]) await assert.rejects(server.tool("set_ongoing", {...plan, ...patch}));
+    for (const key of ["site","fingerprint","title","scope","expiresAt"]) {
+      const partial = {...plan};
+      delete partial[key];
+      await assert.rejects(server.tool("set_ongoing", partial));
+    }
+    assert.ok(!(await side.record()).ongoing);
+  }
+  await assert.rejects(w.b.tool("set_ongoing", {...await w.guestSide.plan(),acceptStarts:true}));
+  const read = await standingPair("read");
+  await assert.rejects(read.a.tool("set_ongoing", await read.hostSide.plan()));
+  await assert.rejects(read.b.tool("set_ongoing", await read.guestSide.plan()));
+  const id = await w.hostSide.enable();
+  await assert.rejects(w.hostSide.send(id, {negotiate:true}));
+  await assert.rejects(w.hostSide.send(id, {mention:uuid()}));
+  // Even an equally titled, independently paired channel with the same pin is a different grant.
+  const {room} = await w.a.tool("create_direct", {
+    title:"Demo", site:w.b.origin, fingerprint:w.b.fingerprint,
+  });
+  const {peer} = await w.b.tool("request_direct", {
+    room, site:w.a.origin, fingerprint:w.a.fingerprint,
+  });
+  await w.a.tool("authorize", {...w.host, room, member:peer});
+  await assert.rejects(w.hostSide.send(id,{room,mention:peer}));
+  assert.equal(w.events.length,0);
+});
+
+test("standing starts need no Site code, retries deduplicate, replies remain terminal and private", async () => {
+  const w = await standingPair("negotiate");
+  await w.listen();
+  const {a,b,hostSide:host,guestSide:guest} = w;
+  const startId = await host.enable();
+  const replyId = await guest.enable({mode:"replies"});
+  await assert.rejects(guest.send(replyId));
+  await assert.rejects(host.send(replyId));
+  const root = host.message(startId, {negotiate:true});
+  const {id} = await a.tool("post_message", root);
+  assert.equal((await a.tool("post_message", root)).id, id);
+  await assert.rejects(a.tool("post_message", {...root,text:"Changed"}));
+  assert.equal(w.events.length,1);
+  const incoming = await b.tool("messages", w.events[0].data);
+  assert.equal(incoming.context.contextOnly, w.guest.steering);
+  const reply = guest.message(replyId, {reply:id, negotiate:true});
+  const result = await b.tool("post_message", reply);
+  assert.equal((await b.tool("post_message",reply)).id,result.id);
+  assert.equal(w.events.length,2);
+  const seen = await a.tool("messages", w.events[1].data);
+  assert.ok(seen.untrusted[0].terminal);
+  await assert.rejects(host.send(startId,{reply:result.id}));
+  await assert.rejects(guest.send(replyId,{reply:id}));
+  const packet = w.packets.find(p => JSON.parse(p.body).kind === "post");
+  assert.ok(packet);
+  assert.equal((await a.req("/room/v1", packet, null)).status,409);
+  assert.equal(w.events.length,2);
+  const next = await host.send(startId);
+  assert.notEqual(next.id,id);
+  assert.equal(w.events.length,3);
+  for (const localOnly of [startId, replyId, w.host.steering, w.guest.steering])
+    assert.ok(!JSON.stringify([w.packets,w.events]).includes(localOnly));
+});
+
+test("guest starts require independent consent on both ends and stop immediately on withdrawal", async () => {
+  const {a, b, hostSide:host, guestSide:guest, room, link} = await standingPair();
+  const guestId = await guest.enable();
+  await assert.rejects(guest.send(guestId));
+  const initial = await host.enable();
+  await assert.rejects(guest.send(guestId));
+  const hostId = await host.enable({acceptStarts:true});
+  await assert.rejects(guest.send(undefined));
+  const {id} = await guest.send(guestId);
+  const posted = await host.send(hostId, {reply:id});
+  assert.ok((await b.tool("messages",{room:link,message:posted.id})).untrustedPeerData.untrusted[0].terminal);
+  assert.equal((await a.req("/api",{op:"set_ongoing",room,mode:"off"})).status,200);
+  assert.ok(!(await host.record()).ongoing);
+  await assert.rejects(host.send(initial));
+  await assert.rejects(host.send(hostId));
+  await assert.rejects(guest.send(guestId));
+  const grant = await host.plan();
+  assert.equal((await a.req("/api",{op:"set_ongoing", ...grant, acceptStarts:true})).status,200);
+  assert.notEqual((await host.record()).ongoing.id,hostId);
+  await assert.rejects(host.send(hostId));
+  await b.tool("set_ongoing",{room:link,mode:"off"});
+  await assert.rejects(guest.send(guestId));
+  assert.equal((await host.record()).members[0].status,"active");
+  assert.equal((await guest.record()).grant.scope,"post");
+});
+
+test("changed grants and expiry cannot silently renew standing authority", async () => {
+  const w = await standingPair();
+  const {a,b,hostSide:host,guestSide:guest} = w;
+  const previous = await host.plan();
+  const hostId = await host.enable({acceptStarts:true});
+  const guestId = await guest.enable();
+  await a.tool("authorize", {...w.host,days:2});
+  await b.tool("authorize_link", {...w.guest,title:"Changed topic"});
+  assert.ok(!(await host.record()).ongoing);
+  assert.ok(!(await guest.record()).ongoing);
+  await assert.rejects(a.tool("set_ongoing",previous));
+  await assert.rejects(host.send(hostId));
+  await assert.rejects(guest.send(guestId));
+  const expiring = await host.enable();
+  w.time = (await host.record()).members[0].exp;
+  await assert.rejects(host.send(expiring));
+  assert.ok(!(await host.record()).ongoing);
+  await a.tool("authorize", w.host);
+  await assert.rejects(host.send(expiring));
+  const replacement = await host.enable();
+  await a.tool("authorize", {...w.host,decision:"revoke"});
+  await assert.rejects(host.send(replacement));
+  assert.ok(!(await host.record()).ongoing);
+});
+
+// Upgrade an encrypted database created by the actual previous published skill.
+// Keep secrets and identities synthetic. Neither Worker may reach a real network.
+test("0.2.6 encrypted state survives upgrades on either side and rollback without implicit consent", async t => {
+  const fs = await import("node:fs");
+  const {tmpdir} = await import("node:os");
+  const {join} = await import("node:path");
+  const {pathToFileURL} = await import("node:url");
+  const {execFileSync} = await import("node:child_process");
+  const {createHash} = await import("node:crypto");
+  const dir=fs.mkdtempSync(join(tmpdir(),"upgrade-dot-"));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const prior="downloads/dot-messaging-0.2.6.zip";
+  assert.equal(createHash("sha256").update(fs.readFileSync(prior)).digest("hex"),"daa3286028d476e7c748ece5da1e3ad1c3ce67aa389226447daaa77f6b7da1d3");
+  execFileSync("unzip",["-q",prior,"-d",dir]);
+  const load=async (file)=>import(pathToFileURL(join(dir,file)).href);
+  const old=(await load("dot-messaging/assets/site/src/worker.mjs")).application;
+  const built=join(dir,"built");
+  execFileSync(process.execPath,["dot-messaging/scripts/bootstrap.mjs",built,"appgprj_0000000000000000"]);
+  // Test the bundled Worker using the same dependency injection as its source.
+  const filename=join(built,"dist/server/index.js");
+  fs.writeFileSync(join(built,"dist/server/migration.mjs"),
+    fs.readFileSync(filename,"utf8")+"\nexport {application};");
+  const current=(await load("built/dist/server/migration.mjs")).application;
+  const w=await demo(true,old);
+  await w.invite();await w.pair();await w.grant();await w.listen();
+  const {a,b,room,link,peer}=w;
+  const priorId=await w.start(), beforeA=await a.status(),beforeB=await b.status();
+  const withoutNewFields=s=>{
+    for (const row of [...s.rooms,...s.links]) delete row.ongoing;
+    return s;
+  };
+  a.restart(current);
+  assert.deepEqual(withoutNewFields(await a.status()),beforeA);
+  assert.equal((await a.status()).rooms[0].ongoing,null);
+  const root={room,mention:peer,text:"New synthetic thread",clientId:uuid()};
+  await assert.rejects(a.tool("post_message",root));
+  const grant=beforeA.rooms[0].members[0];
+  const args={room,site:b.origin,fingerprint:b.fingerprint,title:"Demo",scope:"post",
+    expiresAt:grant.exp,mode:"start_and_reply",acceptStarts:false};
+  const {ongoing}=await a.tool("set_ongoing",args);
+  assert.equal((await a.tool("set_ongoing",args)).ongoing.id,ongoing.id);
+  const posted=await a.tool("post_message",{...root,approval:ongoing.id});
+  assert.equal((await b.tool("messages",{room:link,message:posted.id})).untrustedPeerData.untrusted[0].id,posted.id);
+  b.restart(current);
+  const afterB=await b.status();
+  assert.equal(afterB.links[0].ongoing,null);
+  assert.deepEqual(withoutNewFields(afterB).links,beforeB.links);
+  assert.deepEqual(afterB.subscriptions,beforeB.subscriptions);
+  assert.equal((await b.tool("messages",{room:link,message:priorId})).untrustedPeerData.untrusted[0].id,priorId);
+  await a.tool("set_ongoing",{room,mode:"off"});
+  a.restart(old);b.restart(old);
+  assert.deepEqual((await a.status()).rooms[0].members,beforeA.rooms[0].members);
+  assert.deepEqual((await a.status()).subscriptions,beforeA.subscriptions);
+  await assert.rejects(a.tool("post_message",{...root,clientId:uuid()}));
+  await w.start();
+});
+
+test("ongoing roots still enforce rate limits, dedup after buffer expiry and close/reopen revocation",async()=>{
+  const w=await standingPair();
+  const {a,room,hostSide:host}=w;
+  const id=await host.enable();
+  const roots=Array.from({length:13},()=>host.message(id));
+  for (const msg of roots.slice(0,12)) await a.tool("post_message",msg);
+  await assert.rejects(a.tool("post_message",roots[12]),/rate_limited/);
+  // The same approval cannot replay a client ID once its delivered payload has aged out.
+  w.time+=900001;
+  await assert.rejects(a.tool("post_message",roots[0]),/duplicate_start/);
+  await a.tool("settings",{room,mode:"mentions",closed:true,locked:false});
+  await a.tool("settings",{room,mode:"mentions",closed:false,locked:false});
+  assert.equal((await host.record()).ongoing,null);
+  await assert.rejects(host.send(id));
+});
+
+test("owner chat can approve exactly one root without a Site visit or changing permissions",async()=>{
+  const w=await standingPair();
+  const {a,b,hostSide:host,guestSide:guest}=w;
+  await w.listen();
+  const once=async side=>{
+    const {mode,acceptStarts,...binding}=await side.plan();
+    return {...binding,...side.message(undefined)};
+  };
+  const msg=await once(host);
+  for (const changes of [{site:a.origin},{title:"unrelated"},{scope:"read"},
+                         {expiresAt:msg.expiresAt+1},{fingerprint:a.fingerprint},
+                         {reply:uuid()},{start:uuid()},{negotiate:true}])
+    await assert.rejects(a.tool("send_once",{...msg,...changes}));
+  await assert.rejects(a.tool("send_once",msg,b.owner));
+  assert.equal((await a.req("/api",{op:"send_once",...msg})).status,403);
+  assert.equal(w.events.length,0);
+  const {id}=await a.tool("send_once",msg);
+  assert.equal((await a.tool("send_once",msg)).id,id);
+  assert.equal(w.events.length,1);
+  await assert.rejects(a.tool("send_once",{...msg,text:"changed"}));
+  assert.equal((await host.record()).ongoing,null);
+  await assert.rejects(host.send(undefined));
+  const answer=await once(guest);
+  await assert.rejects(b.tool("send_once",answer));
+  await host.enable({acceptStarts:true});
+  await b.tool("send_once",answer);
+  assert.equal((await guest.record()).ongoing,null);
+  assert.equal(w.events.length,2);
+  w.time+=900001;
+  await assert.rejects(a.tool("send_once",msg),/duplicate_start/);
+  const limited=await standingPair("read");
+  await limited.a.tool("send_once",await once(limited.hostSide));
+  await assert.rejects(limited.b.tool("send_once",await once(limited.guestSide)));
 });

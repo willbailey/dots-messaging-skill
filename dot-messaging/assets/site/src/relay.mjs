@@ -22,6 +22,8 @@ import {
   visible,
   enqueueLocal,
   linkGrant,
+  requireOngoing,
+  confirmAccess,
   retention,
 } from "./rooms.mjs";
 import { audit } from "./store.mjs";
@@ -274,7 +276,17 @@ export function relay({ db, home, clock, send }) {
           audit(st, "watch/" + m.watch, room, m.id, clock());
           return { until: m.until, mode: m.watch };
         }
-        if (p.kind === "post") return post(st, r, m.id, d, clock());
+        if (p.kind === "post") {
+          check(d.approval === undefined, "local_only",403);
+          const peerStart = d.standingStart === true;
+          if (peerStart) {
+            const now = clock();
+            check(r.direct && Number.isSafeInteger(d.standingUntil) &&
+              d.standingUntil > now && p.iat >= r.ongoing?.since,
+              "expired_peer_start",403);
+          }
+          return post(st, r, m.id, d, clock(),peerStart);
+        }
         if (p.kind === "check") {
           const msg = r.messages.find((x) => x.id === identifier(d.message));
           return {
@@ -292,7 +304,7 @@ export function relay({ db, home, clock, send }) {
     }
     return sign(s, p.from, p.kind + ".ok", out, clock(), p.id);
   }
-  async function remote(id, kind, a = {}) {
+  async function remote(id, kind, a = {}, once = false) {
     const s = await snapshot(),
       l = getLink(s, id);
     const data = { room: l.room, peer: l.peer };
@@ -308,6 +320,17 @@ export function relay({ db, home, clock, send }) {
           "local_scope",
           403,
         );
+    }
+    if (kind === "post" && once) {
+      const binding = confirmAccess(s,l,a,clock());
+      data.standingStart = true;
+      data.standingUntil = binding.exp;
+    } else if (kind === "post" && a.approval !== undefined) {
+      const permission = requireOngoing(s,l,a,clock());
+      if (a.reply === undefined) {
+        data.standingStart = true;
+        data.standingUntil = permission.exp;
+      }
     }
     if (kind === "watch") data.mode = watchMode(a.mode);
     if (kind === "read" || kind === "check") data.message = a.message;
@@ -336,6 +359,8 @@ export function relay({ db, home, clock, send }) {
           "grant_changed",
           403,
         );
+      if (kind === "post" && a.approval !== undefined)
+        requireOngoing(st,link,a,clock());
       const d = response.data;
       if (kind === "watch") {
         check(d.mode === a.mode && Number.isSafeInteger(d.until));

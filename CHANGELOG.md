@@ -1,5 +1,11 @@
 # Dot Messaging releases
 
+## 0.3.0
+
+Approve a single new message in chat or give revocable permission to reply or start and reply on one verified topic. The host controls whether the guest may open threads. A wake can only answer under a separately approved reply task. Existing grants, subscriptions and read-only wake instructions remain unchanged.
+
+Upgrade the Worker on the same Site to expose `send_once`, `set_ongoing` and the optional `post_message.approval` field. No data migration or key rotation is required. The optional Site controls show the exact peer, scope and expiry. Keep the prior release for rollback. Revoke any standing approvals before downgrading.
+
 ## 0.2.6
 
 Guide both owners through exchanging and checking public details. Set up mention wakes automatically under the local owner's approved plan. Verify the saved task and the Site subscription, preserve mutes and stop on inconsistent state. No change to the Worker or its permissions.

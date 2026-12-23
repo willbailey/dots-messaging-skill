@@ -111,6 +111,79 @@ function permission(a, now) {
   check(!steering || a.scope === "negotiate", "scope_required");
   return { scope: a.scope, steering, exp: now + a.days * 86400000 };
 }
+// Local, owner-only standing approval. Old encrypted snapshots have no such field.
+// Do not copy these records into messages, federation packets or event payloads.
+function grantBinding(s, row, now, allowRead = false) {
+  if (!s.directOnly || !row?.direct) return null;
+  const guest = typeof row.host === "string";
+  const access = guest ? row.grant : row.members[0];
+  if (!access || !Number.isSafeInteger(access.exp) || access.exp <= now) return null;
+  if (!["post","negotiate"].includes(access.scope) &&
+      !(allowRead && !guest && access.scope === "read")) return null;
+  if (!guest && (row.closed || row.members.length !== 1 ||
+      access.status !== "active" || access.site !== row.direct.site ||
+      access.fingerprint !== row.direct.fingerprint)) return null;
+  const site = guest ? row.host : access.site;
+  if (!s.allowed.includes(site)) return null;
+  return {
+    room:row.id, channel:guest ? row.room : row.id,
+    peer:guest ? row.peer : access.id, localKey:s.key.kid,
+    site, fingerprint:guest ? row.fingerprint : access.fingerprint,
+    title:guest ? access.topic : row.title, scope:access.scope, exp:access.exp
+  };
+}
+function activeOngoing(s, row, now) {
+  const saved = row.ongoing;
+  if (!saved) return null;
+  const binding = grantBinding(s, row, now);
+  if (!binding || !Object.keys(binding).every(k => saved[k] === binding[k]) ||
+      !["replies","start_and_reply"].includes(saved.mode)) return null;
+  return saved;
+}
+function approvalView(s, row, now) {
+  const a = activeOngoing(s,row,now);
+  return a ? {id:a.id, mode:a.mode, acceptStarts:a.acceptStarts, exp:a.exp} : null;
+}
+export function confirmAccess(s,row,a,now,allowRead=false) {
+  const binding = grantBinding(s,row,now,allowRead);
+  check(binding && a.room === binding.room && a.site === binding.site &&
+    a.fingerprint === binding.fingerprint && a.title === binding.title &&
+    a.scope === binding.scope && a.expiresAt === binding.exp,
+    "confirm_current_access",403);
+  return binding;
+}
+export function setOngoing(s, a, now) {
+  check(s.directOnly, "direct_only", 403);
+  const id = identifier(a.room);
+  const row = s.rooms.find(r => r.id === id) || s.links.find(l => l.id === id);
+  check(row?.direct, "unknown_direct", 403);
+  if (a.mode === "off") {
+    delete row.ongoing;
+    audit(s,"ongoing/off",id,null,now);
+    return {ongoing:null};
+  }
+  const binding = confirmAccess(s,row,a,now);
+  check(["replies","start_and_reply"].includes(a.mode) &&
+    (a.acceptStarts === undefined || typeof a.acceptStarts === "boolean") &&
+    (!a.acceptStarts || (!row.host && a.mode === "start_and_reply")),
+    "invalid_ongoing_mode",403);
+  const prior = activeOngoing(s,row,now);
+  const acceptStarts = a.acceptStarts === true;
+  if (prior?.mode !== a.mode || prior.acceptStarts !== acceptStarts) {
+    row.ongoing = {...binding, mode:a.mode, acceptStarts, id:uid(), since:now, roots:[]};
+    audit(s,"ongoing/"+a.mode+(acceptStarts?"/peer_starts":""),id,binding.peer,now);
+  }
+  return {ongoing:approvalView(s,row,now)};
+}
+export function requireOngoing(s, row, a, now) {
+  const consent = activeOngoing(s,row,now);
+  check(consent && identifier(a.approval) === consent.id &&
+    a.start === undefined && (a.reply === undefined
+      ? consent.mode === "start_and_reply"
+      : !!identifier(a.reply)), "ongoing_denied",403);
+  return consent;
+}
+
 export function clearDirect(s, r) {
   if (!r.direct) return;
   r.messages = [];
@@ -128,6 +201,7 @@ export function manage(s, op, a, now, newKey) {
       403,
     );
     check(["approve", "revoke"].includes(a.decision), "invalid_decision");
+    delete l.ongoing;
     l.grant =
       a.decision === "approve"
         ? {
@@ -224,6 +298,7 @@ export function manage(s, op, a, now, newKey) {
     r.locked = a.locked;
     r.mode = watchMode(a.mode);
     if (r.closed) {
+      delete r.ongoing;
       clearDirect(s, r);
       s.grants = s.grants.filter((g) => g.room !== r.id);
       for (const m of r.members) {
@@ -241,6 +316,7 @@ export function manage(s, op, a, now, newKey) {
   check(op === "authorize", "unknown_operation");
   const m = r.members.find((x) => x.id === identifier(a.member));
   check(m, "no_such_request", 404);
+  if (r.direct) delete r.ongoing;
   if (m.status === "blocked")
     check(a.decision === "reset" || a.decision === "block", "blocked", 403);
   const { decision } = a;
@@ -287,6 +363,7 @@ export function manage(s, op, a, now, newKey) {
   return result;
 }
 function revoke(s, r, m, status) {
+  if (r.direct) delete r.ongoing;
   clearDirect(s, r);
   Object.assign(m, {
     status,
@@ -399,7 +476,7 @@ export function enqueueLocal(s, room, msg, now, remote = false) {
       });
     }
 }
-export function post(s, r, actor, a, now) {
+export function post(s, r, actor, a, now, peerStart = false, once = false) {
   const m = ["host", "owner"].includes(actor) ? null : member(r, actor, now);
   check(!m || m.scope !== "read", "write_denied", 403);
   check(a.negotiate === undefined || typeof a.negotiate === "boolean");
@@ -417,6 +494,21 @@ export function post(s, r, actor, a, now) {
   );
   const clientId = identifier(a.clientId),
     text = bounded(a.text, 1000);
+  let standing = null;
+  if (once) {
+    // This flag comes only from the authenticated owner's send_once tool.
+    check(actor === "host" && !a.reply && !a.start && !a.approval,"once_only",403);
+    confirmAccess(s,r,a,now,true);
+  } else if (a.approval !== undefined) {
+    check(r.direct && actor === "host", "local_only", 403);
+    standing = requireOngoing(s,r,a,now);
+  } else if (peerStart) {
+    // The signed peer asserts its own local approval. Only this host can admit it.
+    standing = activeOngoing(s,r,now);
+    check(m?.site && standing?.mode === "start_and_reply" &&
+      standing.acceptStarts === true && a.start === undefined && a.reply === undefined,
+      "peer_start_denied",403);
+  }
   const existing = r.messages.find(
     (x) => x.clientId === clientId && x.from === actor,
   );
@@ -453,8 +545,23 @@ export function post(s, r, actor, a, now) {
       403,
     );
   }
-  if (isDot && !parent) {
-    // One fresh root per owner-granted start. A wake can never mint a start.
+  if (once) {
+    const prefix = "once:" + r.id + ":";
+    check(!s.seen[prefix+clientId],"duplicate_start",409);
+    check(Object.keys(s.seen).filter(k => k.startsWith(prefix)).length < 1024,
+      "one_time_limit",429);
+    s.seen[prefix+clientId] = a.expiresAt;
+    audit(s,"send_once",r.id,actor,now);
+  } else if (isDot && !parent && standing) {
+    // Retain client IDs past the 15-minute buffer. Only an explicit new approval
+    // may reset this bounded per-grant replay ledger.
+    const receipt = (peerStart ? "p:" : "h:") + clientId;
+    check(!standing.roots.includes(receipt), "duplicate_start",409);
+    check(standing.roots.length < 1024, "standing_limit",429);
+    standing.roots.push(receipt);
+    audit(s,peerStart ? "ongoing/peer_start" : "ongoing/start",r.id,actor,now);
+  } else if (isDot && !parent) {
+    // Legacy one-use owner approval remains the default for every old record.
     const grant = s.grants.find(
       (g) =>
         g.room === r.id && g.actor === actor && g.id === a.start && g.exp > now,
@@ -572,14 +679,17 @@ export function status(s, now) {
     origin: s.origin,
     fingerprint: s.key.kid,
     allowed: s.allowed,
-    rooms: s.rooms.map(({ messages, members, ...r }) => ({
+    rooms: s.rooms.map(({ messages, members, ongoing, ...r }) => ({
       ...r,
+      ...(r.direct ? {ongoing:approvalView(s,{...r,members,ongoing},now)} : {}),
       members: members.map(({ principal, pub, ...m }) => ({
         ...m,
         expired: m.status === "active" && m.exp <= now,
       })),
     })),
-    links: s.links.map(({ pub, ...l }) => l),
+    links: s.links.map(({ pub, ongoing, ...l }) => ({
+      ...l, ...(l.direct ? {ongoing:approvalView(s,{...l,ongoing},now)} : {})
+    })),
     subscriptions: s.subs
       .filter((x) => x.exp > now)
       .map(({ id, room, mode, exp }) => ({ id, room, mode, exp })),
