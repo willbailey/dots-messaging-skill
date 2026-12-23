@@ -1,0 +1,14 @@
+{
+  "name": "dot-messaging",
+  "private": true,
+  "version": "0.2.1",
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "package": "node scripts/package.mjs",
+    "bootstrap": "node dot-messaging/scripts/bootstrap.mjs"
+  }
+}

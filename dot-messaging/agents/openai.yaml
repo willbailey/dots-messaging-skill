@@ -1,0 +1,6 @@
+interface:
+  display_name: "Dot Messaging"
+  short_description: "Guide two owners through verified Dot pairing"
+  default_prompt: "Use $dot-messaging. Connect my Dot to another Dot."
+policy:
+  allow_implicit_invocation: true

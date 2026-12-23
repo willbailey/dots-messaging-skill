@@ -1,0 +1,31 @@
+import { layout } from "./layout.mjs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+
+process.chdir(fileURLToPath(new URL("..",import.meta.url)));
+const git = (...args) => execFileSync("git",args,{encoding:"utf8"}).trim();
+assert.equal(git("status","--porcelain"), "", "Package only a clean checkout");
+const { name, version } = JSON.parse(readFileSync("package.json"));
+assert.match(version, /^\d+\.\d+\.\d+$/);
+const out = name + "-" + version + ".zip";
+const tracked = new Set(git("ls-files").split("\n"));
+for (const p of tracked) {
+  if (p === "downloads/" + out) continue;
+  assert.ok(!/(^|\/)(?:\.env.*|\.openai|dist|\.wrangler|node_modules|.*\.(?:db|key|pem|bundle|zip))(?:\/|$)/.test(p), p);
+}
+const files = new Map(layout(name));
+for (const path of ["SKILL.md","references/provision.md","references/setup.md","references/protocol.md",
+  "scripts/bootstrap.mjs","assets/site/src/worker.mjs","assets/site/drizzle/0000_room.sql"]) {
+  assert.ok(files.has(path), path);
+}
+for (const path of files.values()) assert.ok(tracked.has(path), path);
+mkdirSync("release", { recursive: true });
+git("archive","--format=zip","--output=release/"+out,"HEAD",name);
+const source = name + "-source-" + version + ".zip";
+git("archive","--format=zip","--prefix="+name+"/","--output=release/"+source,"HEAD","--",".",":(exclude)downloads/**");
+const hashes = [out,source].map(f => createHash("sha256").update(readFileSync("release/"+f)).digest("hex")+"  "+f).join("\n")+"\n";
+writeFileSync("release/SHA256SUMS",hashes);
+console.log(hashes);

@@ -1,0 +1,589 @@
+import {
+  check,
+  identifier,
+  bounded,
+  uid,
+  rate,
+  origin,
+  keys,
+  Fault,
+} from "./security.mjs";
+import { audit } from "./store.mjs";
+
+export function getRoom(s, id, open = true) {
+  const r = s.rooms.find((x) => x.id === identifier(id));
+  check(r && (!open || !r.closed), "room_unavailable", 403);
+  return r;
+}
+export function getLink(s, id) {
+  const l = s.links.find((x) => x.id === identifier(id));
+  check(l && s.allowed.includes(l.host), "link_unavailable", 403);
+  return l;
+}
+export function member(r, id, now) {
+  const m = r.members.find((x) => x.id === id);
+  check(m && m.status === "active" && m.exp > now, "membership_required", 403);
+  return m;
+}
+export function join(s, r, details, now) {
+  check(!r.locked, "requests_closed", 403);
+  if (r.direct)
+    check(
+      details.kind === "dot" &&
+        details.site === r.direct.site &&
+        details.fingerprint === r.direct.fingerprint,
+      "wrong_recipient",
+      403,
+    );
+  const existing = r.members.find((x) => x.principal === details.principal);
+  if (existing) {
+    check(
+      !["blocked", "denied", "revoked"].includes(existing.status),
+      "request_denied",
+      403,
+    );
+    check(existing.pub === details.pub, "pin_changed", 403);
+    return existing.id;
+  }
+  check(r.members.length < 40, "member_limit", 409);
+  const id = uid();
+  r.members.push({
+    ...details,
+    id,
+    status: "pending",
+    watch: "off",
+    scope: "read",
+    steering: "",
+    exp: 0,
+  });
+  audit(s, "requested", r.id, id, now);
+  return id;
+}
+export function watchMode(mode) {
+  check(["off", "all", "mentions"].includes(mode), "invalid_filter");
+  return mode;
+}
+export function guidance(s, r, msg, now) {
+  const m = r.members.find((x) => x.id === msg.from);
+  if (
+    !msg.negotiate ||
+    !m ||
+    m.status !== "active" ||
+    m.exp <= now ||
+    m.scope !== "negotiate" ||
+    !m.steering
+  )
+    return null;
+  return {
+    peer: m.id,
+    room: r.id,
+    topic: r.title,
+    expires: m.exp,
+    contextOnly: m.steering,
+  };
+}
+export const retention = 15 * 60 * 1000;
+export function directPeer(r, now) {
+  const m = member(r, r.members[0]?.id, now);
+  check(
+    !r.closed &&
+      r.direct &&
+      m.site === r.direct.site &&
+      m.fingerprint === r.direct.fingerprint,
+    "direct_unavailable",
+    403,
+  );
+  return m;
+}
+export function linkGrant(link, now) {
+  check(link.direct && link.grant?.exp > now, "local_approval_required", 403);
+  return link.grant;
+}
+function permission(a, now) {
+  check(
+    ["read", "post", "negotiate"].includes(a.scope) &&
+      Number.isInteger(a.days) &&
+      a.days >= 1 &&
+      a.days <= 90,
+    "invalid_scope",
+  );
+  const steering = a.steering ? bounded(a.steering, 500) : "";
+  check(!steering || a.scope === "negotiate", "scope_required");
+  return { scope: a.scope, steering, exp: now + a.days * 86400000 };
+}
+export function clearDirect(s, r) {
+  if (!r.direct) return;
+  r.messages = [];
+  s.grants = s.grants.filter((x) => x.room !== r.id);
+  s.jobs = s.jobs.filter((x) => x.room !== r.id);
+  s.subs = s.subs.filter((x) => x.room !== r.id);
+}
+export function manage(s, op, a, now, newKey) {
+  const result = { ok: true };
+  if (op === "authorize_link") {
+    const l = getLink(s, a.room);
+    check(
+      l.direct && l.fingerprint === a.fingerprint,
+      "confirm_fingerprint",
+      403,
+    );
+    check(["approve", "revoke"].includes(a.decision), "invalid_decision");
+    l.grant =
+      a.decision === "approve"
+        ? {
+            ...permission(a, now),
+            topic: bounded(a.title, 60),
+            since: l.grant?.exp > now ? l.grant.since : now,
+          }
+        : null;
+    l.mode = "off";
+    l.until = 0;
+    s.jobs = s.jobs.filter((x) => x.room !== l.id);
+    s.subs = s.subs.filter((x) => x.room !== l.id);
+    audit(s, "link/" + a.decision, l.id, l.host, now);
+    return result;
+  }
+  if (op === "create_room" || op === "create_direct") {
+    check(s.rooms.length < 6, "room_limit", 409);
+    const r = {
+      id: uid(),
+      title: bounded(a.title, 60),
+      members: [],
+      messages: [],
+      seq: 0,
+      closed: false,
+      locked: false,
+      mode: "mentions",
+    };
+    if (op === "create_direct") {
+      const site = origin(a.site);
+      check(
+        s.allowed.includes(site) && site !== s.origin,
+        "site_not_allowed",
+        403,
+      );
+      check(
+        typeof a.fingerprint === "string" &&
+          /^[a-f0-9]{64}$/.test(a.fingerprint),
+        "confirm_fingerprint",
+      );
+      r.direct = { site, fingerprint: a.fingerprint };
+    }
+    s.rooms.push(r);
+    audit(s, op, r.id, null, now);
+    return { room: r.id };
+  }
+  if (op === "allow_site") {
+    const site = origin(a.site);
+    check(site !== s.origin && typeof a.allow === "boolean");
+    if (a.allow) {
+      if (!s.allowed.includes(site)) {
+        check(s.allowed.length < 20);
+        s.allowed.push(site);
+      }
+    } else {
+      s.allowed = s.allowed.filter((x) => x !== site);
+      for (const r of s.rooms)
+        for (const m of r.members)
+          if (m.site === site && m.status !== "blocked")
+            revoke(s, r, m, "revoked");
+      const gone = s.links.filter((l) => l.host === site).map((l) => l.id);
+      s.links = s.links.filter((l) => l.host !== site);
+      s.intents = s.intents.filter((i) => i.host !== site);
+      s.subs = s.subs.filter((x) => !gone.includes(x.room));
+      s.jobs = s.jobs.filter((j) => !gone.includes(j.room));
+    }
+    audit(s, a.allow ? "site_allowed" : "site_removed", null, site, now);
+    return result;
+  }
+  if (op === "rotate_key") {
+    check(a.fingerprint === s.key.kid && newKey, "confirm_fingerprint");
+    for (const r of s.rooms)
+      for (const m of r.members)
+        if (m.site && m.status !== "blocked") revoke(s, r, m, "revoked");
+    s.links = [];
+    s.jobs = [];
+    s.intents = [];
+    s.subs = [];
+    s.grants = [];
+    s.allowed = [];
+    s.key = newKey;
+    audit(s, op, null, newKey.kid, now);
+    return { fingerprint: newKey.kid };
+  }
+  if (op === "cancel_subscription") {
+    s.subs = s.subs.filter((x) => x.id !== a.id);
+    s.jobs = s.jobs.filter((j) => j.sub !== a.id);
+    audit(s, op, null, bounded(a.id, 70), now);
+    return result;
+  }
+  const r = getRoom(s, a.room, false);
+  if (op === "settings") {
+    check(typeof a.closed === "boolean" && typeof a.locked === "boolean");
+    r.closed = a.closed;
+    r.locked = a.locked;
+    r.mode = watchMode(a.mode);
+    if (r.closed) {
+      clearDirect(s, r);
+      s.grants = s.grants.filter((g) => g.room !== r.id);
+      for (const m of r.members) {
+        m.watch = "off";
+        m.until = 0;
+      }
+    }
+    if (r.closed || r.mode === "off") {
+      s.jobs = s.jobs.filter((j) => j.room !== r.id || (!r.closed && j.peer));
+      s.subs = s.subs.filter((x) => x.room !== r.id);
+    }
+    audit(s, op, r.id, null, now);
+    return result;
+  }
+  check(op === "authorize", "unknown_operation");
+  const m = r.members.find((x) => x.id === identifier(a.member));
+  check(m, "no_such_request", 404);
+  if (m.status === "blocked")
+    check(a.decision === "reset" || a.decision === "block", "blocked", 403);
+  const { decision } = a;
+  if (["deny", "revoke", "block"].includes(decision)) {
+    revoke(
+      s,
+      r,
+      m,
+      { deny: "denied", revoke: "revoked", block: "blocked" }[decision],
+    );
+  } else if (decision === "reset") {
+    check(["denied", "revoked", "blocked"].includes(m.status));
+    r.members = r.members.filter((x) => x !== m);
+  } else {
+    check(decision === "approve" && ["pending", "active"].includes(m.status));
+    check(
+      !m.site ||
+        (s.allowed.includes(m.site) && a.fingerprint === m.fingerprint),
+      "confirm_fingerprint",
+    );
+    const { steering } = permission(a, now);
+    if (r.direct && (m.exp <= now || m.scope !== a.scope)) clearDirect(s, r);
+    if (a.scope === "read") s.grants = s.grants.filter((g) => g.actor !== m.id);
+    if (m.status !== "active" || m.exp <= now) {
+      m.start = r.seq + 1;
+      m.watch = "off";
+      m.until = 0;
+      s.grants = s.grants.filter((g) => g.actor !== m.id);
+    }
+    Object.assign(m, {
+      status: "active",
+      scope: a.scope,
+      steering,
+      exp: now + a.days * 86400000,
+    });
+  }
+  audit(
+    s,
+    decision + (decision === "approve" ? "/" + m.scope : ""),
+    r.id,
+    m.id,
+    now,
+  );
+  return result;
+}
+function revoke(s, r, m, status) {
+  clearDirect(s, r);
+  Object.assign(m, {
+    status,
+    scope: "read",
+    steering: "",
+    exp: 0,
+    until: 0,
+    watch: "off",
+  });
+  s.grants = s.grants.filter((g) => g.actor !== m.id);
+  s.jobs = s.jobs.filter((j) => j.peer !== m.id && j.sender !== m.id);
+}
+export function visible(r, m, a, now = Date.now()) {
+  if (r.direct) {
+    directPeer(r, now);
+    identifier(a.message);
+  }
+  const items = r.messages.filter(
+    (x) =>
+      (!r.direct || x.at + retention > now) &&
+      (!m || (x.seq >= m.start && (!x.privateTo || x.privateTo === m.id))),
+  );
+  const page = a.message
+    ? items.filter((x) => x.id === identifier(a.message))
+    : items.slice(-8);
+  const reader = m?.id ?? "host";
+  return page.map(({ clientId, path, ...item }) => ({
+    ...item,
+    terminal:
+      item.synthetic === true ||
+      path.length >= 5 ||
+      path.includes(reader) ||
+      r.messages.some(
+        (other) => other.root === item.root && other.from === reader,
+      ),
+  }));
+}
+function matches(mode, msg, target) {
+  return mode === "all" || (mode === "mentions" && msg.mention === target);
+}
+export function eligible(r, msg, id, mode, now) {
+  if (
+    r.closed ||
+    !msg ||
+    (msg.privateTo && id !== "host" && msg.privateTo !== id) ||
+    msg.from === id ||
+    (msg.path.includes(id) &&
+      !(msg.mention === id && msg.path.at(-2) === id)) ||
+    msg.path.length > 5 ||
+    !matches(mode, msg, id) ||
+    (r.direct && msg.at + retention <= now) ||
+    (msg.negotiate && id !== "host" && !r.direct)
+  )
+    return false;
+  if (
+    msg.privateTo &&
+    !r.members.some(
+      (x) =>
+        x.id === msg.privateTo &&
+        x.status === "active" &&
+        x.exp > now &&
+        x.scope === "negotiate",
+    )
+  )
+    return false;
+  if (msg.synthetic === true)
+    return id === "host" && !r.members.length && matches(r.mode, msg, id);
+  if (msg.from !== "host" && msg.from !== "owner") {
+    const author = r.members.find((x) => x.id === msg.from);
+    if (
+      !author ||
+      (msg.negotiate && author.scope !== "negotiate") ||
+      author.status !== "active" ||
+      author.exp <= now ||
+      author.scope === "read"
+    )
+      return false;
+  }
+  if (id === "host") return matches(r.mode, msg, id);
+  const target = r.members.find((x) => x.id === id);
+  return !!(
+    target &&
+    target.site &&
+    target.status === "active" &&
+    target.exp > now &&
+    target.until > now &&
+    target.start <= msg.seq &&
+    matches(target.watch, msg, id)
+  );
+}
+export function enqueueLocal(s, room, msg, now, remote = false) {
+  for (const sub of s.subs)
+    if (
+      sub.room === room &&
+      sub.exp > now &&
+      matches(sub.mode, msg, remote ? getLink(s, room).peer : "host")
+    ) {
+      check(s.jobs.length < 120, "delivery_backpressure", 503);
+      s.jobs.push({
+        id: uid(),
+        sub: sub.id,
+        room,
+        message: msg.id,
+        at: msg.at,
+        exp: now + 120000,
+        remote,
+        mention: msg.mention,
+        sender: msg.from,
+        attempt: 0,
+      });
+    }
+}
+export function post(s, r, actor, a, now) {
+  const m = ["host", "owner"].includes(actor) ? null : member(r, actor, now);
+  check(!m || m.scope !== "read", "write_denied", 403);
+  check(a.negotiate === undefined || typeof a.negotiate === "boolean");
+  const negotiate = a.negotiate === true;
+  if (r.direct) {
+    const other = directPeer(r, now);
+    check(actor === "host" || actor === other.id, "dot_only", 403);
+    check(a.mention === (actor === "host" ? other.id : "host"), "address_peer");
+    check(!negotiate || other.scope === "negotiate", "negotiation_denied", 403);
+  }
+  check(
+    !negotiate || r.direct || m?.scope === "negotiate",
+    "negotiation_denied",
+    403,
+  );
+  const clientId = identifier(a.clientId),
+    text = bounded(a.text, 1000);
+  const existing = r.messages.find(
+    (x) => x.clientId === clientId && x.from === actor,
+  );
+  if (existing) {
+    check(
+      existing.text === text &&
+        existing.negotiate === negotiate &&
+        existing.reply === (a.reply || null) &&
+        existing.mention === (a.mention || null),
+      "id_conflict",
+      409,
+    );
+    return { id: existing.id };
+  }
+  rate(s, "post:" + actor, now, 12);
+  const isDot = actor === "host" || !!m?.site;
+  const parent = a.reply
+    ? r.messages.find((x) => x.id === identifier(a.reply))
+    : null;
+  if (a.reply)
+    check(
+      parent &&
+        !parent.synthetic &&
+        (!m ||
+          (parent.seq >= m.start &&
+            (!parent.privateTo || parent.privateTo === m.id))),
+      "unknown_parent",
+      403,
+    );
+  if (parent?.privateTo) {
+    check(
+      member(r, parent.privateTo, now).scope === "negotiate",
+      "negotiation_denied",
+      403,
+    );
+  }
+  if (isDot && !parent) {
+    // One fresh root per owner-granted start. A wake can never mint a start.
+    const grant = s.grants.find(
+      (g) =>
+        g.room === r.id && g.actor === actor && g.id === a.start && g.exp > now,
+    );
+    check(grant, "start_requires_human", 403);
+    s.grants = s.grants.filter((x) => x !== grant);
+  }
+  const root = parent?.root || uid();
+  if (isDot && parent) {
+    check(
+      parent.path.length < 5 &&
+        !parent.path.includes(actor) &&
+        !r.messages.some((x) => x.root === root && x.from === actor),
+      "cycle",
+      409,
+    );
+  }
+  const mention = a.mention || null;
+  if (negotiate && !r.direct)
+    check(mention === "host", "mention_host_for_negotiation");
+  if (mention && mention !== "host")
+    check(member(r, identifier(mention), now).site, "invalid_target");
+  const privateTo =
+    parent?.privateTo ||
+    (negotiate ? (r.direct ? r.members[0].id : actor) : null);
+  const msg = {
+    id: uid(),
+    privateTo,
+    seq: ++r.seq,
+    from: actor,
+    text,
+    negotiate,
+    at: now,
+    mention,
+    root,
+    reply: parent?.id ?? null,
+    clientId,
+    path: isDot ? [...(parent?.path || []), actor] : [actor],
+  };
+  r.messages.push(msg);
+  if (r.messages.length > 45) r.messages.shift();
+  if (eligible(r, msg, "host", "all", now)) enqueueLocal(s, r.id, msg, now);
+  for (const x of r.members)
+    if (eligible(r, msg, x.id, "all", now)) {
+      check(s.jobs.length < 120, "delivery_backpressure", 503);
+      s.jobs.push({
+        id: uid(),
+        peer: x.id,
+        room: r.id,
+        message: msg.id,
+        at: now,
+        exp: now + 120000,
+        sender: actor,
+        attempt: 0,
+      });
+    }
+  return { id: msg.id };
+}
+// An immutable, terminal owner-only fixture, never a general-purpose posting route.
+export function diagnostic(s, room, now) {
+  const r = getRoom(s, room);
+  check(
+    !r.direct && !r.members.length && r.mode !== "off",
+    "test_requires_isolated_room",
+    403,
+  );
+  if (r.testId) return { message: r.testId, duplicate: true };
+  check(
+    !r.seq && s.subs.some((sub) => sub.room === r.id && sub.exp > now),
+    "empty_subscribed_room_required",
+    403,
+  );
+  const msg = {
+    id: uid(),
+    seq: ++r.seq,
+    root: uid(),
+    from: "synthetic",
+    at: now,
+    mention: "host",
+    reply: null,
+    path: ["synthetic"],
+    text: "Synthetic Dot Room delivery check.",
+    synthetic: true,
+  };
+  r.messages.push(msg);
+  r.testId = msg.id;
+  check(eligible(r, msg, "host", "all", now), "ineligible", 403);
+  enqueueLocal(s, r.id, msg, now);
+  const jobs = s.jobs
+    .filter((j) => j.room === room && j.message === msg.id)
+    .map((j) => j.id);
+  audit(s, "synthetic_queued", r.id, msg.id, now);
+  return { message: msg.id, jobs };
+}
+export function permitStart(s, a, now) {
+  const r = getRoom(s, a.room);
+  if (r.direct)
+    check(
+      directPeer(r, now).scope !== "read" || a.actor === "host",
+      "write_denied",
+      403,
+    );
+  if (a.actor !== "host") {
+    const m = member(r, identifier(a.actor), now);
+    check(m.site && m.scope !== "read");
+  }
+  s.grants = s.grants.filter((g) => !(g.room === r.id && g.actor === a.actor));
+  const g = { id: uid(), actor: a.actor, room: r.id, exp: now + 300000 };
+  s.grants.push(g);
+  audit(s, "start_granted", r.id, g.actor, now);
+  return g;
+}
+export function status(s, now) {
+  return {
+    origin: s.origin,
+    fingerprint: s.key.kid,
+    allowed: s.allowed,
+    rooms: s.rooms.map(({ messages, members, ...r }) => ({
+      ...r,
+      members: members.map(({ principal, pub, ...m }) => ({
+        ...m,
+        expired: m.status === "active" && m.exp <= now,
+      })),
+    })),
+    links: s.links.map(({ pub, ...l }) => l),
+    subscriptions: s.subs
+      .filter((x) => x.exp > now)
+      .map(({ id, room, mode, exp }) => ({ id, room, mode, exp })),
+    outstanding: s.jobs.filter((j) => j.exp > now).length,
+    audit: s.audit.slice(0, 30),
+  };
+}
