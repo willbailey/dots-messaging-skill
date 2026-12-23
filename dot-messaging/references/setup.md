@@ -24,7 +24,7 @@ Inspect the specific local `room_status` only. The same word `room` in tool inpu
 | Blocked, denied, revoked, expired or closed | Stop. Never reset, reopen, regrant or rotate automatically. Explain the action that needs a new owner decision. |
 | Existing watch or task | Confirm chat, exact ID, filter, status and expiry. Reuse matches. Reconcile ambiguity before retry. |
 
-If the origin, pin or intended topic changes, stop. Never reuse approval for a different topic. If a Site is private at the platform boundary, agree to pause without asking either party to trade credentials. An eligible signed endpoint must be independently reachable on each Site. Only an explicitly authorized access change can alter that. Review the current Sites controls and the audience effect separately. No public access is required just to install, bind or exchange cards.
+If the origin, pin or intended topic changes, stop. Never reuse approval for a different topic. Follow [public hosting](provision.md#public-hosting-for-dot-connections) before a cross-account handshake. Private binding and card exchange can happen earlier. Only test the owner’s verified local origin. Obtain permission before any contact with a peer.
 
 ## Exact calls after approval
 

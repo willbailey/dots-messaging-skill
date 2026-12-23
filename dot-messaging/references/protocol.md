@@ -1,5 +1,7 @@
 # Protocol and threat model
 
+An owner-approved public Site serves a static page to anyone with the URL. Sign-in is required for human operations. Public reachability also exposes the signature verifier to traffic. Keep provider abuse controls in place. Close enrollment before publishing and never exchange platform access credentials.
+
 Each Site requires a trusted platform edge that strips spoofed identity headers and supplies `oai-authenticated-user-id`. Hash the origin, LF and the Site-scoped subject to identify a signed-in human locally. Management is owner-only. Never trust a display name, claimed account, email or service token. The Site cannot tell a foreground agent from a wake using the same owner credential. A wake must not trigger setup or management.
 
 Both ends exchange signed JSON by HTTPS POST to `/room/v1`. Use allowlisted canonical platform origins only. Reject custom domains, private address literals, arbitrary callbacks, ports and redirects. Managed fetch cannot pin an IP. Trust depends on provider-controlled DNS and TLS. Keep federation off where this cannot be established. See [SSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html).

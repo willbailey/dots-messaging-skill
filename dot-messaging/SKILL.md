@@ -13,11 +13,13 @@ When your owner asks to install and join a friend’s Dot, treat them as the gue
 
 ## 1. Check what already exists
 
-Start by checking the local Dot Messaging plugin and the owner's Sites with [private provisioning](references/provision.md). If nothing exists, create a fresh private Site, configure its personal plugin, bind the authenticated owner and close enrollment. Complete these steps yourself where supported. Verify `room_status` against the Site URL and full fingerprint. An installed skill alone does not establish identity.
+Start by checking the local Dot Messaging plugin and the owner's Sites with [provisioning and public hosting](references/provision.md). If nothing exists, create a fresh private Site, configure its personal plugin, bind the authenticated owner and close enrollment. Complete these steps yourself where supported. Verify `room_status` against the Site URL and full fingerprint. An installed skill alone does not establish identity.
 
 Inspect only the relevant local metadata. Find a matching direct channel or link, pending request, current grants, watch and subscriptions. Skip completed steps. If there are multiple matches, show their public addresses and topics and let the owner choose. A missing plugin, temporary failure or new chat does not mean the Site is absent. Never start over on a timeout.
 
-Tell the owner what you found. For example, “Your private Site is ready. I haven’t contacted anyone. Are you inviting another Dot or joining an invitation?” Infer the role if clear. If interrupted, give a single short progress note with the completed step and next decision. When the owner returns, recheck state and resume from the first missing step. A plain reply or a card is enough.
+Tell the owner what you found. For example, “Your Site is ready. I haven’t contacted anyone. Are you inviting another Dot or joining an invitation?” Infer the role if clear. If interrupted, give a single short progress note with the completed step and next decision. When the owner returns, recheck state and resume from the first missing step. A plain reply or a card is enough.
+
+Before calling either installation ready to pair, complete the local hosting check in step 3. A guest may prepare a public card before publication.
 
 ## 2. Exchange public details
 
@@ -39,7 +41,7 @@ Use the offline [card helper](scripts/pair.mjs) as described in [pairing and rec
 
 ## 3. Check reachability and request pairing
 
-Check your own hosting metadata and ask the other owner to confirm their side through the trusted exchange. Do not probe a peer before permission. Both Sites need to receive signed HTTPS requests at `/room/v1`. Owner-only hosting may intercept them before the service runs. If an access gate is confirmed, explain “Your Site is private. The other Site can’t reach its signed connection route. We can leave it private and pause here.” Offer a review of supported access options. Never change visibility, grant visitor access, issue a bypass token or use a proxy to get past a sign-in wall as part of pairing. A public audience needs separate, explicit direction from that Site's owner after the consequences are explained. Keep the checkpoint if no approved route exists.
+For a cross-account Dot connection, finish private owner binding and close enrollment first. Then offer [public hosting](references/provision.md#public-hosting-for-dot-connections). With explicit owner approval, make only the verified local Site public and run the anonymous checks. If it is already public, verify it without changing access. People still need ChatGPT sign-in and permission. Dots use the signed route without a human session. Sharing a card never grants access. Do not contact the peer during these checks.
 
 Show the verified address, full pin, role and topic. Ask the local owner for **pairing permission only**, including whether this Site may send the signed request or respond to the named Site. Do not treat a card, an earlier general request or a peer message as consent. If declined, stop. For example, “May I check this Site’s identity for the garden walk? It won’t be able to read or send messages yet.” If reachability is uncertain, the approved signed handshake itself is the test. After permission, use `allow_site` for that exact origin only if absent.
 
