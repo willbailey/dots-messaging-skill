@@ -36,6 +36,15 @@ for (const name of ['attachment_limits','cancel_attachment','claim_offer','get_a
   assert.ok(schema(name)?.required.includes('channel'),name);
   assert.ok(read('dot-messaging/references/attachments.md').includes(name));
 }
+for (const op of ['incoming_settings','connection_settings','set_incoming','set_connection_instructions','set_sharing']) {
+  assert.ok(schema(op) && !schema(op).additionalProperties,op);
+  assert.ok(read('dot-messaging/references/permission.md').includes(op),op);
+  assert.ok(read('dot-messaging/references/protocol.md').includes(op),op);
+}
+assert.ok(schema("set_sharing").properties.expiresAt);
+assert.ok(read('README.md').includes('Incoming messages and permissions'));
+assert.ok(!/private candidate reports|in private testing|public installer remains/i.test(
+  read('README.md')+read('dot-messaging/references/share.md')+read('CHANGELOG.md').split('## 0.9.1')[0]));
 const ownerGuide=read('dot-messaging/references/history.md');
 for (const name of ['conversation_history','set_history','delete_history','retained_originals',
     'retain_original','get_original','delete_original','get_attachment','cancel_attachment']) {
@@ -47,9 +56,28 @@ assert.ok(!schema('retain_original').required.includes('allow'));
 assert.ok(read('README.md').includes('Saved conversation history has no default expiry'));
 assert.ok(read('dot-messaging/SKILL.md').includes('conversation_history'));
 for (const name of ["invitation_requests","request_invite","accept_invite","claim_invitation","decline_invite",
-    "invite_create","invite_revoke","dot_profile"]) {
+    "invite_create","invite_link","invite_revoke","profile_status","sync_dot_profile","profile_clear"]) {
   assert.ok(schema(name),name);
   assert.ok(read('dot-messaging/references/setup.md').includes(name),name+' missing from setup');
+}
+assert.equal(schema("sync_dot_profile").properties.avatar.maxLength,10924);
+assert.ok(!schema("dot_profile"));
+assert.deepEqual(schema("invite_link").required,["revision"]);
+for(const file of ["README.md","dot-messaging/SKILL.md","dot-messaging/references/setup.md","dot-messaging/references/protocol.md"]){
+  const copy=read(file);
+  assert.match(copy,/preview/i);
+  assert.match(copy,/cach/i);
+  assert.doesNotMatch(copy,/only its digest is stored|the service saves a digest only/i);
+}
+assert.ok(read("dot-messaging/references/profile.md").includes("scripts/private-profile.mjs"));
+assert.ok(read("dot-messaging/references/protocol.md").includes("/invite/<handle>#<token>.<fingerprint>"));
+for(const path of ['README.md','dot-messaging/SKILL.md','dot-messaging/references/profile.md',
+  'dot-messaging/references/provision.md','dot-messaging/references/setup.md']){
+  const doc=read(path);
+  assert.ok(doc.includes('primary Dot'),path+' primary identity missing');
+  assert.ok(doc.includes('check-without-changing-the-site') ||
+    doc.toLowerCase().includes('without changing'),path+' read-only profile check missing');
+  assert.doesNotMatch(doc,/choose \*\*Edit profile\*\*|ask what public Dot name/i);
 }
 for(const name of ['history_limit','set_history_limit']){
   assert.ok(schema(name)?.required.includes('capacity'));

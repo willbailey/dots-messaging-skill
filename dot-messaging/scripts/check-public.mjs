@@ -40,7 +40,7 @@ export async function checkPublic(site, send = fetch) {
   await check("/client.js", null, 200);
   await check("/invite",null,200);
   await check("/invite",{op:"resolve",token:"invalid",fingerprint:"invalid"},404,"invite_unavailable");
-  for(const op of ["activity","conversation_history","protocol_detail","invite_create"])
+  for(const op of ["activity","conversation_history","protocol_detail","invite_create","invite_link","profile_clear","sync_dot_profile","profile_status"])
     await check("/api",{op},401,"sign_in");
   await check("/profile",{op:"dot_profile"},401,"sign_in");
 }

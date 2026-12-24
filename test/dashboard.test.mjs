@@ -23,11 +23,19 @@ async function view(data, query, preview) {
   function node(tag) {
     const children = [];
     return {tag,children,append(...nodes){ children.push(...nodes); },
+      querySelector(selector) {
+        if (selector!=='.dot-face img') return null;
+        return children.find(n=>n.tag==='img' && this.className==='dot-face') ||
+          children.map(n=>n.querySelector?.(selector)).find(Boolean);
+      },
+      focus(){this.focused=true;},
       replaceChildren(...nodes) { children.splice(0,children.length,...nodes); },
       setAttribute(k,v){this[k]=v;},insertBefore(){},
       set innerHTML(s){assert.fail('untrusted HTML')}, textContent:''};
   }
+  const icons=new Set();
   const doc={createElement:node,querySelector:k=>selectors[k]??=node(k),
+    head:{append(icon){icons.add(icon);icon.remove=()=>icons.delete(icon);}},
     addEventListener:(k,f)=>hooks[k]=f};
   const win={matchMedia:()=>({matches:false}),addEventListener:(k,f)=>hooks[k]=f};
   const run=new AsyncFunction('document','window','location','fetch','setTimeout','clearTimeout',preview ? '{'+preview+'}' : client);
@@ -39,7 +47,8 @@ async function view(data, query, preview) {
     const args=JSON.parse(opts.body);calls.push(args);
     if(args.op==='session') return Response.json({owner:true});
     if(query && ['protocol_page','protocol_detail','history_limit','set_history_limit',
-      'conversation_history','message_protocol'].includes(args.op)) return query(args);
+      'conversation_history','message_protocol','site_identity','access_detail','incoming_settings','set_incoming',
+      'connection_settings','set_connection_instructions','set_sharing'].includes(args.op)) return query(args);
     assert.deepEqual(args,{op:'activity'});
     return response === null ? new Response(null,{status:403}) : Response.json(response);
   }, (fn,ms)=>{timers.push({fn,ms});return timers.length},()=>{});
@@ -47,8 +56,9 @@ async function view(data, query, preview) {
   const all=()=>Object.values(selectors).flatMap(collect);
   const strings=()=>all().filter(x=>!x.hidden).map(n=>n.textContent).join(' ');
   const get=label=>all().find(n=>n.textContent===label);
-  return {calls,doc,hooks,timers,strings,get,all,change:d=>response=d,
-    filter:()=>all().find(n=>n.tag==='select'),
+  return {calls,doc,hooks,timers,strings,get,all,icons,change:d=>response=d,
+    reload:()=>hooks.pageshow({persisted:true}),
+    filter:()=>all().find(n=>n.className==='filter-events'),
     channel:()=>all().find(n=>n.className==='channel')};
 }
 
@@ -70,8 +80,10 @@ test('protocol details require a click and render raw and formatted fields as in
   const {data,ref,detail,fields,digest}=packetFixture();
   const v=await view(data,()=>Response.json(detail));
   assert.equal(v.calls.length,2);
+  assert.equal(v.get('View protocol'),undefined);
+  v.get('Site activity').onclick();
   assert.equal(v.all().filter(n=>n.textContent==='View protocol').length,1);
-  assert.match(v.strings(),/Events before the upgrade/);
+  assert.match(v.strings(),/Older events/);
   assert.ok(!v.strings().includes(ref));
   const filter=v.filter();
   filter.value='protocol'; filter.onchange();
@@ -79,9 +91,11 @@ test('protocol details require a click and render raw and formatted fields as in
   assert.equal(v.calls.length,2);
   const btn=v.get('View protocol');
   assert.equal(btn['aria-expanded'],'false');
+  assert.equal(btn['aria-label'],'View protocol');
   await btn.onclick();
   assert.deepEqual(v.calls.at(-1),{op:'protocol_detail',ref});
   assert.equal(btn['aria-expanded'],'true');
+  assert.equal(btn['aria-label'],'Hide protocol');
   assert.equal(v.get('Raw signed packet').tag,'summary');
   assert.equal(v.get(detail.packet.body).tag,'pre');
   assert.equal(v.get(JSON.stringify(fields,null,2)).tag,'pre');
@@ -109,7 +123,7 @@ test('archive paging is topic scoped and never loads packets automatically or re
     // A redacted response must never render a stray raw envelope.
     return Response.json({...redacted,packet:detail.packet});
   });
-  assert.equal(v.get('Saved packets').hidden,true);
+  assert.equal(v.get('Saved packets'),undefined);
   v.channel().onclick();
   assert.equal(v.calls.length,2);
   assert.equal(v.get('Saved packets').hidden,false);
@@ -140,8 +154,8 @@ test('detail or page arriving after a change of view, expiry or hidden state is 
       v.channel().onclick();
       const pending=v.get(op).onclick();
       assert.equal(v.calls.length,3);
-      if(action==='Refresh') await v.get('Refresh').onclick();
-      if(action==='filter') v.get('Show all').onclick();
+      if(action==='Refresh') await v.reload();
+      if(action==='filter') v.get('Site activity').onclick();
       if(action==='hidden'){ v.doc.hidden=true; v.hooks.visibilitychange(); }
       if(action==='expiry') v.timers.at(-1).fn();
       if(action==='cancel') await v.get(op==='Saved packets'?'Back to recent':'Hide protocol').onclick();
@@ -157,6 +171,7 @@ test('missing or malformed records never leak raw fallback data or trigger autom
   for(const bad of [null,{...detail,format:'unknown'},{...detail,digest:'invalid'},
     {...detail,packet:{sig:'signed-data',body:'malformed'}}]){
     const v=await view(data,()=>bad ? Response.json(bad) : new Response(null,{status:403}));
+    v.get('Site activity').onclick();
     await v.get('View protocol').onclick();
     assert.match(v.strings(),/details unavailable/);
     assert.doesNotMatch(v.strings(),/signed-data|malicious|Saved message/);
@@ -172,19 +187,22 @@ test('overview uses only minimal reads, escapes topics, filters locally and dist
   const v=await view(snapshot());
   assert.deepEqual(v.calls,[{op:'session',view:'activity'},{op:'activity'}]);
   assert.equal(v.get(title).tag,'bdi');
+  assert.doesNotMatch(v.strings(),/Refresh|Manage access|Delivery accepted|Event log|Revoke access/);
+  assert.equal(v.channel()['aria-expanded'],'false');
+  v.get('Site activity').onclick();
   assert.match(v.strings(),/Delivery accepted/);
   assert.match(v.strings(),/doesn’t prove a Dot woke/);
   assert.match(v.strings(),/Connection revoked/);
   v.channel().onclick();
   assert.doesNotMatch(v.strings(),/Connection revoked|Site connected/);
-  assert.equal(v.channel()['aria-pressed'],'true');
-  v.get('Show all').onclick();
+  assert.equal(v.channel()['aria-expanded'],'true');
+  v.get('Site activity').onclick();
   assert.match(v.strings(),/Connection revoked/);
   const filter=v.filter();
   filter.value='permission'; filter.onchange();
   assert.match(v.strings(),/Connection revoked/);
   assert.doesNotMatch(v.strings(),/Site connected/);
-  v.get('Show all').onclick();
+  filter.value='';filter.onchange();
   assert.equal(filter.value,'');
   assert.match(v.strings(),/Site connected/);
   assert.equal(v.calls.length,2);
@@ -196,6 +214,9 @@ test('a software report is informational and receipt direction remains separate 
     channel.agentRead={at:data.asOf-120000,direction};
     channel.readReceipts=direction==='outgoing';
     const v=await view(data);
+    assert.ok(v.get('v0.9.1'));
+    assert.doesNotMatch(v.strings(),/Peer reports|receipt|Delivery accepted/);
+    v.channel().onclick();
     assert.ok(v.get('Peer reports v0.9.1'));
     const times=v.all().filter(n=>n.className==='peer-report').map(n=>n.children.find(c=>c.tag==='time')?.dateTime);
     assert.deepEqual(times,[channel.peerSoftware.at,channel.agentRead.at].map(ms=>new Date(ms).toISOString()));
@@ -207,7 +228,9 @@ test('a software report is informational and receipt direction remains separate 
     assert.deepEqual(v.calls,[{op:'session',view:'activity'},{op:'activity'}]);
   }
   const absent=await view(snapshot());
-  assert.ok(absent.get('Peer version unknown'));
+  assert.ok(!absent.get('Version unknown'));
+  absent.channel().onclick();
+  assert.ok(absent.get('Version unknown'));
   assert.ok(absent.get('Send Dot read receipts · Off'));
   assert.doesNotMatch(absent.strings(),/Last read receipt|unread/i);
   for(const [version,direction,delta] of [['<img onerror="unsafe">','human',0],['0.9.1','incoming',1],
@@ -216,19 +239,23 @@ test('a software report is informational and receipt direction remains separate 
     data.channels[0].peerSoftware={version,at};
     data.channels[0].agentRead={direction,at};
     const v=await view(data);
-    assert.ok(v.get('Peer version unknown'));
+    assert.ok(!v.get('Version unknown'));
+    v.channel().onclick();
+    assert.ok(v.get('Version unknown'));
     assert.doesNotMatch(v.strings(),/Peer reports|unsafe|Last read receipt/);
   }
   const waiting=snapshot();
   Object.assign(waiting.channels[0],{status:'pending',peerSoftware:{version:'0.9.1',at:waiting.asOf}});
   const pending=await view(waiting);
+  pending.channel().onclick();
   assert.ok(pending.get('Peer reports v0.9.1'));
   assert.doesNotMatch(pending.strings(),/Last read receipt|Send Dot read receipts/);
   const other=snapshot();
   other.channels.shift();
   Object.assign(other.channels[0],{peerSoftware:{version:'0.9.1',at:other.asOf},
     agentRead:{direction:'incoming',at:other.asOf},readReceipts:true});
-  assert.doesNotMatch((await view(other)).strings(),/Peer reports|Last read receipt|Send Dot read receipts/);
+  const stale=await view(other);stale.channel().onclick();
+  assert.doesNotMatch(stale.strings(),/Peer reports|Last read receipt|Send Dot read receipts/);
 });
 
 test('only an agent.read request denotes a Dot acknowledgment, while its .ok response confirms receipt acceptance',async()=>{
@@ -242,6 +269,7 @@ test('only an agent.read request denotes a Dot acknowledgment, while its .ok res
     const message=uid(),body=JSON.stringify({kind,data:{message,peer:uid(),room:uid(),channel:uid()}});
     const v=await view(data,()=>Response.json({...detail,kind,direction,packet:{body,sig:'synthetic'},saved:null}));
     assert.ok(!v.strings().includes(explanation));
+    v.channel().onclick();
     await v.get('View protocol').onclick();
     assert.deepEqual(v.calls.slice(2),[{op:'protocol_detail',ref}]);
     assert.ok(v.strings().includes(explanation));
@@ -254,26 +282,27 @@ test('only an agent.read request denotes a Dot acknowledgment, while its .ok res
 
 test('activity clears on access loss, old snapshots, a hidden page and expiry and reloads after return',async()=>{
   const v=await view(snapshot());
-  const jump=v.get('Event log ↓');
+  const jump=v.get('Site activity');
   v.change(null);
-  await v.get('Refresh').onclick();
+  await v.reload();
   assert.ok(!v.get(title));
-  assert.equal(jump.onclick,null);
+  jump.onclick();
+  assert.ok(!v.get('Event log'));
   assert.match(v.strings(),/unavailable/);
   v.change(snapshot(Date.now()-400000));
-  await v.get('Refresh').onclick();
+  await v.reload();
   assert.ok(!v.get(title));
   const current=snapshot();
   current.channels[0].expiresAt=Date.now()+15000;
   current.channels[0].durable=false;
   v.change(current);
-  await v.get('Refresh').onclick();
+  await v.reload();
   assert.ok(v.get(title));
   const timer=v.timers.at(-1);
   assert.ok(timer.ms>0 && timer.ms<=15000);
   timer.fn();
   assert.ok(!v.get(title));
-  await v.get('Refresh').onclick();
+  await v.reload();
   v.doc.hidden=true;
   v.hooks.visibilitychange();
   assert.ok(!v.get(title));
@@ -281,6 +310,7 @@ test('activity clears on access loss, old snapshots, a hidden page and expiry an
   v.change({asOf:Date.now(),channels:[],events:[]});
   await v.hooks.visibilitychange();
   assert.match(v.strings(),/No direct channels yet/);
+  v.get('Site activity').onclick();
   assert.match(v.strings(),/No recent events/);
   assert.ok(!v.get(title));
 });
@@ -300,6 +330,7 @@ test('only active durable connections show a known transport, with automatic upg
     ['upgrading','Upgrading'],['p2p','Peer-to-peer']]) {
     row.transport=mode;
     const v=await view(data);
+    v.channel().onclick();
     assert.equal(v.get(label).tag,'strong');
     assert.equal(v.calls.length,2);
     if (mode==='available') assert.match(v.strings(),/Switches automatically/);
@@ -308,7 +339,8 @@ test('only active durable connections show a known transport, with automatic upg
     {status:'pending'},{status:'revoked'},{transport:'__proto__'},{transport:'<img onerror=run()>'}]) {
     const base=snapshot();
     Object.assign(base.channels[0],{transport:'p2p'},changes);
-    assert.doesNotMatch((await view(base)).strings(),/Peer-to-peer|__proto__|onerror=run/);
+    const v=await view(base); v.channel().onclick();
+    assert.doesNotMatch(v.strings(),/Peer-to-peer|__proto__|onerror=run/);
   }
 });
 
@@ -337,7 +369,7 @@ test('review a per-channel limit before deleting oldest messages and packets, th
   const data=withHistory();
   let resolve;
   const v=await view(data,args=>args.op==='history_limit' ? Response.json(review) : new Promise(done=>resolve=done));
-  assert.ok(v.get('History · No message limit'));
+  assert.ok(!v.get('History limit · No message limit'));
   assert.ok(!v.get('Review change'));
   assert.ok(!v.get('Saved packets') || v.get('Saved packets').hidden);
   const editor=editLimit(v);
@@ -370,8 +402,8 @@ test('review a per-channel limit before deleting oldest messages and packets, th
   await saving;
   assert.deepEqual(v.calls.at(-1),{op:'activity'});
   assert.equal(v.calls.length,6);
-  assert.ok(v.get('History · Keep the latest 2 messages'));
-  assert.equal(v.channel()['aria-pressed'],'true');
+  assert.ok(v.get('History limit · Keep the latest 2 messages'));
+  assert.equal(v.channel()['aria-expanded'],'true');
   assert.match(v.strings(),/History limit saved.*Removed 3 messages/);
   assert.ok(!v.get('Delete 3 messages and save'));
 });
@@ -394,7 +426,7 @@ test('removing the cap and setting either boundary keep paused saving paused',as
     assert.deepEqual(v.calls.slice(2),[{op:'history_limit',selector,capacity},
       {op:'set_history_limit',selector,capacity,revision:review.revision,confirmEviction:false},{op:'activity'}]);
     assert.match(v.strings(),/History limit saved/);
-    if(capacity===null)assert.ok(v.get('History · No message limit'));
+    if(capacity===null)assert.ok(v.get('History limit · No message limit'));
   }
 });
 
@@ -423,7 +455,7 @@ test('late review responses are dropped after an edit, channel switch, refresh, 
     const pending=editor.change(2);
     if(action==='edit'){editor.field.value='1';editor.field.oninput();}
     if(action==='switch')v.all().filter(n=>n.className==='channel')[1].onclick();
-    if(action==='refresh')await v.get('Refresh').onclick();
+    if(action==='refresh')await v.reload();
     if(action==='expire')v.timers.at(-1).fn();
     if(action==='hide'){v.doc.hidden=true;v.hooks.visibilitychange();}
     resolve(Response.json(review));
@@ -443,6 +475,7 @@ test('the protocol inspector opens one saved message and the conversation links 
     return Response.json({items:[{message,at,direction,text:'Synthetic message'}],enabled:true,count:1,next:null});
   });
   assert.equal(v.calls.length,2);
+  v.get('Site activity').onclick();
   await v.get('View protocol').onclick();
   assert.equal(v.calls.length,3);
   v.get('View saved message').onclick();
@@ -458,7 +491,7 @@ test('the protocol inspector opens one saved message and the conversation links 
   await v.get(kind).onclick();
   assert.deepEqual(v.calls.at(-1),{op:'protocol_detail',ref});
   assert.equal(v.get('signed-data').tag,'pre');
-  v.get('Show all').onclick();
+  v.get('Site activity').onclick();
   assert.ok(!v.get('signed-data'));
   assert.ok(!v.get('Synthetic message'));
 });
@@ -469,11 +502,10 @@ test('the profile panel mounts once per owner snapshot and clears when hidden',a
   data.channels[0].history.storageLimited=true;
   const v=await view(data);
   assert.equal(v.get('Birch').tag,'bdi');
-  assert.ok(v.get('Storage limit reached. Check available space.'));
   v.channel().onclick();
-  v.get('Show all').onclick();
-  assert.equal(v.all().filter(n=>n.textContent==='Invite').length,1);
-  v.get('Invite').onclick();
+  assert.ok(v.get('Storage limit reached. Check available space.'));
+  v.get('Site activity').onclick();
+  assert.equal(v.all().filter(n=>n.textContent==='Create link').length,1);
   assert.ok(v.get('Create link'));
   assert.equal(v.calls.length,2);
   v.doc.hidden=true;
@@ -502,29 +534,68 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   assert.doesNotMatch(html,/\bfetch\s*\(|chatgpt\.site/);
   const v=await view(null,null,source);
   assert.ok(v.get('Birch'));
-  v.get('Invite').onclick();
-  await v.get('Create link').onclick();
-  const link=v.all().find(n=>n.tag==='textarea');
-  assert.match(link.value,/^https:\/\/dot\.birch\.example\/invite#[a-z]{43}\.[0-9]{64}$/);
-  await v.get('Copy link').onclick();
+  assert.equal(v.icons.size,1);
+  assert.equal(v.get('Event log'),undefined);
+  const link=v.all().find(n=>n.className==='dot-url');
+  assert.match(link.value,/^https:\/\/dot\.birch\.example\/invite\/[a-z]{43}#[a-z]{43}\.[0-9]{64}$/);
+  await v.get('Copy').onclick();
   assert.ok(v.get('Preview · Copy simulated'));
   const first=link.value;
+  v.get('…').onclick();
   v.get('Reset link').onclick();
   assert.match(v.strings(),/cancels all pending requests/);
   await v.get('Replace link').onclick();
-  const replacement=v.all().find(n=>n.tag==='textarea');
+  const replacement=v.all().find(n=>n.className==='dot-url');
   assert.ok(replacement.value && replacement.value!==first);
+  v.get('…').onclick();
   v.get('Revoke link').onclick();
   assert.match(v.strings(),/cancels all pending requests/);
   await v.get('Confirm revocation').onclick();
   assert.equal(link.value,'');
   assert.equal(replacement.value,'');
   assert.ok(v.get('Invite link revoked.'));
-  v.get('Edit profile').onclick();
-  v.all().find(n=>n.tag==='input' && n.type==='text').value='Rowan';
-  await v.get('Save profile').onclick();
-  assert.ok(v.get('Rowan'));
+  v.get('…').onclick();
+  v.get('Sync with my Dot').onclick();
+  await v.get('Copy prompt').onclick();
+  assert.ok(v.get('Preview · Prompt copy simulated'));
+  v.get('Cancel').onclick();
+  assert.ok(v.get('Clear profile'));
+  v.get('…').onclick();
+  assert.ok(v.get('Birch'));
+  await v.get('Incoming messages').onclick();
+  v.get('Edit instructions').onclick();
+  v.all().find(n=>n.tag==='textarea').value='Summarize any changes.';
+  await v.get('Save instructions').onclick();
+  assert.ok(v.get('Summarize any changes.'));
+  await v.get('Reset to default').onclick();
+  assert.match(v.strings(),/Promptly tell me privately/);
+  await v.get('Incoming messages').onclick();
+  await v.get('Your Site and fingerprint').onclick();
+  assert.ok(v.get('https://dot.birch.example'));
+  await v.get('Your Site and fingerprint').onclick();
+  assert.ok(!v.get('https://dot.birch.example'));
+  v.all().filter(n=>n.className==='channel')[1].onclick();
+  assert.ok(v.get('Send Dot read receipts · Off'));
+  assert.ok(v.get('Version unknown'));
   v.channel().onclick();
+  await v.get('Permissions').onclick();
+  assert.equal(v.get('Permissions')['aria-label'],'Permissions');
+  assert.ok(v.get('Connection instructions'));
+  v.get('Add rule').onclick();
+  v.all().find(n=>n.tag==='textarea').value='Share only the selected trail.';
+  v.get('Review sharing').onclick();
+  await v.get('Approve sharing').onclick();
+  assert.ok(v.get('Share only the selected trail.'));
+  v.get('Revoke sharing').onclick();
+  await v.get('Confirm removal').onclick();
+  assert.ok(!v.get('Share only the selected trail.'));
+  v.get('Revoke access').onclick();
+  assert.ok(v.get('Confirm revocation'));
+  v.get('Cancel').onclick();
+  assert.ok(!v.get('Confirm revocation'));
+  assert.equal(v.get('Revoke access').hidden,false);
+  assert.ok(v.get('a'.repeat(64)));
+  await v.get('Permissions').onclick();
   await v.get('View history').onclick();
   const messages=()=>v.all().filter(n=>n.className==='hist-body');
   assert.equal(messages().length,7);
@@ -534,9 +605,9 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   assert.ok(v.get('Peer Dot acknowledged reading'));
   assert.ok(v.get('Your Dot sent a read receipt'));
   assert.ok(v.get('Last read receipt from peer Dot'));
-  assert.ok(v.get('Send Dot read receipts · On') && v.get('Send Dot read receipts · Off'));
+  assert.ok(v.get('Send Dot read receipts · On') && !v.get('Send Dot read receipts · Off'));
   assert.match(v.strings(),/Peer reports v\d+\.\d+\.\d+/);
-  assert.ok(v.get('Peer version unknown'));
+  assert.ok(!v.get('Version unknown'));
   await v.get('Preview').onclick();
   assert.ok(v.all().some(n=>n.tag==='img' && n.src.startsWith('blob:')));
   await v.get('Hide preview').onclick();
@@ -562,7 +633,7 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   assert.match(v.strings(),/Your Site accepted the peer Dot’s read receipt/);
   await v.get('Back to conversation').onclick();
   assert.equal(messages().length,7);
-  v.get('Show all').onclick();
+  v.get('Site activity').onclick();
   const editor=editLimit(v);
   await editor.change(3);
   await v.get('Delete 4 messages and save').onclick();
@@ -613,6 +684,7 @@ test('transport badges require current pins and grants; private migration record
     assert.doesNotMatch(serialized,/internal-epoch|no-preview|private-id|synthetic-demo-key|unsent-text|file-ticket/);
     for (const id of [room,peer,fingerprint,channel,ticket,s.key.kid]) assert.ok(!serialized.includes(id));
     const rendered=await view(projection);
+    rendered.channel().onclick();
     assert.ok(rendered.get('Peer-to-peer'));
     assert.doesNotMatch(rendered.strings(),/internal-epoch|no-preview|private-id|synthetic-demo-key|unsent-text|file-ticket/);
     assert.deepEqual(s,before);
@@ -624,4 +696,273 @@ test('transport badges require current pins and grants; private migration record
     row.connection.state='revoked';
     assert.equal(await mode(),undefined);
   }
+});
+
+test('opening permissions is an explicit, exact-row read and Escape clears a late response',async()=>{
+  const data=withHistory();
+  data.channels[1]={...data.channels[0],history:{selector:'another-row'}};
+  let resolve;
+  const v=await view(data,()=>new Promise(done=>resolve=done));
+  const channel=v.channel();
+  const panel=v.all().find(n=>n.id===channel['aria-controls']);
+  assert.equal(channel.tag,'button');
+  assert.equal(panel.hidden,true);
+  assert.equal(panel['aria-labelledby'],channel.id);
+  channel.onclick();
+  assert.equal(panel.hidden,false);
+  assert.equal(v.calls.length,2);
+  const pending=v.get('Permissions').onclick();
+  assert.deepEqual(v.calls.at(-1),{op:'access_detail',selector});
+  let stopped=false;
+  panel.onkeydown({key:'Escape',preventDefault(){stopped=true;}});
+  assert.equal(stopped,true);
+  assert.equal(panel.hidden,true);
+  assert.equal(channel.focused,true);
+  assert.equal(channel['aria-expanded'],'false');
+  v.all().filter(n=>n.className==='channel')[1].onclick();
+  resolve(Response.json({row:{id:'first',direct:true,peer:'demo',host:'inert.example',fingerprint:'mock',
+    connection:{state:'active'},sharing:{policy:'do not leak'}},host:false,subscribed:true}));
+  await pending;
+  assert.doesNotMatch(v.strings(),/do not leak|Revoke access|inert.example/);
+  assert.equal(v.calls.length,3);
+});
+
+test('the favicon follows the validated owner avatar and is removed on hide, expiry, sign-out or owner loss',async()=>{
+  const data=snapshot();
+  const avatar='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=';
+  data.identity={name:'Birch',avatar,invite:{active:false,singleUse:false,revision:null,pending:false}};
+  for(const action of ['hidden','pagehide','expired','401','403']){
+    const v=await view(data,()=>Response.json({error:'owner_required'},{status:Number(action)}));
+    assert.equal(v.icons.size,1);
+    const [icon]=v.icons;
+    assert.equal(icon.rel,'icon');
+    assert.equal(icon.href,'data:image/png;base64,'+avatar);
+    if(action==='hidden'){v.doc.hidden=true;v.hooks.visibilitychange();}
+    else if(action==='pagehide')v.hooks.pagehide();
+    else if(action==='expired')v.timers.at(-1).fn();
+    else await v.get('Your Site and fingerprint').onclick();
+    assert.equal(v.icons.size,0);
+    assert.ok(!v.get('Birch'));
+    assert.ok(!v.get(title));
+  }
+  for (const bad of ['https://private.invalid/image.png','not base64','PHN2Zz4=',null]){
+    data.identity.avatar=bad;
+    assert.equal((await view(data)).icons.size,0);
+  }
+});
+
+const guidance='Send a private note when something needs a decision.';
+const site='https://test.apricot.chatgpt.site',pin='d'.repeat(64),audience='peer-local';
+async function settingsPage({scope='post',durable=true,override,fail}={}) {
+  const snapshotData=withHistory(), now=snapshotData.asOf;
+  const grant={id:audience,status:'active',site,fingerprint:pin,scope,exp:durable?null:now+3600000};
+  Object.assign(snapshotData.channels[0],{durable,scope,expiresAt:grant.exp});
+  const row={id:'local-room',title,direct:{site,fingerprint:pin},members:[grant],mode:'all',
+    connection:durable?{title,scope,state:'active',channel:'channel-0'}:undefined};
+  const incoming={instructions:guidance,defaultInstructions:guidance,source:'default',revision:'none',updatedAt:null};
+  const local={room:row.id,channel:durable?'channel-0':null,peer:audience,site,fingerprint:pin,
+    scope,title,durable,expiresAt:grant.exp,instructions:'Suggest quiet outings.',source:'owner_chat',revision:'r-initial',
+    updatedAt:now-3600000,canShare:durable,sharing:{active:false,policy:'',revision:'none',expiresAt:null},
+    incoming,...override};
+  let writes=0;
+  const v=await view(snapshotData,async args=>{
+    const error=fail?.(args);
+    if(error)return error;
+    const changed=()=>({revision:'v-'+(++writes),source:'owner_site',updatedAt:Date.now()});
+    switch(args.op) {
+      case 'access_detail': return Response.json({row,host:true,subscribed:true});
+      case 'incoming_settings':return Response.json(incoming);
+      case 'set_incoming':return Response.json(Object.assign(incoming,changed(),
+        {instructions:args.instructions||guidance}));
+      case 'connection_settings':return Response.json(local);
+      case 'set_connection_instructions':return Response.json(Object.assign(local,changed(),{instructions:args.instructions}));
+      case 'set_sharing': {
+        local.sharing={policy:args.policy,active:!!args.policy,expiresAt:args.expiresAt,...changed()};
+        return Response.json({revision:local.sharing.revision});
+      }
+      default: throw Error('Unexpected operation '+args.op);
+    }
+  });
+  const edit=label=>v.all().find(x=>x.tag==='textarea' && x['aria-label']===label);
+  const expiry=()=>v.all().find(x=>x.type==='datetime-local');
+  return {...v,local,edit,expiry,permissions:async()=>{
+    v.channel().onclick();
+    await v.get('Permissions').onclick();
+  }};
+}
+
+test('incoming settings stay private until opened, honor the 500 character limit and reset using the last revision',async()=>{
+  const v=await settingsPage();
+  assert.equal(v.calls.length,2);
+  assert.doesNotMatch(v.strings(),/instructions|private note|sharing|quiet outings/i);
+  const trigger=v.get('Incoming messages');
+  assert.equal(trigger['aria-expanded'],'false');
+  await trigger.onclick();
+  assert.deepEqual(v.calls.at(-1),{op:'incoming_settings'});
+  assert.ok(v.get(guidance));
+  assert.equal(trigger['aria-expanded'],'true');
+  assert.ok(!v.get('Reset to default'));
+  v.get('Edit instructions').onclick();
+  const field=v.edit('Instructions');
+  assert.equal(field.value,guidance);
+  assert.equal(field.maxLength,500);
+  const save=v.get('Save instructions');
+  for(const text of ['   ','q'.repeat(501)]){
+    field.value=text;
+    await save.onclick();
+    assert.equal(v.calls.length,3);
+  }
+  const text='<img src=x> Tell me about time changes.';
+  field.value=text;
+  await Promise.all([save.onclick(),save.onclick()]);
+  assert.deepEqual(v.calls.slice(3),[{op:'set_incoming',revision:'none',instructions:text}]);
+  assert.equal(v.get(text).tag,'p');
+  assert.equal(field.value,'');
+  await v.get('Reset to default').onclick();
+  assert.deepEqual(v.calls.at(-1),{op:'set_incoming',revision:'v-1',instructions:''});
+  assert.ok(v.get(guidance));
+  assert.ok(!v.get('Reset to default'));
+  v.get('Edit instructions').onclick();
+  const abandoned=v.edit('Instructions'),stale=v.get('Save instructions');
+  await trigger.onclick();
+  assert.equal(abandoned.value,'');
+  assert.ok(!v.get(guidance));
+  await stale.onclick();
+  assert.equal(v.calls.length,5);
+});
+
+test('peer guidance changes only the pinned local context, independently of sharing and the Site-wide rule',async()=>{
+  for(const scope of ['post','negotiate','read'])for(const durable of scope==='read'?[false]:[true,false]){
+    const v=await settingsPage({scope,durable});
+    await v.permissions();
+    assert.deepEqual(v.calls.slice(2),[{op:'access_detail',selector},{op:'connection_settings',selector}]);
+    assert.ok(v.get('Connection instructions'));
+    if(scope==='read')assert.match(v.strings(),/notifications only/);
+    assert.equal(!!v.get('Add rule'),durable);
+    assert.ok(!v.get(guidance));
+    v.get('Edit instructions').onclick();
+    const field=v.edit('Instructions');
+    assert.equal(field.value,'Suggest quiet outings.');
+    field.value='Avoid noisy venues.';
+    await v.get('Save instructions').onclick();
+    const target={op:'set_connection_instructions',selector,peer:audience,fingerprint:pin};
+    assert.deepEqual(v.calls.at(-1),{...target,revision:'r-initial',instructions:'Avoid noisy venues.'});
+    assert.ok(v.get('Avoid noisy venues.'));
+    await v.get('Clear instructions').onclick();
+    assert.deepEqual(v.calls.at(-1),{...target,revision:'v-1',instructions:''});
+    assert.ok(!v.get('Avoid noisy venues.'));
+    assert.ok(!v.get('Clear instructions'));
+    assert.equal(v.calls.length,6);
+  }
+});
+
+test('sharing requires review of this exact peer, topic, rule and expiry, then rereads after approve and revoke',async()=>{
+  const v=await settingsPage();
+  await v.permissions();
+  v.get('Add rule').onclick();
+  const text='Only available meeting times. <script>never run</script>';
+  const field=v.edit('What may your Dot share?');
+  assert.equal(field.maxLength,500);
+  field.value=text;
+  const review=v.get('Review sharing');
+  v.expiry().value='2001-10-11T11:30';
+  review.onclick();
+  assert.ok(!v.get('Approve sharing'));
+  assert.match(v.strings(),/future local time/);
+  const future=new Date();
+  future.setFullYear(future.getFullYear()+1,5,15);
+  future.setHours(14,0,0,0);
+  v.expiry().value=future.getFullYear()+'-06-15T14:00';
+  review.onclick();
+  assert.equal(v.calls.length,4);
+  assert.equal(v.get(text).tag,'p');
+  assert.equal(v.all().filter(n=>n.textContent===text).length,1);
+  assert.ok(!v.all().some(n=>n.tag==='script'));
+  const card=v.all().find(n=>n.className==='setting-share');
+  assert.ok([site,title,pin,text].every(t=>card.children.some(n=>n.textContent===t)));
+  assert.match(v.strings(),/Expires /);
+  const canceled=v.get('Approve sharing');
+  v.get('Cancel').onclick();
+  await canceled.onclick();
+  assert.equal(v.calls.length,4);
+  assert.equal(v.edit('What may your Dot share?').value,text);
+  v.get('Review sharing').onclick();
+  const approve=v.get('Approve sharing');
+  await Promise.all([approve.onclick(),approve.onclick()]);
+  const target={op:'set_sharing',selector,peer:audience,fingerprint:pin,channel:'channel-0'};
+  const read={op:'connection_settings',selector};
+  assert.deepEqual(v.calls.slice(4),[{...target,revision:'none',policy:text,expiresAt:future.getTime()},read]);
+  assert.equal(v.all().filter(n=>n.textContent===text).length,1);
+  v.get('Edit rule').onclick();
+  assert.equal(v.edit('What may your Dot share?').value,text);
+  v.expiry().value='';
+  v.get('Review sharing').onclick();
+  assert.ok(v.get('Until revoked'));
+  await v.get('Approve sharing').onclick();
+  assert.deepEqual(v.calls.slice(6),[{...target,revision:'v-1',policy:text,expiresAt:null},read]);
+  v.get('Revoke sharing').onclick();
+  const stale=v.get('Confirm removal');
+  v.get('Cancel').onclick();
+  await stale.onclick();
+  assert.equal(v.calls.length,8);
+  v.get('Revoke sharing').onclick();
+  await v.get('Confirm removal').onclick();
+  assert.deepEqual(v.calls.slice(8),[{...target,revision:'v-2',policy:'',expiresAt:null},read]);
+  assert.ok(v.get('Add rule'));
+  assert.ok(!v.get(text));
+});
+
+test('expired, unbound or inactive rules stay hidden and settings failures leave revocation usable',async()=>{
+  const policy='Only share opening hours.';
+  for(const override of [{active:true,expiresAt:Date.now()-60000},{active:false,expiresAt:null}]){
+    const v=await settingsPage({override:{sharing:{revision:'opaque',policy,...override}}});
+    await v.permissions();
+    assert.ok(!v.get(policy));
+    assert.ok(!v.get('Revoke sharing'));
+    assert.ok(v.get('Add rule'));
+  }
+  for (const mismatch of [{channel:'wrong'},{fingerprint:'b'.repeat(64)},{title:'different'},{scope:'read'},null]) {
+    const v=await settingsPage({override:mismatch,fail:args=>!mismatch && args.op==='connection_settings' &&
+      Response.json({error:'unavailable'},{status:409})});
+    await v.permissions();
+    assert.match(v.strings(),/Instructions unavailable/);
+    assert.ok(!v.get('Add rule'));
+    assert.ok(!v.get('Edit instructions'));
+    assert.ok(v.get('Revoke access'));
+  }
+  const v=await settingsPage({fail:args=>args.op==='set_connection_instructions' &&
+    Response.json({error:'changed'},{status:409})});
+  await v.permissions();
+  const clear=v.get('Clear instructions');
+  await clear.onclick();
+  await clear.onclick();
+  assert.match(v.strings(),/Change unconfirmed/);
+  assert.ok(v.get('Revoke access'));
+  assert.equal(v.calls.length,5);
+});
+
+test('switch, collapse and page hide invalidate outstanding sharing approvals and stale responses',async()=>{
+  for (const action of ['switch','collapse','hide']) {
+    const v=await settingsPage();
+    await v.permissions();
+    v.get('Add rule').onclick();
+    v.edit('What may your Dot share?').value='Only the current book title.';
+    v.get('Review sharing').onclick();
+    const actionButton=v.get('Approve sharing');
+    if(action==='switch')v.all().filter(n=>n.className==='channel')[1].onclick();
+    if(action==='collapse')await v.get('Permissions').onclick();
+    if(action==='hide'){v.doc.hidden=true;v.hooks.visibilitychange();}
+    await actionButton.onclick();
+    assert.equal(v.calls.length,4);
+    assert.ok(!v.get('Only the current book title.'));
+  }
+  let finish;
+  const v=await settingsPage({fail:args=>args.op==='connection_settings' && new Promise(done=>finish=done)});
+  v.channel().onclick();
+  const pending=v.get('Permissions').onclick();
+  await new Promise(done=>setImmediate(done));
+  await v.get('Permissions').onclick();
+  finish(Response.json(v.local));
+  await pending;
+  assert.ok(!v.get('Suggest quiet outings.'));
 });

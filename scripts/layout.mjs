@@ -9,7 +9,7 @@ export function layout(name) {
     const stat = lstatSync(path);
     if (stat.isDirectory()) continue;
     assert.ok(stat.isFile() && !rel.includes("..") &&
-      /(?:\.(?:md|mjs|yaml|sql)|package\.json|\.gitignore)$/.test(rel), path);
+      (rel==="scripts/profile-avatar.py" || /(?:\.(?:md|mjs|yaml|sql)|package\.json|\.gitignore)$/.test(rel)), path);
     files.push([rel, path]);
   }
   return files;

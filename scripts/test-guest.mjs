@@ -74,9 +74,11 @@ async function rehearse(dest) {
       for (const operation of ["connect_peer","sync_peer","claim_notice","claim_offer","receive_image","set_image_receipt","set_sharing","revoke_peer","channel_message"])
         assert.ok(catalog.some(t=>t.name===operation));
       if (catalog.some(t=>t.name==="conversation_history")) {
-        if(version==="0.9.1")for(const op of ["set_read_receipts","ack_message"])
+        if(version==="0.9.2")for(const op of ["profile_status","profile_clear","sync_dot_profile","invite_link","incoming_settings","set_incoming","connection_settings","set_connection_instructions"])
           assert.ok(catalog.some(t=>t.name===op));
-        if(version==="0.9.0" || version==="0.9.1"){
+        if(["0.9.1","0.9.2"].includes(version))for(const op of ["set_read_receipts","ack_message"])
+          assert.ok(catalog.some(t=>t.name===op));
+        if(["0.9.0","0.9.1","0.9.2"].includes(version)){
           for(const name of ["claim_invitation","invite_create","invite_revoke","invitation_requests",
             "accept_invite","decline_invite","request_invite","history_limit","set_history_limit"])
             assert.ok(catalog.some(t=>t.name===name),name);
@@ -99,6 +101,86 @@ async function rehearse(dest) {
         env.DB.sql.exec(read(dest,migration));
       }
       assert.equal(catalog.find(t=>t.name==="create_direct").inputSchema.properties.durable.type,"boolean");
+      if(version==="0.9.2"){
+        const installer=await load(skill,"scripts/sync-profile.mjs");
+        const {syncPrimaryProfile,checkPrimaryProfile}=installer;
+        const {checkDisplay,applyDisplay}=await load(skill,"scripts/private-profile.mjs");
+        const call=(name,raw=false)=>async args=>{
+          const result=await (await send(origin+"/mcp",{
+            method:"POST",headers:{"content-type":"application/json","oai-authenticated-user-id":"synthetic-owner"},
+            body:JSON.stringify({method:"tools/call",id:1,jsonrpc:"2.0",params:{name,arguments:args}})
+          })).json();
+          assert.ok(result.result && !result.result.isError);
+          return raw ? result.result : JSON.parse(result.result.content[0].text);
+        };
+        const initial=await call("incoming_settings")({});
+        assert.equal(initial.source,"default");
+        assert.equal(initial.defaultInstructions,initial.instructions);
+        for(const op of ["incoming_settings","set_incoming","connection_settings","set_connection_instructions","set_sharing"])
+          assert.equal((await api(op,"synthetic-visitor")).status,403);
+        const preference=await call("set_incoming")({instructions:"Tell me when I have a decision.",revision:initial.revision});
+        assert.deepEqual(await (await api("incoming_settings")).json(),preference);
+        assert.equal(preference.source,"owner_chat");
+        const reset=await call("set_incoming")({instructions:"",revision:preference.revision});
+        assert.equal(reset.instructions,initial.instructions);
+        const plan={origin,fingerprint,operation:"install",approved:true,actor:"primary-dot",context:"private-owner"};
+        const tools={profile_status:call("profile_status"),sync_dot_profile:call("sync_dot_profile")};
+        assert.equal((await syncPrimaryProfile(plan,tools)).state,"profile_unavailable");
+        assert.equal((await tools.profile_status({})).mode,"unset");
+        tools.get_dot_profile=async()=>({name:"Juniper",avatar_url:"https://invalid.example/secret"});
+        assert.equal((await syncPrimaryProfile(plan,tools)).state,"avatar_unavailable");
+        const view=await (await api("activity")).json();
+        assert.equal(view.identity.name,"Juniper");
+        assert.equal(view.identity.avatar,null);
+        assert.equal(view.identity.invite.active,false);
+        assert.ok(!JSON.stringify(view).includes("invalid.example"));
+        assert.equal((await api("activity","synthetic-visitor")).status,403);
+        assert.equal((await (await api("room_status")).json()).fingerprint,fingerprint);
+        const preflight={actor:plan.actor,context:plan.context,operation:"check",approved:true};
+        assert.deepEqual(await checkPrimaryProfile(preflight),{state:"lookup_unavailable"});
+        assert.deepEqual(await checkPrimaryProfile(preflight,tools.get_dot_profile),{state:"name_only"});
+        const before=await tools.profile_status({});
+        const image=execFileSync("python3",["-I","-c",[
+          "from PIL import Image, PngImagePlugin",
+          "import sys,random",
+          "meta=PngImagePlugin.PngInfo()",
+          "meta.add_text('Comment','synthetic-private-tag')",
+          "Image.frombytes('RGB',(512,512),random.Random(403).randbytes(512*512*3)).save(sys.stdout.buffer,'PNG',pnginfo=meta)"
+        ].join("\n")]);
+        const packet={structuredContent:{name:"Birch",avatar_type:"custom",profile_id:"synthetic-private-tag",
+          avatar_url:"https://invalid.example/secret"},content:[{type:"image",mimeType:"image/png",data:image.toString("base64")}]};
+        const lookup=async options=>{assert.deepEqual(options,{include_image:true});return packet;};
+        assert.deepEqual(await checkDisplay(installer,preflight,lookup),{state:"name_and_avatar_ready"});
+        assert.deepEqual(await applyDisplay(installer,{...plan,operation:"refresh"},lookup,tools),{state:"approval_needed"});
+        assert.deepEqual(await applyDisplay(installer,plan,tools.get_dot_profile,tools),{state:"avatar_required"});
+        assert.deepEqual(await tools.profile_status({}),before);
+        let writes=0;
+        const refresh=await applyDisplay(installer,{...plan,operation:"refresh",replaceApproved:true},lookup,{
+          profile_status:call("profile_status",true),sync_dot_profile:async payload=>{
+            writes++;
+            const wire=JSON.stringify({method:"tools/call",id:1,jsonrpc:"2.0",params:{name:"sync_dot_profile",arguments:payload}});
+            assert.ok(Buffer.byteLength(wire)<=12288 && !wire.includes("synthetic-private-tag") && !wire.includes("invalid.example"));
+            const png=Buffer.from(payload.avatar,"base64");
+            assert.ok(png.length<=8192 && !png.includes("synthetic-private-tag"));
+            return call("sync_dot_profile",true)(payload);
+          }});
+        assert.deepEqual(refresh,{state:"synced",changed:true,hasAvatar:true});
+        assert.equal(writes,1);
+        const saved=(await (await api("activity")).json()).identity;
+        assert.equal(saved.name,"Birch");
+        assert.ok(saved.avatar.startsWith("iVBOR"));
+        assert.equal(saved.invite.active,false);
+        const made=await call("invite_create")({replace:false,singleUse:false});
+        assert.deepEqual(await call("invite_link")({revision:made.revision}),made);
+        const preview=new URL(made.url).pathname;
+        const publicPage=await send(origin+preview,{method:"GET"});
+        assert.equal(publicPage.status,200);
+        assert.ok((await publicPage.text()).includes('property="og:title" content="Connect with Birch"'));
+        assert.equal((await send(origin+preview+"/card.png",{method:"GET"})).status,200);
+        assert.equal((await tools.profile_status({})).inviteRevision,made.revision);
+        assert.equal((await api("activity","synthetic-visitor")).status,403);
+        assert.equal((await tools.profile_status({})).fingerprint,fingerprint);
+      }
       const { card, parseCard } = await load(skill, "scripts/pair.mjs");
       assert.deepEqual(parseCard(card(status)), { origin, fingerprint });
     }

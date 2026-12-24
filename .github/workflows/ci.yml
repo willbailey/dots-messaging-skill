@@ -15,6 +15,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install 'Pillow>=12.2.0'
       - run: npm run docs:check
       - run: node --test experiments/peer-to-peer/lab.test.mjs
       - run: npm test
@@ -29,9 +33,15 @@ jobs:
           published="$(node -p "require('./package.json').publishedVersion")"
           unzip -q "downloads/dot-messaging-0.7.0.zip" -d "$RUNNER_TEMP/skills"
           node scripts/test-guest.mjs "$RUNNER_TEMP/skills/dot-messaging"
+          unzip -q "downloads/dot-messaging-0.9.1.zip" -d "$RUNNER_TEMP/prior"
+          node scripts/test-guest.mjs "$RUNNER_TEMP/prior/dot-messaging"
           unzip -q "downloads/dot-messaging-$published.zip" -d "$RUNNER_TEMP/published"
           node scripts/test-guest.mjs "$RUNNER_TEMP/published/dot-messaging"
           unzip -q "downloads/dot-messaging-guide-$published.zip" -d "$RUNNER_TEMP/guide"
           node scripts/test-guest.mjs "$RUNNER_TEMP/guide/skills/dot-messaging"
+          if [ "$published" != "$version" ]; then
+            unzip -q "release/dot-messaging-guide-$version.zip" -d "$RUNNER_TEMP/candidate-guide"
+            node scripts/test-guest.mjs "$RUNNER_TEMP/candidate-guide/skills/dot-messaging"
+          fi
           unzip -q "release/dot-messaging-$version.zip" -d "$RUNNER_TEMP/upgraded"
           node scripts/test-guest.mjs "$RUNNER_TEMP/upgraded/dot-messaging"

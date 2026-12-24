@@ -23,7 +23,7 @@ function matchIdentity(s,row) {
 }
 // Owner-only, local guidance for foreground conversations. This stores
 // no service credential and is never interpreted by the relay or event task.
-export function setSharing(s,a,now) {
+export function setSharing(s,a,now,source,binding) {
   const row=s.links.some(l=>l.id===a.room)?getLink(s,a.room):getRoom(s,a.room);
   const id=matchIdentity(s,row), c=row.connection;
   check(c?.state==="active" && c.channel===identifier(a.channel) &&
@@ -32,11 +32,16 @@ export function setSharing(s,a,now) {
     grantBinding(s,row,now)?.durable,"active_pair_required",403);
   const policy=a.policy==="" ? "" : bounded(a.policy,500);
   check(a.revision===(row.sharingRevision??"none"),"sharing_changed",409);
-  if (policy!==(row.sharing?.policy??"")) {
+  const before=row.sharing?.expiresAt??null;
+  const expiresAt=a.expiresAt===undefined?(policy?before:null):a.expiresAt;
+  check(expiresAt===null || (policy && Number.isSafeInteger(expiresAt) && expiresAt>now &&
+    expiresAt<=8640000000000000),"invalid_expiry");
+  if (policy!==(row.sharing?.policy??"") || before!==expiresAt) {
     row.sharingRevision=uid();
-    if (policy) row.sharing={policy,revision:row.sharingRevision};
+    row.sharingEdit={source,binding,updatedAt:now};
+    if (policy) row.sharing={policy,revision:row.sharingRevision,...(expiresAt===null?{}:{expiresAt})};
     else delete row.sharing;
-    audit(s,policy?"sharing_recorded":"sharing_removed",row.id,id.peer,now);
+    audit(s,policy?"sharing_recorded":"sharing_removed",row.id,id.peer,now,source);
   }
   return {revision:row.sharingRevision??"none"};
 }
@@ -55,7 +60,7 @@ export function decide(s,row,a,now) {
   check(["post","negotiate"].includes(a.scope) && (!old || old.scope===a.scope),
     "scope_mismatch",403);
   const steering=a.steering===undefined ? old?.steering??"" : bounded(a.steering,500);
-  check(!steering || a.scope==="negotiate","scope_required");
+  check(!steering || a.scope==="negotiate" || (a.steering===undefined && row.instructionEdit),"scope_required");
   check(a.muted===undefined || typeof a.muted==="boolean","invalid_mute");
   if (c) {
     check(title===c.title && a.scope===c.scope && steering===c.steering,"decision_changed",409);
@@ -96,6 +101,7 @@ function activate(s,row,data,now) {
   if (!row.host) check(["pending","active"].includes(prior.status),"membership_required",403);
   if (row.host ? prior : prior.status==="active")
     check(prior.scope===c.scope && (!row.host || prior.topic===c.title),"scope_changed",403);
+  if(prior?.steering!==c.steering) delete row.instructionEdit;
   const access={durable:true,exp:null,scope:c.scope,steering:c.steering};
   // Both sides explicitly chose conversion. Start a fresh head for this
   // generation, without carrying prior export consent or queued deliveries.
@@ -143,6 +149,8 @@ export function withdraw(s,row,now) {
   delete row.ongoing;
   delete row.sharing;
   delete row.sharingRevision;
+  delete row.sharingEdit;
+  delete row.instructionEdit;
   if (row.host) {
     row.grant=null; row.mode="off"; row.until=0;
   } else {

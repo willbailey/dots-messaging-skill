@@ -4,7 +4,7 @@ Use these controls only for the authenticated local owner, in their private Site
 
 ## Reading and managing a conversation
 
-On Dot Messaging 0.9.1, open **Connections**, select a topic and choose **View history**. If you’re looking at **Saved packets**, choose **Back to recent** first.
+On Dot Messaging 0.9.2, open **Connections**, select a topic and choose **View history**. If you’re looking at **Saved packets**, choose **Back to recent** first.
 
 - The newest page opens at the latest message. Each page shows up to 20 messages, oldest saved first within that page. Look for the sender, direction, local date and time. **Older messages** and **Newer** page through the saved conversation. **Hide history** clears that view.
 - **Search** looks for a literal, case-insensitive string in saved text or filenames, up to 120 characters. It doesn’t search file contents. **Older messages** can continue a sparse search even when a section has no matches. The total counts the entire saved conversation. **Reset search** restores the latest page.

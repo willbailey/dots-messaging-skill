@@ -1,6 +1,6 @@
 import {savedFile,savedFileStatus} from "./files.mjs";
 import { check, origin, bounded, hash, Fault,identifier } from "./security.mjs";
-import { currentAccess, grantBinding } from "./rooms.mjs";
+import { currentAccess, grantBinding, status } from "./rooms.mjs";
 import { boundChannel } from "./channels.mjs";
 import { peerSupport } from "./support.mjs";
 
@@ -27,6 +27,8 @@ const activityKinds = {
     "peer_approved/post": "Ongoing messaging approved",
     "peer_approved/negotiate": "Ongoing negotiation approved",
     channel_approved: "Channel approved", transcript_approved: "Transcript range approved",
+    incoming_edited:"Incoming instructions edited", incoming_reset:"Incoming instructions reset",
+    instructions_edited:"Connection instructions edited", instructions_reset:"Connection instructions reset",
     sharing_recorded: "Sharing policy recorded", sharing_removed: "Sharing policy removed",
     start_granted: "One conversation approved", "ongoing/off": "Ongoing approval removed",
     "ongoing/replies": "Ongoing replies approved",
@@ -167,11 +169,36 @@ export async function ownerPackets(db,s,who,input,clock) {
   return result;
 }
 
-async function historySelector(s,row){
+export async function historySelector(s,row){
   return hash(JSON.stringify(["private-conversation/1",s.owner,s.origin,s.key.kid,row.id,
     row.host || row.direct.site,row.host?row.fingerprint:row.direct.fingerprint]));
 }
+// Connection detail and local identity are fetched only on owner disclosure.
+// Reuse the same pin-bound selector as history, even when saving is off.
+// Never return the complete room_status, transport tickets or subscription IDs.
+function accessDetail(s,room,now) {
+  const state=status(s,now);
+  const host=state.rooms.some(r=>r.id===room);
+  const source=(host?state.rooms:state.links).find(r=>r.id===room);
+  check(source?.direct,"connection_unavailable",404);
+  const pick=(value,fields)=>value && Object.fromEntries(fields.filter(f=>Object.hasOwn(value,f)).map(f=>[f,value[f]]));
+  const grant=g=>pick(g,["id","scope","topic","exp","site","fingerprint","status","expired"]);
+  const row=pick(source,["id","title","mode","closed","readReceipts"]);
+  row.direct=host?pick(source.direct,["site","fingerprint"]):true;
+  if(host)row.members=source.members.map(grant);
+  else Object.assign(row,{host:source.host,peer:source.peer,fingerprint:source.fingerprint,grant:grant(source.grant)});
+  row.connection=pick(source.connection,["title","state","scope","channel"]);
+  row.invitation=pick(source.invitation,["peer","scope"]);
+  row.channel=pick(source.channel,["open"]);
+  row.ongoing=pick(source.ongoing,["mode","exp","acceptStarts"]);
+  if(row.connection?.state==="active"){
+    row.imageReceipt=pick(source.imageReceipt,["allow"]);
+  }
+  const subscribed=state.subscriptions.some(x=>x.room===room && x.exp>now);
+  return {row,host,subscribed};
+}
 const ownerHistoryFields={
+  access_detail:[],site_identity:[],
   conversation_history:["before","limit","query","message"],
   message_protocol:["message","before"],saved_file:["message","mode"],
   history_limit:["capacity"],set_history_limit:["capacity","revision","confirmEviction"],
@@ -183,12 +210,17 @@ export function historyEndpoint(op) {
 export async function ownerHistory(ctx,network,s,who,input) {
   const {db,clock}=ctx, {op,selector,...args}=input;
   check(who && s?.directOnly && s.owner===who,"owner_required",403);
+  if(op==="site_identity"){
+    check(Object.keys(input).length===1,"unexpected_arguments");
+    return {origin:s.origin,fingerprint:s.key.kid};
+  }
   check(typeof selector==="string" && /^[a-f0-9]{64}$/.test(selector) &&
     Object.keys(args).every(k=>ownerHistoryFields[op].includes(k)),"unexpected_arguments");
   const rows=[...s.rooms,...s.links].filter(r=>r.direct).slice(0,26);
   const row=rows[(await Promise.all(rows.map(r=>historySelector(s,r)))).indexOf(selector)];
   check(row,"history_unavailable",404);
   const room=row.id;
+  if(op==="access_detail")return accessDetail(s,room,clock());
   if(op==="delete_history") check(args.confirm===true && typeof args.revision==="string","confirmation_required",409);
   if(op==="set_history_limit") check(typeof args.revision==="string","confirmation_required",409);
   const verify=async()=>{
@@ -239,13 +271,14 @@ export async function ownerActivity(s, who, now) {
     if (channels[i].status==="active" || policy)
       channels[i].history={selector:await historySelector(s,row),capacity:policy?.capacity??null,
         ...(policy?.storageLimited?{storageLimited:true}:{})};
+    else channels[i].accessSelector=await historySelector(s,row);
   }));
   const events = [], seen = new Set(), earlier = new Set();
   // The existing ring is newest first. Keep that order for equal timestamps.
   const recent = s.audit.slice(0,120).filter(a =>
     Number.isSafeInteger(a.at) && a.at >= 0 && a.at <= now && typeof a.action === "string"
   ).sort((a,b) => b.at - a.at);
-  for (const {action, room, subject, at} of recent) {
+  for (const {action, room, subject, at, source} of recent) {
     const channel = room === null ? null : indices.get(room);
     if (channel === undefined) continue;
     const row = channels[channel];
@@ -265,7 +298,8 @@ export async function ownerActivity(s, who, now) {
     if (events.length < 40) {
       const packet=outcome && row?.archive && s.protocol?.find(p=>p.room===room &&
         (peerReceipt ? p.kind==="peer.deliver" && p.message===subject : p.jobs?.includes(subject)));
-      events.push({at,...entry,channel,...(packet?{protocol:row.archive+"."+packet.ref}:{})});
+      const provenance=source==="owner_site"?"Owner Site":source==="owner_chat"?"Owner chat":null;
+      events.push({at,...entry,channel,...(provenance?{label:entry.label+" · "+provenance}:{}),...(packet?{protocol:row.archive+"."+packet.ref}:{})});
     }
     if (!row) continue;
     row.lastActivityAt ??= at;

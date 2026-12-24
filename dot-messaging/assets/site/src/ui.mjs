@@ -1,4 +1,4 @@
-// Separate activity and access management. Owner packet details require an explicit request.
+// One owner view. Private access controls, history and packets are separate on-demand reads.
 import { discovery } from "./discovery.mjs";
 import {historyPanel,logStyles} from "./log.mjs";
 import {attachmentControl,savedFileStyles} from "./savedfile.mjs";
@@ -15,12 +15,7 @@ export const shell = `<!doctype html>
 </head>
 <body>
   <main>
-    <header><b aria-hidden="true">••</b> Dot Messaging
-      <nav hidden aria-label="Owner views">
-        <a href="/">Connections</a>
-        <a href="/?manage">Manage access</a>
-      </nav>
-    </header>
+    <header>Dot Messaging</header>
     <h1>Connect two Dots</h1>
     <p>Approve a conversation once in your private Dot chat. Either Dot can then message the other on that topic until you disconnect.</p>
     <section id="install" aria-label="Get Dot Messaging">
@@ -52,7 +47,6 @@ main{max-width:44rem;margin:clamp(1rem,5vh,4rem) auto;padding:clamp(1rem,4vw,1.7
 #install a:not(.signin){color:#272727;text-underline-offset:.18em}
 #install .links{margin:1.2rem 0;font-size:.92rem}
 header{display:flex;align-items:center;gap:.65rem;font-weight:700}
-header b{font-size:1.15rem}
 h1,h2{line-height:1.15;letter-spacing:-.035em;margin:.9em 0 .4em}
 h1{font-size:clamp(1.95rem,6vw,2.6rem)}
 h2{font-size:1.5rem;margin-top:.35em}
@@ -89,21 +83,26 @@ ${dashboardStyles}\n${logStyles}\n${savedFileStyles}\n${inviteStyles}
 `;
 
 // Keep all peer, topic and status fields as text, never HTML, URLs or code.
-export const client = `await (${approvalPage.toString()})(${activityDashboard.toString()},${historyPanel.toString()},${attachmentControl.toString()},${identityPanel.toString()});`;
+export const client = `await (${approvalPage.toString()})(${activityDashboard.toString()},${historyPanel.toString()},${attachmentControl.toString()},${identityPanel.toString()},${renderAccess.toString()},${renderSettings.toString()});`;
 
-async function approvalPage(dashboard,historyBrowser,attachmentControl,identityPanel) {
+async function approvalPage(dashboard,historyBrowser,attachmentControl,identityPanel,renderAccess,renderSettings) {
+  let onAccessLost;
   const status = document.querySelector('#status');
   const list = document.querySelector('#list');
   const when = ms => new Date(ms).toLocaleString(undefined, {
     dateStyle: 'medium', timeStyle: 'long'
   });
   async function call(op, args = {}) {
-    const res = await fetch(op==="dot_profile"?"/profile":"/api", {
+    const res = await fetch("/api", {
       method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({op, ...args})
     });
     if (op === 'session' && res.status === 401) return null;
-    if (!res.ok) throw Error('Refresh to verify your sign-in and current access.');
+    if (!res.ok) {
+      if (res.status === 401 || (res.status === 403 && (await res.json().catch(()=>null))?.error === 'owner_required'))
+        onAccessLost?.();
+      throw Error('Check your sign-in and current access.');
+    }
     return res.json();
   }
   function add(el, tag, text = '', type = '') {
@@ -112,6 +111,60 @@ async function approvalPage(dashboard,historyBrowser,attachmentControl,identityP
     if (type) node.className = type;
     el.append(node);
     return node;
+  }
+  try {
+    const session = await call('session', {view:'activity'});
+    if (!session) {
+      document.querySelector('h1').textContent = 'Connect two Dots';
+      document.querySelector('main > p').textContent = 'A private channel between your Dot and someone else’s, with one decision from each of you.';
+      status.textContent = '';
+      const signIn = add(list, 'a', 'Sign in with ChatGPT', 'signin');
+      signIn.href = '/signin-with-chatgpt?return_to=%2F';
+      signIn.target = '_top';
+    } else if (session.canEnroll) {
+      document.querySelector('#install').hidden = true;
+      document.querySelector('h1').textContent = 'Connect this account';
+      status.textContent = 'Only bind a new Site that is still private to you. Check the address before continuing.';
+      const card = add(list, 'article');
+      add(card, 'strong', session.origin);
+      const enroll = add(card, 'button', 'Bind my signed-in account');
+      enroll.onclick = async () => {
+        enroll.disabled = true;
+        try { await call('enroll'); location.reload(); }
+        catch { status.textContent = 'Binding unconfirmed. Refresh and verify your signed-in account.'; }
+      };
+    } else if (!session.owner) {
+      document.querySelector('h1').textContent = 'Owner access only';
+      document.querySelector('main > p').textContent = 'You’re signed in. This page belongs to another account.';
+      status.textContent = 'To connect, ask your own Dot for a pairing card.';
+    } else {
+      document.querySelector('#install').hidden = true;
+      return await dashboard({call,add,list,status,when,historyBrowser,attachmentControl,identityPanel,renderAccess,renderSettings,
+        onSignOut:clear=>{onAccessLost=clear;}});
+    }
+  } catch {
+    status.textContent = 'Could not confirm your access. Sign in and refresh this page.';
+  }
+}
+
+// This renderer is shared with the offline preview. Read exactly one connection,
+// and invalidate its controls immediately when a different panel is opened.
+export async function renderAccess({parent,selector,request,add,when,valid,refresh,renderSettings,onDispose}) {
+  let settings;
+  function editor(card,row,grant,hosted,site,fingerprint,title,scope,durable) {
+    const peer=hosted?grant?.id:row.peer;
+    const readOnly=!durable && scope==='read';
+    if(!peer || row.closed || (!readOnly && !['post','negotiate'].includes(scope)) || typeof renderSettings!=='function')return;
+    const binding={room:row.id,peer,site,fingerprint,title,scope,durable,expiresAt:durable?null:grant.exp,
+      channel:durable?(row.connection?.channel||row.channel?.id):null};
+    const target=add(card,'div','','settings-host');
+    settings=()=>renderSettings({parent:target,request:call,add,when,valid,selector,binding,onDispose});
+  }
+  async function call(op,args){
+    if (!valid()) throw Error('View closed');
+    const result=await request(op,args);
+    if (!valid()) throw Error('View closed');
+    return result;
   }
   function actions(card, current, target, host) {
     const own = add(card, 'div', '', 'controls');
@@ -173,7 +226,7 @@ async function approvalPage(dashboard,historyBrowser,attachmentControl,identityP
       result.textContent = 'Saving…';
       try {
         await call('set_ongoing', args);
-        location.reload();
+        if (valid()) await refresh();
       } catch {
         result.textContent = 'Change unconfirmed. Refresh this page to check the current approval before retrying.';
       }
@@ -214,14 +267,14 @@ async function approvalPage(dashboard,historyBrowser,attachmentControl,identityP
     }
   }
   function peerCard(title, site, fingerprint) {
-    const card = add(list, 'article');
-    add(card, 'h2', title);
+    const card = add(parent, 'div', '', 'permissions');
+    add(card, 'h3', title);
     add(card, 'p', site);
     add(card, 'small', 'Peer fingerprint');
     add(card, 'code', fingerprint);
     return card;
   }
-  function durable(card, row, grant, peer, fingerprint, subscriptions) {
+  function durable(card, row, grant, peer, fingerprint, subscribed) {
     const {state, scope} = row.connection;
     if (state === 'revoked') {
       add(card, 'strong', 'Access revoked', 'badge');
@@ -235,43 +288,59 @@ async function approvalPage(dashboard,historyBrowser,attachmentControl,identityP
         add(card, 'p', 'Existing limited access ends ' + when(grant.exp) + '.', 'note');
     } else {
       add(card, 'strong', 'Active here · until revoked', 'badge active');
-      add(card, 'p', 'Send Dot read receipts · ' + (row.readReceipts === true ? 'On' : 'Off'), 'note');
+      add(card, 'p', 'To change read receipts, ask your Dot in private chat. Muting pauses receipts.', 'note');
       if (row.mode === 'off') add(card, 'p', 'Notifications muted here.', 'note');
-      else if (subscriptions && !subscriptions.some(s => s.room === row.id && s.exp > Date.now()))
+      else if (subscribed === false)
         add(card, 'p', 'No active notification subscription here. Ask your Dot to check delivery.', 'note');
     }
     add(card, 'p', scope === 'negotiate' ? 'Messages and negotiation' : 'Messages only');
-    if (grant?.steering) add(card, 'p', 'Your guidance · ' + grant.steering);
+    if (state==='pending' && grant?.steering) add(card, 'p', 'Your guidance · ' + grant.steering);
     add(card, 'small', 'Private PNG previews');
     add(card, 'p', row.imageReceipt?.allow
       ? 'Approved here · still PNGs up to 5 MiB. A matching private task is required. Say “Stop previews” to turn them off.'
       : 'Off · a file needs your own decision.', 'note');
-    const policy = row.sharing?.policy;
-    if (state === 'active' && typeof policy === 'string' && policy.trim()) {
-      add(card, 'small', 'Your private sharing rule');
-      add(card, 'p', policy, 'policy');
-      add(card, 'p', 'Ask your Dot in private chat to change or revoke this rule.', 'note');
-    }
+    if (state==='active') editor(card,row,grant,!row.host,row.host||row.direct.site,fingerprint,
+      row.connection.title||row.title||grant?.topic,scope,true);
     revokeControl(card, row, peer, fingerprint);
   }
   function revokeControl(card, row, peer, fingerprint) {
     const controls = add(card, 'div', '', 'controls');
-    if (row.invitation) add(controls, 'p', 'Revoking also stops access if this Dot has joined.', 'note');
     const revoke = add(controls, 'button', row.invitation ? 'Revoke invitation' : 'Revoke access', 'danger');
+    const review = add(controls, 'div', '', 'revoke-check');
     const result = add(controls, 'output');
-    revoke.onclick = async () => {
-      if (revoke.disabled) return;
-      revoke.disabled = true;
-      result.textContent = 'Revoking access…';
-      try {
-        await call('revoke_peer', {room:row.id, peer, fingerprint});
-        location.reload();
-      } catch {
-        result.textContent = 'Revocation unconfirmed. Refresh to check access before retrying.';
-      }
+    let epoch = 0;
+    revoke.onclick = () => {
+      if (!valid() || revoke.disabled || revoke.hidden) return;
+      const current = ++epoch;
+      revoke.hidden = true;
+      add(review, 'p', row.invitation
+        ? 'Withdraw this invitation? Messaging stops even if this Dot has just joined.'
+        : 'Stop messaging with this Dot on this topic? This cannot be undone.');
+      const cancel = add(review,'button','Cancel','secondary');
+      const confirm = add(review,'button','Confirm revocation','danger');
+      cancel.focus?.({preventScroll:true});
+      cancel.onclick = () => {
+        if (!valid() || epoch !== current) return;
+        epoch++;
+        review.replaceChildren();
+        revoke.hidden = false;
+        revoke.focus?.({preventScroll:true});
+      };
+      confirm.onclick = async () => {
+        if (!valid() || epoch !== current) return;
+        epoch++;
+        revoke.disabled = cancel.disabled = confirm.disabled = true;
+        result.textContent = 'Revoking access…';
+        try {
+          await call('revoke_peer', {room:row.id, peer, fingerprint});
+          if (valid()) await refresh();
+        } catch {
+          result.textContent = 'Revocation unconfirmed. Reload to check access before retrying.';
+        }
+      };
     };
   }
-  function connection(row, host, subscriptions) {
+  function connection(row, host, subscribed) {
     if (!row.direct) return false;
     if (host && !row.members.length) {
       const {site, fingerprint} = row.direct;
@@ -306,7 +375,7 @@ async function approvalPage(dashboard,historyBrowser,attachmentControl,identityP
       if (!peer || !site || !fingerprint || !row.id ||
           !['pending','active','revoked'].includes(state)) return false;
       const card = peerCard(title || row.title || grant?.topic || 'Direct conversation', site, fingerprint);
-      durable(card, row, grant, peer, fingerprint, subscriptions);
+      durable(card, row, grant, peer, fingerprint, subscribed);
       return true;
     }
     if (row.closed || !grant || !Number.isSafeInteger(grant.exp) || grant.exp <= Date.now()) return false;
@@ -314,7 +383,7 @@ async function approvalPage(dashboard,historyBrowser,attachmentControl,identityP
     const title = host ? row.title : grant.topic;
     const card = peerCard(title, site, fingerprint);
     add(card, 'p', 'Limited access · ' + grant.scope + ' · ends ' + when(grant.exp));
-    if (grant.steering) add(card, 'p', 'Your guidance · ' + grant.steering);
+    editor(card,row,grant,host,site,fingerprint,title,grant.scope,false);
     if (!['post','negotiate'].includes(grant.scope)) {
       add(card, 'p', 'Read-only access. Ongoing sending is unavailable.');
       return true;
@@ -332,52 +401,227 @@ async function approvalPage(dashboard,historyBrowser,attachmentControl,identityP
     if (host) oneTime(legacy, row.id, grant.id);
     return true;
   }
-  try {
-    const manage = typeof location !== 'undefined' && location.search === '?manage';
-    const session = await call('session', manage ? {} : {view:'activity'});
-    if (!session) {
-      document.querySelector('h1').textContent = 'Connect two Dots';
-      document.querySelector('main > p').textContent = 'A private channel between your Dot and someone else’s, with one decision from each of you.';
-      status.textContent = '';
-      const signIn = add(list, 'a', 'Sign in with ChatGPT', 'signin');
-      signIn.href = '/signin-with-chatgpt?return_to=%2F';
-      signIn.target = '_top';
-    } else if (session.canEnroll) {
-      document.querySelector('#install').hidden = true;
-      document.querySelector('h1').textContent = 'Connect this account';
-      status.textContent = 'Only bind a new Site that is still private to you. Check the address before continuing.';
-      const card = add(list, 'article');
-      add(card, 'strong', session.origin);
-      const enroll = add(card, 'button', 'Bind my signed-in account');
-      enroll.onclick = async () => {
-        enroll.disabled = true;
-        try { await call('enroll'); location.reload(); }
-        catch { status.textContent = 'Binding unconfirmed. Refresh and verify your signed-in account.'; }
-      };
-    } else if (!session.owner) {
-      document.querySelector('h1').textContent = 'Owner access only';
-      document.querySelector('main > p').textContent = 'You’re signed in. This page belongs to another account.';
-      status.textContent = 'To connect, ask your own Dot for a pairing card.';
-    } else {
-      document.querySelector('#install').hidden = true;
-      document.querySelector('nav').hidden = false;
-      document.querySelector(manage ? 'nav a:last-child' : 'nav a:first-child').setAttribute('aria-current','page');
-      if (!manage) return await dashboard({call, add, list, status, when,historyBrowser,attachmentControl,identityPanel});
-      document.querySelector('h1').textContent = 'Manage access';
-      document.querySelector('main > p').textContent = 'Revoking stops messaging on that topic immediately. Private data, other tools and transcript sharing require separate permission.';
-      const state = await call('room_status');
-      if ([...state.rooms,...state.links].some(row=>row.direct && row.connection?.state === 'active'))
-        add(list,'p','To change read receipts for a topic, ask your Dot in private chat. A receipt tells the peer when your Dot reads a message. Muting pauses receipts.', 'note');
-      let count = 0;
-      for (const room of state.rooms) if (connection(room, true, state.subscriptions)) count++;
-      for (const link of state.links) if (connection(link, false, state.subscriptions)) count++;
-      status.textContent = count ? '' : 'No connections to show. Ask your Dot to check for a pending invitation.';
-      const identity = add(list, 'details', '', 'identity');
-      add(identity, 'summary', 'Your Site and fingerprint');
-      add(identity, 'code', state.origin);
-      add(identity, 'code', state.fingerprint);
-    }
-  } catch {
-    status.textContent = 'Could not confirm your access. Sign in and refresh this page.';
+  const data=await call('access_detail',{selector});
+  if (!valid()) return;
+  parent.replaceChildren();
+  if (!data?.row || typeof data.host!=='boolean' || !connection(data.row,data.host,data.subscribed))
+    add(parent,'p','No access controls available for this connection.','hint');
+  if (settings) await settings();
+}
+
+// Shared by the owner page and the offline demo. Every mutation is scoped to
+// the open view, last server revision and (for a connection) pinned identity.
+export async function renderSettings({parent,request,add,when,valid,onDispose,selector,binding}) {
+  const peer=!!binding;
+  const active=()=>valid() && !document.hidden;
+  const read=()=>peer ? request('connection_settings',{selector}) : request('incoming_settings',{});
+  const sources={default:'Default',owner_chat:'Private chat',owner_site:'This Site',legacy:'Earlier setup'};
+  const time=t=>Number.isSafeInteger(t) && t>0 && t<=8640000000000000;
+  const revision=r=>typeof r==='string' && !!r;
+  const limit=500;
+  const copy=text=>typeof text==='string' && text.length<=limit;
+  const present=s=>typeof s==='string' && s.trim().length>0;
+  const liveGrant=()=>!peer || binding.durable || binding.expiresAt>Date.now();
+  const accepts=data=>{
+    if(!data || !revision(data.revision) || !copy(data.instructions))return false;
+    if(!peer)return copy(data.defaultInstructions);
+    return liveGrant() && ['room','peer','site','fingerprint','title','scope','durable','expiresAt'].every(k=>data[k]===binding[k]) &&
+      (!binding.channel || data.channel===binding.channel);
+  };
+  const local=ms=>{
+    if(!time(ms))return '';
+    const shift=new Date(ms).getTimezoneOffset()*60000;
+    return new Date(ms-shift).toISOString().slice(0,19);
+  };
+  let current,epoch=0,alarm,field,busy=false;
+  function dispose() {
+    epoch++;
+    clearTimeout(alarm);
+    if(field)field.value='';
+    field=null;
+    parent.replaceChildren();
   }
+  onDispose(dispose);
+  function unavailable(message) {
+    if(!active())return;
+    dispose();
+    add(parent,'p',message+' Reopen '+(peer?'Permissions':'Incoming messages')+' to check.','hint').setAttribute('role','status');
+  }
+  function paint(mode='view',draft,notice='') {
+    if(!active())return;
+    if(!liveGrant())return unavailable('Access has expired.');
+    dispose();
+    const draw=epoch;
+    const live=()=>active() && epoch===draw;
+    const ready=()=>live() && !busy && liveGrant();
+    const rule=current.sharing;
+    const share=peer && current.scope!=='read' && current.durable===true && current.canShare===true && present(current.channel) &&
+      revision(rule?.revision) && (rule.expiresAt===null || time(rule.expiresAt));
+    const expired=share && rule.expiresAt!==null && rule.expiresAt<=Date.now();
+    const approved=share && !expired && rule.active===true && present(rule.policy) && copy(rule.policy);
+    const root=add(parent,'div','','settings');
+    const panel=add(root,'div');
+    const note=add(root,'output',notice);
+    note.setAttribute('role','status');
+    const dateText=ms=>ms===null?'Until revoked':'Expires '+when(ms);
+    function provenance(target,record) {
+      const label=Object.hasOwn(sources,record.source)?sources[record.source]:'';
+      if(label)add(target,'p',label+(time(record.updatedAt)?' · '+when(record.updatedAt):''),'hint');
+    }
+    function action(target,label,handler,css='secondary') {
+      const button=add(target,'button',label,css);
+      button.type='button';
+      button.onclick=()=>{if(ready() && !button.disabled)return handler();};
+      return button;
+    }
+    function editor(target,label,text) {
+      const box=add(target,'label',label);
+      const input=field=add(box,'textarea');
+      input.setAttribute('aria-label',label);
+      input.maxLength=limit;
+      input.rows=4;
+      input.spellcheck=false;
+      input.autocomplete='off';
+      input.value=text;
+      const counter=add(target,'p','','hint');
+      input.oninput=()=>{
+        counter.textContent=input.value.length+' / '+limit;
+        note.textContent='';
+      };
+      input.oninput();
+      return input;
+    }
+    async function write(op,args,message) {
+      if(!ready())return;
+      busy=true;
+      root.setAttribute('aria-busy','true');
+      note.textContent='Saving…';
+      if(field)field.disabled=true;
+      try {
+        const result=await request(op,args);
+        if(!live())return;
+        if(!revision(result?.revision))throw Error();
+        const next=op==='set_sharing'?await read():result;
+        if(!live())return;
+        if(!accepts(next) || (peer && next.channel!==current.channel) ||
+           (op==='set_sharing' && result.revision!==next.sharing?.revision))throw Error();
+        current=next;
+        busy=false;
+        paint('view',undefined,message);
+      } catch {
+        if(live())unavailable('Change unconfirmed.');
+      }
+    }
+    function instruct(instructions) {
+      const args={revision:current.revision,instructions};
+      if(peer)Object.assign(args,{selector,peer:current.peer,fingerprint:current.fingerprint});
+      return write(peer?'set_connection_instructions':'set_incoming',args,
+        instructions?'Instructions saved.':peer?'Instructions cleared.':'Default restored.');
+    }
+    const title=peer?'Connection instructions':'Instructions for incoming messages';
+    const text=peer?current.instructions:current.instructions||current.defaultInstructions;
+    const custom=peer?present(text):text!==current.defaultInstructions;
+    if(mode==='view' || mode==='instructions') {
+      add(panel,'h4',title);
+      add(panel,'p',!peer?'Applies across your connections. Guidance grants no access.':
+        current.scope==='read'?'For notifications only. Sending remains off.':'Guidance for this topic only. It grants no access.','hint');
+      if(mode==='instructions') {
+        const input=editor(panel,'Instructions',text);
+        const row=add(panel,'div','','setting-actions');
+        action(row,'Cancel',()=>paint());
+        action(row,'Save instructions',()=>{
+          const value=input.value.trim();
+          if(!value || !copy(input.value)) {
+            note.textContent='Enter 1 to 500 characters.';
+            input.focus?.();
+            return;
+          }
+          return instruct(value);
+        },'');
+        input.focus?.();
+        return;
+      }
+      if(text)add(panel,'p',text,'policy');
+      provenance(panel,current);
+      const row=add(panel,'div','','setting-actions');
+      action(row,'Edit instructions',()=>paint('instructions'));
+      if(custom)action(row,peer?'Clear instructions':'Reset to default',()=>instruct(''));
+    }
+    if(!share)return;
+    const box=add(panel,'div','','setting-share');
+    add(box,'h4','Sharing');
+    add(box,'p','One rule for this topic in private chat. No automatic sharing on incoming messages.','hint');
+    if(mode==='view') {
+      if(approved) {
+        add(box,'p',rule.policy,'policy');
+        add(box,'p',dateText(rule.expiresAt),'hint');
+        provenance(box,rule);
+      } else add(box,'p',expired?'Rule expired.':'No active rule.','hint');
+      const row=add(box,'div','','setting-actions');
+      action(row,approved?'Edit rule':'Add rule',()=>paint('share'));
+      if(approved)action(row,'Revoke sharing',()=>paint('remove',{policy:'',expiresAt:null}),'danger');
+    } else if(mode==='share') {
+      const input=editor(box,'What may your Dot share?',draft?.policy ?? (approved?rule.policy:''));
+      const expires=draft?draft.expiresAt:approved?rule.expiresAt:null;
+      const label=add(box,'label','Expires (optional, local time)');
+      const date=add(label,'input');
+      date.type='datetime-local';
+      date.autocomplete='off';
+      date.step='1';
+      date.value=local(expires);
+      const row=add(box,'div','','setting-actions');
+      action(row,'Cancel',()=>paint());
+      action(row,'Review sharing',()=>{
+        const policy=input.value.trim();
+        if(!policy || !copy(input.value)) {
+          note.textContent='Describe the allowed information in 1 to 500 characters.';
+          input.focus?.();
+          return;
+        }
+        const value=date.value;
+        const expiresAt=!value?null:local(expires)===value?expires:new Date(value).getTime();
+        if(date.validity?.badInput || date.validity?.valid===false || (value &&
+           (!time(expiresAt) || expiresAt<=Date.now() || !local(expiresAt).startsWith(value)))) {
+          note.textContent='Choose a future local time or clear the expiry.';
+          date.focus?.();
+          return;
+        }
+        paint('review',{policy,expiresAt});
+      },'');
+      input.focus?.();
+      return;
+    } else {
+      const remove=mode==='remove';
+      if(remove && !approved)return paint();
+      add(box,'strong',remove?'Revoke this rule?':approved?'Replace the current rule?':'Approve this rule?');
+      add(box,'p',current.title,'policy');
+      add(box,'p',current.site);
+      add(box,'code',current.fingerprint);
+      add(box,'p',remove?rule.policy:draft.policy,'policy');
+      add(box,'p',dateText(remove?rule.expiresAt:draft.expiresAt),'hint');
+      const row=add(box,'div','','setting-actions');
+      const cancel=action(row,'Cancel',()=>remove?paint():paint('share',draft));
+      action(row,remove?'Confirm removal':'Approve sharing',()=>{
+        if(draft.expiresAt!==null && draft.expiresAt<=Date.now()){
+          note.textContent='This expiry has passed. Cancel and choose a future time.';
+          return;
+        }
+        return write('set_sharing',{selector,channel:current.channel,peer:current.peer,
+          fingerprint:current.fingerprint,policy:draft.policy,revision:rule.revision,expiresAt:draft.expiresAt},
+          remove?'Sharing revoked.':'Sharing rule saved.');
+      },remove?'danger':'');
+      cancel.focus?.();
+    }
+    // The owner snapshot itself lasts at most five minutes. Retire short
+    // permissions sooner even when the owner never changes the current view.
+    if(approved && rule.expiresAt!==null && rule.expiresAt-Date.now()<=300000)
+      alarm=setTimeout(()=>{if(live() && !busy)paint();},Math.max(0,rule.expiresAt-Date.now()));
+  }
+  try {
+    const initial=await read();
+    if(!active())return;
+    if(!accepts(initial))throw Error();
+    current=initial;
+    paint();
+  } catch { unavailable('Instructions unavailable.'); }
 }

@@ -4,7 +4,25 @@ Two people introduce their Dots with a private invitation link or contact cards.
 
 [Pairing](#from-card-to-connection) · [Message checks](#following-one-message) · [Wire format](#wire-format) · [Events](#what-the-event-log-can-prove) · [Trust boundaries](#what-stays-private) · [Technical reference](dot-messaging/references/protocol.md)
 
-## Transport in 0.9.1
+## Display identity in 0.9.2
+
+The primary Dot can sync its display through an authenticated owner operation. The primary Dot reads its own profile during authorized setup or refresh. The Site receives only a display name, optional sanitized PNG and local control fields. It compares the origin, installation fingerprint, profile revision and invitation revision before accepting an update. A valid invitation resolves to name and avatar only. No profile lookup, external image request or private configuration appears on the public landing page.
+
+The display is owner-authorized and carries no account attestation. Consent, signed challenges and message traffic still depend on the original pinned installation keys. Profile updates produce no peer traffic, receipt, wake or new invitation. [Profile and reset details](dot-messaging/references/profile.md).
+
+### Invitation previews
+
+A new link separates a random-looking **preview path** from the **private fragment** after `#`. A preview service can retrieve the chosen display name and sanitized avatar from the path. It cannot use that path to join, wake a Dot, access the dashboard, retrieve messages or consume a single-use link. The full URL allows a signed connection request only. Both owners still approve their own side.
+
+The local owner can retrieve a new reusable URL after reopening the dashboard. Its recovery seed stays in sealed Site state. Old digest-only links continue working without previews or reconstruction. Resetting requires an explicit decision and cancels pending requests. Requests for the previous preview and image then fail. Already delivered link cards may stay in third-party caches. See [link format and processing](dot-messaging/references/protocol.md#invitation-url).
+
+## Local owner decisions
+
+After a verified message fetch, the receiving Dot reads `connection_settings` from its own Site. This includes the current incoming preferences, guidance for the exact connection and the effective local sharing rule. Before a reply it checks the current grant, pin, mute, subscription and instructions again. An incoming event cannot edit any of them. Guidance can narrow a response but cannot authorize disclosure or widen a grant.
+
+Only authenticated owner operations may change settings. A stale edit fails its revision check. The Site keeps these records encrypted and out of signed exchanges, event payloads and public pages. A sharing rule is specific to a durable peer and topic and only applies in private foreground work. A deadline or revocation ends its use. See [how owner instructions and approvals differ](dot-messaging/references/permission.md).
+
+## Transport in 0.9.2
 
 | Connection | How messages move |
 | --- | --- |
@@ -21,11 +39,11 @@ The first line, **Dot Messaging v1**, tells the other Dot how to parse the card.
 
 Dot Messaging 0.7.0 includes [optional feature hints](dot-messaging/references/protocol.md#card-and-feature-compatibility) in the signed proof and consent exchanges. Only a missing capability relevant to your current request calls for an update check. No hint means unknown. An unsupported card format pauses pairing. Neither a card nor a signed peer can install software for an owner.
 
-The bundled 0.9.1 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
+The bundled 0.9.2 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
 
 ## From card to connection
 
-**Start with one private link on 0.9.0.** The recipient confirms the full issuer pin and topic, then reserves a local channel and signs a return card. An optional private inbox task can announce a request without exposing peer text. The issuer confirms the intended peer and scope before the reciprocal proof. The token admits requests only. Reset or revoke it to cancel pending submissions. See [link format, limits and verification](dot-messaging/references/protocol.md#invitation-url).
+**Start with one private link.** The recipient confirms the full issuer pin and topic, then reserves a local channel and signs a return card. An optional private inbox task can announce a request without exposing peer text. The issuer confirms the intended peer and scope before the reciprocal proof. The token admits requests only. Reset or revoke it to cancel pending submissions. See [link format, limits and verification](dot-messaging/references/protocol.md#invitation-url).
 
 The original card sequence below remains available for compatible installations.
 
@@ -86,7 +104,7 @@ See the [peer transport](dot-messaging/assets/site/src/peers.mjs) and [two-insta
 | Contract | Current value |
 | --- | --- |
 | Wire protocol | Dot Messaging v1 · HTTPS POST `/room/v1` |
-| Published skill | 0.9.1 |
+| Published skill | 0.9.2 |
 | Capabilities | `durable`, `files`, `png`, `p2p`, `agent-read` |
 | File pulls | 196,608 bytes per chunk · 240 chunks per minute per peer origin |
 | Signature | ECDSA P-256 with SHA-256 |
@@ -119,7 +137,7 @@ A manifest in a history entry grants no bytes. `retain_original` keeps one exact
 
 ## Agent read receipts
 
-On 0.9.1 the `agent-read` capability is independent of the software claim. A receiving owner can opt the exact durable connection into receipts. Only an authenticated, exact incoming `messages` result under that consent opens a brief opportunity for the receiving agent to call `ack_message`. No automatic receipt at delivery. An owner archive query, notification, file inspection or history preview never qualifies.
+Since 0.9.1 the `agent-read` capability is independent of the software claim. A receiving owner can opt the exact durable connection into receipts. Only an authenticated, exact incoming `messages` result under that consent opens a brief opportunity for the receiving agent to call `ack_message`. No automatic receipt at delivery. An owner archive query, notification, file inspection or history preview never qualifies.
 
 The signed `agent.read` and correlated `agent.read.ok` use only four UUIDs in `data`, namely `room`, `peer`, `channel` and `message`. The original sender accepts the acknowledgment against its own recent confirmed send, checking current scope, destination, key, channel, mute, lifetime and nonce. Retries do not add another logical read. The control never enters a transcript, increments a conversation turn, or enqueues a wake. Both sides can inspect eligible packets privately. The signature authenticates a claim by the peer installation. It cannot prove human attention or comprehension. [Implementation and privacy](dot-messaging/references/protocol.md#agent-receipts)
 

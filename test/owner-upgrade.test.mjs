@@ -15,7 +15,7 @@ const digest=value=>hash(JSON.stringify(value));
 const installer="dot-messaging/scripts/bootstrap.mjs";
 const topic="Synthetic garden exchange";
 
-async function exercise(t,archive,checksum,protocol) {
+async function exercise(t,archive,checksum,protocol,scenario=null) {
   assert.equal(hash(readFileSync(archive)),checksum);
   const root=mkdtempSync(join(tmpdir(),"owner-history-upgrade-"));
   t.after(()=>rmSync(root,{recursive:true,force:true}));
@@ -55,7 +55,7 @@ async function exercise(t,archive,checksum,protocol) {
     const serve=req=>worker.fetch(req,env);
     peers.set(origin+"/room/v1",serve);
     const request=(path,obj,owner=label)=>serve(new Request(origin+path,{method:"POST",
-      headers:{"Content-Type":"application/json",Origin:origin,"oai-authenticated-user-id":owner},
+      headers:{"Content-Type":"application/json",Origin:origin,...(owner?{"oai-authenticated-user-id":owner}:{})},
       body:JSON.stringify(obj)}));
     async function rpc(method,params){
       const response=await request("/mcp",{jsonrpc:"2.0",id:1,method,params});
@@ -78,7 +78,99 @@ async function exercise(t,archive,checksum,protocol) {
       assert.deepEqual(grants.map(g=>g.mode),["mentions","off"]);
       return digest({owner,origin:s.origin,key,allowed,subs,grants});
     }
-    return {origin,tool,authority,target:{site:origin,fingerprint},
+    // Rehearse the actual 0.9.1 owner editor and one live link on an isolated Site.
+    async function prepareManualProfile(){
+      // Synthetic 1 x 1 RGB pixel. Compare the sanitized result across upgrades.
+      const avatar="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgZGIGAAAOAAfXb+R4AAAAAElFTkSuQmCC";
+      const name="Garden Dot";
+      assert.equal((await request("/profile",{op:"dot_profile",name,avatar})).status,200);
+      const {url,revision}=await tool("invite_create",{replace:false,singleUse:true});
+      const [token,pin]=new URL(url).hash.slice(1).split(".");
+      assert.equal(pin,fingerprint);
+      const resolve=async()=>{
+        const response=await request("/invite",{op:"resolve",token,fingerprint},null);
+        assert.equal(response.status,200);
+        return response.json();
+      };
+      const before=await resolve();
+      assert.ok(before.avatar && before.name===name);
+      const state=async(includeLink=true)=>{
+        const {s}=await storage(env,true).read();
+        return digest({invite:includeLink?s.invite:undefined,route:s.inviteRoute,inbox:s.inbox,
+          history:sql.prepare("SELECT * FROM owner_history ORDER BY seq").all(),
+          packets:sql.prepare("SELECT * FROM owner_protocol ORDER BY seq").all()});
+      };
+      const unchanged=await state();
+      const retained=await state(false);
+      const traffic=[wakes.length,frames.length];
+      return async()=>{
+        const status=await tool("profile_status");
+        assert.deepEqual(status,{origin,fingerprint,revision:"legacy",inviteRevision:revision,
+          active:true,configured:true,hasAvatar:true,mode:"manual"});
+        assert.deepEqual(await resolve(),before);
+        if(scenario==="legacy-invite"){
+          const legacy=(await storage(env,true).read()).s.invite;
+          assert.ok(legacy.digest===hash(token) && !legacy.seed && !legacy.handle);
+          assert.equal(new URL(url).pathname,"/invite");
+          const shell=await serve(new Request(origin+"/invite"));
+          assert.equal(shell.status,200);
+          const generic=await shell.text();
+          assert.ok(!generic.includes("og:") && ![name,token,fingerprint,before.avatar].some(s=>generic.includes(s)));
+          // A hash-only link still resolves. Reopening it cannot rotate or consume it.
+          for(let i=0;i<2;i++){
+            assert.deepEqual(await tool("invite_link",{revision}),{revision,unavailable:true});
+            assert.deepEqual(await resolve(),before);
+          }
+          await assert.rejects(tool("invite_create",{singleUse:true,replace:false}),/invite_changed/);
+          assert.equal(await state(),unchanged);
+          const reset=await tool("invite_create",{singleUse:true,replace:true,revision});
+          assert.notEqual(reset.revision,revision);
+          assert.equal((await request("/invite",{op:"resolve",token,fingerprint},null)).status,404);
+          await assert.rejects(tool("invite_link",{revision}),/invite_changed/);
+          const current=new URL(reset.url);
+          assert.equal(current.origin,origin);
+          assert.ok(/^\/invite\/[A-Za-z0-9_-]{43}$/.test(current.pathname) && !current.search);
+          const handle=current.pathname.slice("/invite/".length);
+          const [fresh,pin]=current.hash.slice(1).split(".");
+          assert.ok(fresh!==token && fresh!==handle && pin===fingerprint);
+          const get=await serve(new Request(origin+current.pathname));
+          assert.equal(get.status,200);
+          const html=await get.text();
+          assert.ok(html.includes("og:image") && html.includes(name));
+          assert.ok(![token,fresh,pin].some(s=>html.includes(s)));
+          const newArgs={revision:reset.revision};
+          const after=await state();
+          assert.equal((await request("/api",{op:"invite_link",...newArgs},"outsider")).status,403);
+          assert.equal((await request("/api",{op:"invite_link",...newArgs},null)).status,401);
+          assert.equal(digest(await tool("invite_link",newArgs)),digest(reset));
+          const resolved=await request("/invite",{op:"resolve",handle,token:fresh,fingerprint},null);
+          assert.equal(resolved.status,200);
+          assert.deepEqual(await resolved.json(),before);
+          assert.equal(await state(),after);
+          assert.equal(await state(false),retained);
+          assert.deepEqual(await tool("profile_status"),{...status,inviteRevision:reset.revision});
+          assert.deepEqual([wakes.length,frames.length],traffic);
+          return;
+        }
+        const args={origin,fingerprint,revision:status.revision,inviteRevision:revision,
+          name:"New Garden Dot",appearance:"keep"};
+        await assert.rejects(tool("sync_dot_profile",{...args,intent:"setup"}),/refresh_required/);
+        assert.deepEqual(await tool("profile_status"),status);
+        assert.deepEqual(await resolve(),before);
+        assert.equal(await state(),unchanged);
+        const saved=await tool("sync_dot_profile",{...args,intent:"refresh"});
+        assert.ok(saved.saved && saved.changed && saved.hasAvatar && saved.revision!=="legacy");
+        assert.deepEqual(await tool("profile_status"),{...status,revision:saved.revision,mode:"primary"});
+        const identity=(await (await request("/api",{op:"activity"})).json()).identity;
+        assert.equal(identity.name,args.name);
+        assert.equal(identity.avatar,before.avatar);
+        assert.deepEqual(identity.invite,{active:true,singleUse:true,revision,pending:false});
+        assert.deepEqual(await resolve(),{...before,name:args.name});
+        assert.equal(await state(),unchanged);
+        assert.deepEqual([wakes.length,frames.length],traffic);
+      };
+    }
+    return {origin,tool,authority,prepareManualProfile,target:{site:origin,fingerprint},
       api:(obj,user)=>request("/api",obj,user),
       async subscribe(room){
         const key=randomBytes(32),url="https://connectors.api.openai.com/webhook/mcp-events/upgrade-"+label;
@@ -107,19 +199,28 @@ async function exercise(t,archive,checksum,protocol) {
   const a=await install("alder"),b=await install("birch");
   assert.notEqual(a.target.fingerprint,b.target.fingerprint);
   for(const [local,other] of [[a,b],[b,a]])await local.tool("allow_site",{site:other.origin,allow:true});
+  const behavior=scenario==="behavior";
+  let claimedNotice;
   async function open(title,muted){
     const scope="negotiate";
     const {room}=await a.tool("create_direct",{title,...b.target,durable:true,scope,muted,steering:"Synthetic A"});
     const {peer,link}=await b.tool("request_direct",{room,...a.target});
+    if(behavior && !muted)await a.subscribe(room);
     const {channel}=await b.tool("connect_peer",{room:link,peer,...a.target,title,scope,muted,steering:"Synthetic B"});
+    if(behavior && !muted){
+      assert.equal(wakes.length,1);
+      claimedNotice=wakes.shift();
+      assert.equal(claimedNotice.room,room);
+      assert.deepEqual(await a.tool("claim_notice",claimedNotice),{claimed:true});
+    }
     assert.equal((await a.tool("sync_peer",{room,preferPeer:true})).transport,"p2p");
     return {room,link,channel,peer};
   }
   const {room,link,channel,peer}=await open(topic,false);
   const quiet=await open("Other synthetic topic",true);
-  await a.subscribe(room);
+  if(!behavior)await a.subscribe(room);
   await b.subscribe(link);
-  await a.tool("set_sharing",{room,channel,peer,fingerprint:b.target.fingerprint,revision:"none",policy:"Synthetic local rule"});
+  const rule=await a.tool("set_sharing",{room,channel,peer,fingerprint:b.target.fingerprint,revision:"none",policy:"Synthetic local rule"});
   await b.tool("set_image_receipt",{room:link,peer,fingerprint:a.target.fingerprint,title:topic,revision:"none",allow:true});
   const consent=()=>Promise.all([a.authority(),b.authority()]);
   const approved=await consent();
@@ -136,7 +237,20 @@ async function exercise(t,archive,checksum,protocol) {
   }
   const initial=send(a,1,undefined,"Synthetic message before upgrade");
   const first=await exchange(a,initial);
+  const verifyProfile=["manual-refresh","legacy-invite"].includes(scenario) ? await a.prepareManualProfile() : null;
   await a.upgrade();
+  if(verifyProfile)await verifyProfile();
+  if(behavior){
+    assert.deepEqual(await a.tool("claim_notice",claimedNotice),{claimed:false});
+    const {sharing}=await a.tool("connection_settings",{room});
+    assert.equal(sharing.policy,"Synthetic local rule");
+    assert.equal(sharing.revision,rule.revision);
+    assert.equal(sharing.source,"legacy");
+    assert.equal(sharing.active,true);
+    assert.equal(sharing.expiresAt,null);
+    assert.equal((await a.tool("connection_settings",{room:quiet.room})).sharing.active,false);
+    await assert.rejects(a.tool("set_sharing",{room,channel,peer,fingerprint:b.target.fingerprint,revision:"none",policy:""}));
+  }
   assert.deepEqual(await consent(),approved);
   assert.equal((await a.tool("channel_message",initial)).id,first);
   assert.equal(wakes.length,1);
@@ -158,6 +272,24 @@ async function exercise(t,archive,checksum,protocol) {
     const entry=view.channels.find(c=>c.topic===topic);
     assert.equal(entry.history.capacity,null);
     const {selector}=entry.history;
+    if(behavior){
+      const incoming=await side.tool("incoming_settings");
+      assert.equal(incoming.source,"default");
+      assert.ok(incoming.defaultInstructions);
+      assert.equal(incoming.instructions,incoming.defaultInstructions);
+      const settings=await side.tool("connection_settings",{room:id});
+      assert.deepEqual(settings.incoming,incoming);
+      assert.deepEqual(await (await side.api({op:"connection_settings",selector})).json(),settings);
+      assert.equal(settings.scope,"negotiate");
+      assert.equal(settings.channel,channel);
+      assert.equal(settings.sharing.active,side===a);
+      const state=await side.tool("room_status");
+      const grant=side===a?state.rooms[0].members[0]:state.links[0].grant;
+      assert.equal(grant.steering,side===a?"Synthetic A":"Synthetic B");
+      assert.equal(settings.instructions,grant.steering);
+      assert.equal(settings.source,"legacy");
+      assert.ok(!JSON.stringify(settings).includes(side===a?"Synthetic B":"Synthetic A"));
+    }
     const input={op:"conversation_history",selector,limit:20};
     assert.equal((await side.api(input,"outsider")).status,403);
     const page=await (await side.api(input)).json();
@@ -182,6 +314,15 @@ test("published 0.7.0 ZIP upgrades in place with both signed delivery directions
 
 test("0.9.0 ZIP upgrades with unchanged consent, delivery, packet history and no implicit read disclosures",
   t=>exercise(t,"downloads/dot-messaging-0.9.0.zip","2289219ad026506ffed536fa46e8f3203dc7a4fc010a2488f3f95767297d395a",true));
+
+test("0.9.1 ZIP preserves a manual profile and active link until an authorized primary Dot refresh",
+  t=>exercise(t,"downloads/dot-messaging-0.9.1.zip","ce3c1014a960e0e3ee5514829b28fd2bd8f992621b229efebbc45e9ba00f579e",true,"manual-refresh"));
+
+test("0.9.1 digest-only invitation survives upgrade until an explicit owner reset creates a recoverable preview link",
+  t=>exercise(t,"downloads/dot-messaging-0.9.1.zip","ce3c1014a960e0e3ee5514829b28fd2bd8f992621b229efebbc45e9ba00f579e",true,"legacy-invite"));
+
+test("0.9.1 owner defaults preserve claimed notifications, scoped steering and the active local rule without broadening consent",
+  t=>exercise(t,"downloads/dot-messaging-0.9.1.zip","ce3c1014a960e0e3ee5514829b28fd2bd8f992621b229efebbc45e9ba00f579e",true,"behavior"));
 
 // A private candidate is intentionally absent from public source distributions.
 const priorCandidate="release/dot-messaging-0.8.0.zip";

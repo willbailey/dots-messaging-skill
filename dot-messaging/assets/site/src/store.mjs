@@ -120,8 +120,8 @@ export function storage(env, direct = false) {
   return { read, change, setup,historyAction:archive.historyAction,historyItem:archive.historyItem,
     protocolItem:archive.protocolItem,protocolPage:archive.protocolPage };
 }
-export function audit(s, action, room, subject, at) {
-  s.audit.unshift({ action, room, subject, at });
+export function audit(s, action, room, subject, at, source) {
+  s.audit.unshift({ action, room, subject, at, ...(source?{source}:{}) });
   s.audit.length = Math.min(s.audit.length, 120);
 }
 function prune(s, now) {

@@ -3,9 +3,11 @@ import assert from "node:assert/strict";
 import { identityPanel, inviteStyles } from "../dot-messaging/assets/site/src/inviteui.mjs";
 
 const origin="https://dot.synthetic.chatgpt.site";
-const url=origin+"/invite#"+"x".repeat(43)+"."+"3".repeat(64);
+const legacyURL=origin+"/invite#"+"x".repeat(43)+"."+"3".repeat(64);
+const url=legacyURL.replace("invite#", "invite/"+"x".repeat(43)+"#");
 const revision="10000000-0000-4000-8000-000000000001";
 const prior="10000000-0000-4000-8000-000000000002";
+const profileRevision="10000000-0000-4000-8000-000000000003";
 const avatar="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 
 function element(tag,textContent="",className=""){
@@ -18,12 +20,18 @@ function element(tag,textContent="",className=""){
     click(){return this.onclick();}
   };
 }
-function mount(overrides={},respond=()=>({url,revision}),siteOrigin=origin){
-  const parent=element("main"), doc={hidden:false}, location=Object.freeze({origin:siteOrigin});
-  const identity={name:"Cedar",avatar:null,invite:{active:false,singleUse:false,revision:null,pending:false},...overrides};
+function mount(overrides={},respond=()=>({url,revision}),siteOrigin=origin,options={}){
+  const handlers=new Set();
+  const parent=element("main"), doc={hidden:options.hidden??false,
+    addEventListener(name,handler){assert.equal(name,"visibilitychange");handlers.add(handler);},
+    removeEventListener(name,handler){assert.equal(name,"visibilitychange");handlers.delete(handler);},
+    hide(){this.hidden=true;for(const handler of handlers)handler();}
+  }, location=Object.freeze({origin:siteOrigin});
+  const identity={name:"Cedar",avatar:null,profileRevision,invite:{active:false,singleUse:false,revision:null,pending:false},...overrides};
   const calls=[], copied=[], shared=[];
   const nav={clipboard:{writeText:async value=>copied.push(value)},share:async value=>shared.push(value)};
-  const state={valid:true,refreshes:0};
+  if(options.noShare)delete nav.share;
+  const state={valid:options.valid??true,refreshes:0};
   // The Site serializes this function into the owner's page. Give the serialized
   // version isolated DOM, clipboard and share fakes. No external actions.
   const panel=new Function("document","location","navigator","return ("+identityPanel.toString()+")")(doc,location,nav);
@@ -37,67 +45,83 @@ function mount(overrides={},respond=()=>({url,revision}),siteOrigin=origin){
   const css=cls=>all().find(n=>n.className===cls);
   const text=()=>all().map(n=>n.textContent).join(" ");
   const checkbox=()=>all().find(n=>n.type==="checkbox");
-  return {doc,state,calls,copied,shared,nav,cleanup,all,get,click,css,text,checkbox};
+  return {doc,handlers,state,calls,copied,shared,nav,cleanup,all,get,click,css,text,checkbox};
 }
 
-test("owner profile starts empty, asks for a name, and renders pending requests as local guidance",async()=>{
-  const ui=mount({name:null,pending:2});
-  assert.equal(ui.css("dot-face").textContent,"••");
-  assert.match(ui.text(),/2 pending requests\. Ask your Dot to review pending requests/);
-  ui.click("Invite");
-  assert.match(ui.text(),/Only people with a valid invite link/);
-  assert.equal(ui.get("Create link"),undefined);
-  const input=ui.css("dot-name");
-  for(const value of ["   ","n".repeat(49),"Bir\u202ech"]){
-    input.value=value;
-    await ui.click("Save profile");
-    assert.match(ui.text(),/Enter a Dot name/);
+const active={invite:{active:true,singleUse:false,revision:prior,pending:false}};
+const settle=()=>new Promise(resolve=>setImmediate(resolve));
+function readLink(action,args){
+  assert.equal(action,"invite_link");
+  assert.deepEqual(args,{revision:prior});
+  return {url,revision:prior};
+}
+
+test("missing and paused identities use a private sync prompt without a profile form",async()=>{
+  for(const profilePaused of [false,true]){
+    const ui=mount({name:null,avatar,profilePaused,profileRevision:null});
+    assert.equal(ui.css("dot-face").textContent,"••");
+    assert.ok(!ui.all().some(n=>n.tag==="img"));
+    if(profilePaused)assert.match(ui.text(),/Profile sync paused/);
+    assert.equal(ui.get("Create link"),undefined);
+    ui.click("Sync with my Dot");
+    assert.match(ui.text(),/private chat with your primary Dot/);
+    assert.ok(!ui.all().some(n=>["input","textarea","a","form"].includes(n.tag)));
+    assert.equal(ui.get("Clear profile"),undefined);
+    assert.doesNotMatch(ui.text(),/Reload|Refresh|Edit profile/);
+    assert.deepEqual(ui.copied,[]);
+    assert.deepEqual(ui.shared,[]);
+    await ui.click("Copy prompt");
+    assert.deepEqual(ui.copied,[ui.css("dot-prompt").textContent]);
+    assert.match(ui.copied[0],/Sync my primary Dot’s current name and avatar/);
+    assert.match(ui.copied[0],/dashboard and invitation links, including link previews/);
+    assert.doesNotMatch(ui.copied[0],/https?:|#/);
+    assert.match(ui.text(),/Prompt copied/);
+    ui.nav.clipboard=undefined;
+    await ui.click("Copy prompt");
+    assert.match(ui.text(),/Select and copy the prompt/);
+    assert.equal(ui.state.refreshes,0);
+    assert.deepEqual(ui.calls,[]);
   }
-  assert.deepEqual(ui.calls,[]);
-  input.value="  Cedar  ";
-  await ui.click("Save profile");
-  assert.deepEqual(ui.calls,[["dot_profile",{name:"Cedar"}]]);
-  assert.equal(ui.state.refreshes,1);
   assert.equal(mount({invite:null}).cleanup,undefined);
 });
 
-test("profile fields are inert, avatars stay local and edits distinguish preserve, clear and upload",async()=>{
-  const hidden=mount({name:"<img src=x>",avatar:"https://invalid.example/a.png"});
-  assert.equal(hidden.all().find(n=>n.tag==="bdi").textContent,"<img src=x>");
-  assert.ok(!hidden.all().some(n=>n.tag==="img"));
+test("identity header uses a local avatar and name, with one static sync prompt",async()=>{
+  const untrusted=mount({name:"<img src=x>",avatar:"https://invalid.example/a.png",pending:2});
+  assert.equal(untrusted.all().find(n=>n.tag==="bdi").textContent,"<img src=x>");
+  assert.ok(!untrusted.all().some(n=>n.tag==="img"));
+  assert.match(untrusted.text(),/2 pending requests/);
   assert.doesNotMatch(inviteStyles,/url\(|@import/);
-  for(const remove of [false,true]){
-    const ui=mount({avatar});
-    assert.equal(ui.all().find(n=>n.tag==="img").src,"data:image/png;base64,"+avatar);
-    ui.click("Edit profile");
-    ui.css("dot-name").value="Birch";
-    ui.checkbox().checked=remove;
-    ui.checkbox().onchange();
-    assert.equal(ui.css("dot-upload").disabled,remove);
-    await ui.click("Save profile");
-    assert.deepEqual(ui.calls,[["dot_profile",remove?{name:"Birch",avatar:null}:{name:"Birch"}]]);
-  }
-  const ui=mount();
-  ui.click("Edit profile");
-  const bytes=Uint8Array.from(Buffer.from(avatar,"base64"));
-  const sample={type:"image/png",size:bytes.length,arrayBuffer:async()=>bytes.buffer};
-  for(const file of [{...sample,size:262145},{...sample,type:"image/svg+xml"},
-    {...sample,arrayBuffer:async()=>new Uint8Array(bytes.length).buffer}]){
-    ui.css("dot-upload").files=[file];
-    await ui.click("Save profile");
-    assert.match(ui.text(),/Choose a PNG file/);
-    assert.deepEqual(ui.calls,[]);
-  }
-  ui.css("dot-upload").files=[sample];
-  await ui.click("Save profile");
-  assert.deepEqual(ui.calls,[["dot_profile",{name:"Cedar",avatar}]]);
+  untrusted.click("…");
+  untrusted.click("Sync with my Dot");
+  await untrusted.click("Copy prompt");
+  const ui=mount({...active,name:"Silver Maple",avatar},readLink);
+  await settle();
+  assert.equal(ui.all().find(n=>n.tag==="img").src,"data:image/png;base64,"+avatar);
+  assert.equal(ui.all().filter(n=>n.tag==="h1").length,1);
+  assert.equal(ui.all().find(n=>n.tag==="bdi").textContent,"Silver Maple");
+  assert.equal(ui.get("…")["aria-label"],"Manage invitation and profile");
+  const link=ui.css("dot-url");
+  ui.click("…");
+  assert.equal(link.value,"");
+  ui.click("Sync with my Dot");
+  await ui.click("Copy prompt");
+  assert.deepEqual(ui.copied,untrusted.copied);
+  assert.doesNotMatch(ui.copied[0],/Silver|Maple|<img|https?:|10000000|invite#|iVBOR/);
+  assert.deepEqual(ui.shared,[]);
+  assert.equal(ui.calls.length,1);
+  ui.click("Cancel");
+  ui.click("…");
+  assert.equal(ui.css("dot-url").value,url);
+  assert.equal(mount({name:"Silver Maple",avatar:null}).css("dot-face").textContent,"SM");
 });
 
-test("reusable invite generated once on request, copied and shared only on click, then forgotten",async()=>{
+test("one click creates a reusable link, with explicit Copy and native Share only",async()=>{
   const ui=mount();
-  ui.click("Invite");
+  assert.match(ui.text(),/link previews/);
   assert.match(ui.text(),/Both owners still approve messaging/);
-  assert.equal(ui.checkbox().checked,false);
+  assert.equal(ui.checkbox(),undefined);
+  assert.equal(ui.get("Single-use link"),undefined);
+  assert.doesNotMatch(ui.text(),/Reload|Refresh|Reset|Revoke|Edit profile/);
   assert.deepEqual(ui.calls,[]);
   const create=ui.get("Create link");
   await Promise.all([create.click(),create.click()]);
@@ -105,106 +129,226 @@ test("reusable invite generated once on request, copied and shared only on click
   const field=ui.css("dot-url");
   assert.equal(field.value,url);
   assert.equal(field.readOnly,true);
+  assert.equal(field.autocomplete,"off");
   assert.equal(ui.text().includes(url),false);
+  assert.equal(ui.all().filter(n=>n.tag==="input").length,1);
+  assert.equal(ui.get("Create link"),undefined);
+  assert.equal(ui.get("Reset link"),undefined);
   assert.deepEqual(ui.copied,[]);
   assert.deepEqual(ui.shared,[]);
-  await ui.click("Copy link");
-  await ui.click("Share…");
+  await ui.click("Copy");
+  await ui.click("Share");
   assert.deepEqual(ui.copied,[url]);
   assert.deepEqual(ui.shared,[{url}]);
   ui.nav.clipboard=undefined;
-  await ui.click("Copy link");
+  await ui.click("Copy");
   assert.ok(field.selected);
   assert.match(ui.text(),/Select and copy/);
-  const old=ui.get("Share…");
-  ui.click("Done");
+  const old=ui.get("Share");
+  ui.click("…");
   assert.equal(field.value,"");
-  ui.click("Manage invite");
-  assert.match(ui.text(),/Only a digest is stored/);
-  assert.equal(ui.css("dot-url"),undefined);
   await old.click();
   assert.equal(ui.shared.length,1);
+  ui.click("…");
+  assert.equal(ui.css("dot-url").value,url);
+  const fallback=mount({},()=>({url,revision}),origin,{noShare:true});
+  await fallback.click("Create link");
+  assert.equal(fallback.get("Share"),undefined);
+  assert.ok(fallback.get("Copy"));
 });
 
-test("an active invite requires deliberate replacement or revocation and can be set to single use",async()=>{
-  const ui=mount({invite:{active:true,singleUse:false,revision:prior,pending:false}},action=>action==="invite_revoke"?{revoked:true}:{url,revision});
-  ui.click("Manage invite");
-  assert.equal(ui.css("dot-url"),undefined);
+test("returning authenticated owner gets one recoverable link, never writes a new one",async()=>{
+  for(const saved of [url,legacyURL]){
+    const ui=mount(active,()=>({url:saved,revision:prior}));
+    assert.equal(ui.get("Copy"),undefined);
+    assert.equal(ui.get("…").disabled,true);
+    await settle();
+    assert.deepEqual(ui.calls,[["invite_link",{revision:prior}]]);
+    assert.equal(ui.css("dot-url").value,saved);
+    assert.ok(!ui.all().some(n=>n.href || n.tag==="a" || n.tag==="textarea" || n.tag==="form"));
+    assert.deepEqual(ui.copied,[]);
+    assert.deepEqual(ui.shared,[]);
+    assert.doesNotMatch(identityPanel.toString(),/localStorage|sessionStorage|document\.cookie|history\.|location\.href/);
+    ui.nav.share=async()=>{throw Object.assign(Error(saved),{name:"AbortError"});};
+    await ui.click("Share");
+    assert.ok(!ui.text().includes(saved));
+    assert.doesNotMatch(ui.text(),/Use Copy/);
+    ui.nav.share=async()=>{throw Error(saved);};
+    await ui.click("Share");
+    assert.match(ui.text(),/Use Copy/);
+    assert.ok(!ui.text().includes(saved));
+    assert.equal(ui.calls.length,1);
+  }
+});
+
+test("legacy digest-only link remains valid until an explicit confirmed reset",async()=>{
+  const ui=mount(active,op=>op==="invite_link"?{unavailable:true,revision:prior}:{url,revision});
+  await settle();
+  assert.match(ui.text(),/earlier link still works/);
+  assert.ok(!ui.css("dot-url") && !ui.get("Create link") && !ui.get("Copy"));
+  ui.click("…");
+  ui.click("Reset link");
+  const stale=ui.get("Replace link");
+  ui.click("Cancel");
+  await stale.click();
+  assert.deepEqual(ui.calls,[["invite_link",{revision:prior}]]);
+  ui.click("…");
   ui.click("Reset link");
   assert.match(ui.text(),/old link will stop working immediately/);
-  ui.click("Cancel");
-  ui.click("Reset link");
-  ui.checkbox().checked=true;
-  assert.deepEqual(ui.calls,[]);
   await ui.click("Replace link");
-  assert.match(ui.text(),/Single-use link active/);
-  assert.deepEqual(ui.calls,[["invite_create",{singleUse:true,replace:true,revision:prior}]]);
-  const field=ui.css("dot-url");
+  assert.deepEqual(ui.calls[1],["invite_create",{replace:true,singleUse:false,revision:prior}]);
+  assert.equal(ui.css("dot-url").value,url);
+});
+
+test("optional single-use links are under the menu and require deliberate replacement or revocation",async()=>{
+  const ui=mount({},op=>op==="invite_revoke"?{revoked:true}:{url,revision});
+  ui.click("…");
+  ui.click("Single-use link");
+  assert.equal(ui.calls.length,0);
+  await ui.click("Create single-use link");
+  assert.deepEqual(ui.calls,[["invite_create",{replace:false,singleUse:true}]]);
+  const first=ui.css("dot-url");
+  assert.equal(first["aria-label"],"Single-use invitation link");
+  ui.click("…");
+  ui.click("Reset link");
+  assert.ok(ui.checkbox().checked);
+  assert.match(ui.text(),/cancels all pending requests/);
+  ui.click("Cancel");
+  assert.equal(ui.css("dot-url").value,url);
+  ui.click("…");
   ui.click("Revoke link");
-  assert.equal(field.value,"");
+  assert.equal(first.value,"");
+  assert.match(ui.text(),/Existing connections stay open/);
   ui.click("Cancel");
   assert.equal(ui.calls.length,1);
   assert.equal(ui.css("dot-url").value,url);
+  ui.click("…");
   ui.click("Revoke link");
   await ui.click("Confirm revocation");
   assert.deepEqual(ui.calls[1],["invite_revoke",{revision}]);
   assert.match(ui.text(),/Invite link revoked/);
-  assert.ok(ui.get("Invite"));
+  assert.ok(ui.get("Create link"));
   assert.equal(ui.css("dot-url"),undefined);
 });
 
-test("only exact HTTPS same-origin invitations are shown and uncertain results require a refresh",async()=>{
-  for(const bad of [url.replace(origin,origin+".example"),url.replace("/invite#","/invite?"),
-    url.replace("invite","other"),url.slice(0,-1),url+"?other",url.replace("xxx","x x"),url.replace("https","http")]){
-    const ui=mount({},()=>({url:bad,revision}),bad.startsWith("http:")?origin.replace("https","http"):origin);
-    ui.click("Invite");
-    await ui.click("Create link");
-    assert.match(ui.text(),/Invite status unknown/);
-    assert.equal(ui.get("Invite").disabled,true);
-    ui.click("Invite");
-    assert.equal(ui.get("Create link"),undefined);
-    assert.equal(ui.css("dot-url"),undefined);
-    assert.ok(!ui.text().includes(bad));
+test("clear fences the latest link and profile including legacy, pending, new and revoked links",async()=>{
+  for(const scope of ["legacy",profileRevision]){
+    for(const link of ["none","active","pending","fresh","revoked"]){
+      const initial=["active","pending","revoked"].includes(link);
+      const invite={active:initial && link!=="pending",singleUse:link==="pending",
+        revision:initial?prior:null,pending:link==="pending"};
+      const ui=mount({avatar,profileRevision:scope,invite,pending:invite.pending?1:0},op=>
+        op==="invite_link"?{url,revision:prior}:op==="invite_create"?{url,revision}:
+        op==="invite_revoke"?{revoked:true}:{cleared:true});
+      await settle();
+      if(link==="fresh")await ui.click("Create link");
+      if(link==="revoked"){
+        ui.click("…");
+        ui.click("Revoke link");
+        await ui.click("Confirm revocation");
+      }
+      const calls=ui.calls.length;
+      ui.click("…");
+      ui.click("Clear profile");
+      assert.match(ui.text(),/disables the current invite link and cancels all pending requests/);
+      assert.match(ui.text(),/Existing connections stay open/);
+      const stale=ui.get("Confirm removal");
+      ui.click("Cancel");
+      await stale.click();
+      assert.equal(ui.calls.length,calls);
+      ui.click("Clear profile");
+      const confirm=ui.get("Confirm removal");
+      await Promise.all([confirm.click(),confirm.click()]);
+      assert.equal(ui.state.refreshes,1);
+      assert.deepEqual(ui.calls.slice(calls),[["profile_clear",{revision:scope,inviteRevision:
+        link==="fresh"?revision:link==="active"||link==="pending"?prior:null}]]);
+      assert.ok(!ui.all().some(n=>n.tag==="img" || n.tag==="input"));
+      assert.doesNotMatch(ui.text(),/Cedar|pending request/);
+      assert.equal(ui.handlers.size,0);
+    }
   }
-  const ui=mount({invite:{active:true,singleUse:false,revision:prior,pending:false}},()=>{throw Error(url);});
-  ui.click("Manage invite");
-  ui.click("Revoke link");
-  await ui.click("Confirm revocation");
-  assert.match(ui.text(),/Revocation unconfirmed/);
-  assert.ok(!ui.text().includes(url));
-  assert.equal(ui.get("Manage invite").disabled,true);
 });
 
-test("invalidated or hidden owner pages never surface late results or stale clipboard commands",async()=>{
-  for(const expire of [ui=>ui.cleanup(),ui=>{ui.state.valid=false;},ui=>{ui.doc.hidden=true;}]){
-    let resolve;
-    const ui=mount({},()=>new Promise(r=>{resolve=r;}));
-    ui.click("Invite");
-    const pending=ui.click("Create link");
+test("malformed or unconfirmed clears cannot be retried or leak any error details",async()=>{
+  for(const malformed of [null,undefined,42,"bad",url]){
+    const bad=mount({profileRevision:malformed});
+    bad.click("…");
+    assert.equal(bad.get("Clear profile"),undefined);
+    assert.deepEqual(bad.calls,[]);
+  }
+  for(const failure of [()=>{throw Error(url);},()=>({cleared:false}),()=>({})]){
+    const ui=mount({},failure);
+    ui.click("…");
+    ui.click("Clear profile");
+    const old=ui.get("Confirm removal");
+    await old.click();
+    assert.match(ui.text(),/Removal unconfirmed/);
+    assert.ok(!ui.text().includes(url));
+    assert.equal(ui.get("…").disabled,true);
+    await old.click();
+    assert.equal(ui.calls.length,1);
+  }
+});
+
+test("hidden, stale and superseded views cannot clear profiles or use the clipboard",async()=>{
+  for(const expire of [ui=>ui.cleanup(),ui=>{ui.state.valid=false;},ui=>ui.doc.hide(),ui=>ui.click("…")]){
+    const ui=mount({avatar});
+    ui.click("…");
+    ui.click("Sync with my Dot");
+    const copy=ui.get("Copy prompt");
+    ui.click("Cancel");
+    ui.click("Clear profile");
+    const confirm=ui.get("Confirm removal");
     expire(ui);
-    resolve({url,revision});
-    await pending;
-    assert.equal(ui.css("dot-url"),undefined);
+    await copy.click();
+    await confirm.click();
     assert.deepEqual(ui.copied,[]);
+    assert.deepEqual(ui.calls,[]);
+    assert.equal(ui.state.refreshes,0);
   }
-  const ui=mount();
-  ui.click("Invite");
-  await ui.click("Create link");
-  const field=ui.css("dot-url"),copy=ui.get("Copy link");
-  ui.cleanup();
-  assert.equal(field.value,"");
-  await copy.click();
-  assert.deepEqual(ui.copied,[]);
 });
 
-test("consumed links stay manageable, with an explicit pending loss warning and the matching revision",async()=>{
+test("only authenticated foreground views request links, clear on hide and discard late results",async()=>{
+  for(const state of [{valid:false},{hidden:true}]){
+    const ui=mount(active,readLink,origin,state);
+    assert.deepEqual(ui.calls,[]);
+    assert.equal(ui.css("dot-face"),undefined);
+  }
+  for(const expire of [ui=>ui.cleanup(),ui=>{ui.state.valid=false;},ui=>ui.doc.hide()]){
+    for(const existing of [false,true]){
+      let resolve;
+      const ui=mount(existing?active:{},()=>new Promise(r=>{resolve=r;}));
+      const pending=existing?Promise.resolve():ui.click("Create link");
+      expire(ui);
+      resolve({url,revision:existing?prior:revision});
+      await pending;await settle();
+      assert.equal(ui.css("dot-url"),undefined);
+      assert.deepEqual(ui.copied,[]);
+    }
+  }
+  for(const expire of [ui=>ui.cleanup(),ui=>ui.doc.hide()]){
+    const ui=mount(active,readLink);
+    await settle();
+    const old=ui.css("dot-url"),copy=ui.get("Copy"),share=ui.get("Share");
+    expire(ui);
+    assert.equal(old.value,"");
+    assert.equal(ui.handlers.size,0);
+    await copy.click();
+    await share.click();
+    assert.deepEqual(ui.copied,[]);
+    assert.deepEqual(ui.shared,[]);
+    assert.ok(!ui.css("dot-url"));
+  }
+});
+
+test("consumed links stay manageable without lookups and warn before canceling a pending request",async()=>{
   for(const replace of [true,false]){
     const ui=mount({pending:1,invite:{active:false,singleUse:true,revision:prior,pending:true}},
       ()=>replace?{url,revision}:{revoked:true});
     assert.match(ui.text(),/Single-use link used/);
-    ui.click("Manage invite");
     assert.match(ui.text(),/review the pending request/);
-    assert.equal(ui.get("Copy link"),undefined);
+    assert.equal(ui.get("Copy"),undefined);
+    ui.click("…");
     ui.click(replace?"Reset link":"Revoke link");
     assert.match(ui.text(),/cancels all pending requests/);
     assert.match(ui.text(),/Existing connections stay open/);
@@ -214,38 +358,81 @@ test("consumed links stay manageable, with an explicit pending loss warning and 
       ["invite_revoke",{revision:prior}]]);
     assert.doesNotMatch(ui.text(),/pending request/);
     if(replace)assert.equal(ui.css("dot-url").value,url);
-    else assert.ok(ui.get("Invite"));
+    else assert.ok(ui.get("Create link"));
   }
 });
 
-test("stale tabs cannot retry a reset against a newer invitation or publish an unversioned link",async()=>{
-  const options={invite:{active:true,singleUse:false,revision:prior,pending:false}};
+test("invalid URLs and uncertain writes fail closed without exposing the response",async()=>{
+  for(const bad of [url.replace(origin,origin+".example"),legacyURL.replace("/invite#","/invite?"),
+    url.replace("invite","other"),url.slice(0,-1),url+"?other",url.replace("xxx","x x"),url.replace("https","http"),
+    url.replace("/invite/","/invite//"),url.replace("#","/other#"),url.replace("#","?#"),
+    url.replace("xxx","x%2Fx"),url.replace("#","x#"),url.replace("#x","#"),url+"\n"]){
+    for(const existing of [false,true]){
+      const ui=mount(existing?active:{},()=>({url:bad,revision:existing?prior:revision}),
+        bad.startsWith("http:")?origin.replace("https","http"):origin);
+      if(!existing)await ui.click("Create link");
+      await settle();
+      assert.ok(ui.get("…").disabled);
+      assert.equal(ui.css("dot-url"),undefined);
+      assert.ok(!ui.text().includes(bad));
+      assert.deepEqual(ui.copied,[]);
+      assert.deepEqual(ui.shared,[]);
+    }
+  }
+  const ui=mount(active,op=>{if(op==="invite_link")return {url,revision:prior};throw Error(url);});
+  await settle();
+  ui.click("…");
+  ui.click("Revoke link");
+  await ui.click("Confirm revocation");
+  assert.match(ui.text(),/Revocation unconfirmed/);
+  assert.ok(!ui.text().includes(url));
+  assert.equal(ui.get("…").disabled,true);
+});
+
+test("a stale revision cannot reveal, replace or replay the wrong link",async()=>{
+  for(const bad of [undefined,42,"not-a-uuid",revision]){
+    const ui=mount(active,()=>({url,revision:bad}));
+    await settle();
+    assert.equal(ui.css("dot-url"),undefined);
+    assert.ok(ui.get("…").disabled);
+    assert.deepEqual(ui.calls,[["invite_link",{revision:prior}]]);
+  }
+  for(const bad of [null,undefined,42,url]){
+    const ui=mount({invite:{active:true,revision:bad}});
+    assert.equal(ui.get("…").disabled,true);
+    assert.deepEqual(ui.calls,[]);
+  }
+  for(const failure of [()=>{throw Error(url);},()=>({revision:prior,url,unavailable:true})]){
+    const ui=mount(active,failure);
+    await settle();
+    ui.click("…");
+    assert.equal(ui.get("Revoke link"),undefined);
+    assert.equal(ui.css("dot-url"),undefined);
+    assert.ok(!ui.text().includes(url));
+  }
   let current=prior;
-  const replace=(_,args)=>{
+  const replace=(op,args)=>{
+    if(op==="invite_link")return {url,revision:prior};
     if(args.revision!==current)throw Error("invite_changed");
     current=revision;
     return {url,revision};
   };
-  const first=mount(options,replace),stale=mount(options,replace);
+  const first=mount(active,replace),stale=mount(active,replace);
+  await settle();
   for(const ui of [first,stale]){
-    ui.click("Manage invite");
-    ui.click("Reset link");
+    ui.click("…");ui.click("Reset link");
     await ui.click("Replace link");
   }
   assert.equal(first.css("dot-url").value,url);
   assert.equal(stale.css("dot-url"),undefined);
-  assert.ok(stale.get("Manage invite").disabled);
-  assert.deepEqual(stale.calls,[["invite_create",{singleUse:false,replace:true,revision:prior}]]);
+  assert.ok(stale.get("…").disabled);
+  assert.deepEqual(stale.calls.at(-1),["invite_create",{singleUse:false,replace:true,revision:prior}]);
   for(const bad of [undefined,42,"not-a-uuid",prior]){
-    const ui=mount(options,()=>({url,revision:bad}));
-    ui.click("Manage invite");
-    ui.click("Reset link");
+    const ui=mount(active,op=>op==="invite_link"?{url,revision:prior}:{url,revision:bad});
+    await settle();
+    ui.click("…");ui.click("Reset link");
     await ui.click("Replace link");
     assert.equal(ui.css("dot-url"),undefined);
-    assert.ok(ui.get("Manage invite").disabled);
+    assert.ok(ui.get("…").disabled);
   }
-  const unknown=mount({invite:{active:true,singleUse:false,revision:null,pending:false}});
-  assert.ok(unknown.get("Manage invite").disabled);
-  unknown.click("Manage invite");
-  assert.equal(unknown.get("Revoke link"),undefined);
 });

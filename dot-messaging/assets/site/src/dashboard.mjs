@@ -1,11 +1,12 @@
 // The list is metadata only. Fetch one private packet on deliberate disclosure.
-export async function activityDashboard({call, add, list, status, when, historyBrowser, attachmentControl, identityPanel}) {
+export async function activityDashboard({call, add, list, status, when, historyBrowser, attachmentControl, identityPanel, renderAccess, renderSettings, onSignOut}) {
   const heading = document.querySelector('h1');
   const intro = document.querySelector('main > p');
   const main = document.querySelector('main');
   main.className = 'overview';
-  heading.textContent = 'Connections';
-  intro.textContent = 'Private to you. Protocol records can include message text.';
+  heading.hidden = intro.hidden = true;
+  const banner = document.querySelector('header');
+  if (banner) banner.hidden = true;
   const names = {active:'Active', pending:'Pending', paused:'Paused', closed:'Closed',
     expired:'Expired', revoked:'Revoked', unverified:'Unverified'};
   const access = {read:'Read only', post:'Messaging', negotiate:'Messaging & negotiation'};
@@ -29,11 +30,12 @@ export async function activityDashboard({call, add, list, status, when, historyB
     time.title = when(ms);
     return time;
   };
-  const line = add(main, 'div', '', 'toolbar');
-  main.insertBefore(line, list);
-  const updated = add(line, 'span');
-  const refresh = add(line, 'button', 'Refresh', 'refresh secondary');
-  const jump = add(line,'button','Event log ↓','secondary jump');
+  let ownerIcon;
+  const editors=new Map();
+  function closeEditor(key){
+    editors.get(key)?.();
+    editors.delete(key);
+  }
   let generation = 0, timer, openDetail = null, cleanupHistory, cleanupIdentity;
   function clearHistory() {
     if (typeof cleanupHistory === 'function') cleanupHistory();
@@ -45,23 +47,29 @@ export async function activityDashboard({call, add, list, status, when, historyB
     openDetail = null;
     button.setAttribute('aria-expanded','false');
     button.textContent = 'View protocol';
+    button.setAttribute('aria-label',button.textContent);
     panel.replaceChildren();
     panel.hidden = true;
   }
   function forget() {
     generation++;
+    for(const key of editors.keys())closeEditor(key);
     if (typeof cleanupIdentity === 'function') cleanupIdentity();
     cleanupIdentity = null;
     clearHistory();
     closeDetail();
     clearTimeout(timer);
-    updated.replaceChildren();
-    jump.hidden = true;
-    jump.onclick = null;
+    if (ownerIcon) {
+      ownerIcon.remove();
+      ownerIcon = null;
+    }
     list.replaceChildren();
-    refresh.disabled = false;
-    status.textContent = 'Snapshot cleared. Refresh to check your access and current activity.';
+    status.textContent = 'View cleared. Reload to check access.';
   }
+  onSignOut?.(() => {
+    forget();
+    status.textContent = 'Owner access unavailable. Sign in and reload.';
+  });
   function renderDetail(panel, record) {
     const {kind,direction,at,digest,format,packet,data,saved} = record;
     const exact = format === 'exact';
@@ -124,6 +132,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
     const editor = add(wrap,'div','','capacity-editor');
     editor.id = 'history-limit-editor';
     toggle.setAttribute('aria-controls',editor.id);
+    toggle.setAttribute('aria-label',toggle.textContent);
     const label = add(editor,'label','','capacity-check');
     const capped = add(label,'input');
     capped.type = 'checkbox';
@@ -234,63 +243,148 @@ export async function activityDashboard({call, add, list, status, when, historyB
   function draw({asOf, channels, events, identity}, restore) {
     const serial = generation;
     let view = 0;
-    updated.textContent = 'As of ';
-    stamp(updated, asOf);
     if (identity && typeof identityPanel === 'function') {
       const parent = add(list,'div','','owner-profile');
       const valid = () => serial === generation && !document.hidden;
       cleanupIdentity = identityPanel({parent,call,add,valid,identity,when,
         refresh:() => { if (valid()) return load(); }});
+      // Use only the bounded local PNG already validated by the profile
+      // renderer. No external fetch or icon in the anonymous shell.
+      const src = parent.querySelector?.('.dot-face img')?.src;
+      if (src && src === 'data:image/png;base64,' + identity.avatar && document.head) {
+        ownerIcon = document.createElement('link');
+        ownerIcon.rel = 'icon';
+        ownerIcon.type = 'image/png';
+        ownerIcon.href = src;
+        document.head.append(ownerIcon);
+      }
     }
-    const grid = add(list, 'div', '', 'columns');
-    const left = add(grid, 'section', '', 'channels');
-    const right = add(grid, 'section', '', 'timeline');
-    const h = add(left, 'h2', 'Direct channels');
+    const left = add(list, 'section', '', 'channels');
+    const h = add(left, 'h2', 'Connections');
     add(h, 'span', String(channels.length), 'total');
-    if (channels.length) add(left,'p','Choose a channel to see its history and events.','hint');
     const board = add(left, 'div', '', 'cards');
+    const right = document.createElement('div');
+    right.className = 'timeline';
+    const info = add(right,'div','','connection-info');
+    const historyTools = add(right,'div','','history-tools');
     const controls = add(right, 'div', '', 'feed-head');
-    const feedTitle = add(controls, 'h2', 'Event log');
-    jump.hidden = false;
-    jump.onclick = () => {right.scrollIntoView({block:'start'}); kinds.focus({preventScroll:true});};
-    const clear = add(controls, 'button', 'Show all', 'clear');
+    const feedTitle = add(controls, 'h3', 'Event log');
     const kinds = add(right,'select','','filter-events');
     kinds.setAttribute('aria-label','Filter events');
     const categories = [['','All events'],['protocol','Protocol'],['delivery','Deliveries'],['permission','Permissions'],
       ['connection','Connections'],['notification','Notifications'],['attachment','Attachments']];
     for (const [value,label] of categories) add(kinds,'option',label).value = value;
-    const hint = add(right,'p','Events before the upgrade and local changes show a summary only.','hint');
+    const hint = add(right,'p','Older events and local changes may show a summary only. Protocol records may contain message text.','hint');
     kinds.value = '';
     kinds.onchange = () => show(chosen);
-    const scope = add(right,'p','','filter');
-    const historyTools = add(right,'div','','history-tools');
     const archive = add(right,'button','Saved packets','archive secondary');
     const feed = add(right, 'ol', '', 'events');
     feed.setAttribute('aria-live','polite');
     const older = add(right,'button','Older','archive secondary');
     const foot = add(right, 'p', 'Acceptance confirms delivery to an endpoint. It doesn’t prove a Dot woke up. A Dot read receipt covers one message. Human viewing and file inspection remain unknown.', 'hint');
-    const back = add(right,'button','↑ Connections','secondary jump');
-    const buttons = [];
-    let chosen = null;
-    back.onclick = () => {left.scrollIntoView({block:'start'}); (buttons[chosen] || buttons[0] || jump).focus({preventScroll:true});};
+    const buttons = [], panels = [];
+    let chosen;
+    const siteLog = document.createElement('button');
+    siteLog.className = 'site-log secondary';
+    siteLog.textContent = 'Site activity';
+    siteLog.setAttribute('aria-label',siteLog.textContent);
+    const sitePanel = document.createElement('div');
+    function bind(button,panel,index,id) {
+      panel.hidden = true;
+      panel.id = id;
+      button.type = 'button';
+      button.id = id + '-toggle';
+      button.setAttribute('aria-controls',id);
+      button.setAttribute('aria-expanded','false');
+      panel.setAttribute('role','region');
+      panel.setAttribute('aria-labelledby',button.id);
+      button.onclick = () => {
+        if (serial !== generation || document.hidden) return;
+        kinds.value = '';
+        show(chosen === index ? undefined : index);
+        if (chosen === index) button.scrollIntoView?.({block:'nearest'});
+      };
+      panel.onkeydown = e => {
+        if (e.key !== 'Escape' || e.defaultPrevented || chosen !== index || serial !== generation) return;
+        e.preventDefault();
+        show(undefined);
+        button.focus?.();
+      };
+    }
+    // The dashboard never downloads access policies or fingerprints just
+    // to draw a row. Tokens and edit handlers die with the open panel.
+    function disclosure(parent,label,id,valid,open) {
+      const toggle = add(parent,'button',label,'secondary access-toggle');
+      const panel = add(parent,'div','','access-panel');
+      panel.id = id;
+      panel.hidden = true;
+      toggle.setAttribute('aria-controls',id);
+      toggle.setAttribute('aria-label',label);
+      toggle.setAttribute('aria-expanded','false');
+      const key=id==='incoming-settings'?'incoming':'peer';
+      let revision = 0;
+      toggle.onclick = async () => {
+        if (!valid()) return;
+        const epoch = ++revision;
+        if(id!=='local-identity')closeEditor(key);
+        panel.hidden = !panel.hidden;
+        toggle.setAttribute('aria-expanded',String(!panel.hidden));
+        panel.replaceChildren();
+        if (panel.hidden) return;
+        const current = () => valid() && epoch === revision && !panel.hidden;
+        add(panel,'p','Checking access…','hint');
+        try { await open(panel,current,dispose=>{if(current())editors.set(key,dispose);}); }
+        catch {
+          if (!current()) return;
+          panel.replaceChildren();
+          add(panel,'p','Access details unavailable. Reload to check access.','hint');
+        }
+      };
+    }
     const topic = (c, i) => c.topic || (c.status === 'unverified' ? 'Unverified invitation' :
       c.status === 'revoked' ? 'Revoked connection' : 'Channel') + ' ' + (i + 1);
     function show(index, page = null, initialMessage) {
       if (serial !== generation || document.hidden) return;
       const frame = ++view;
+      closeEditor('peer');
       clearHistory();
       historyTools.replaceChildren();
       closeDetail();
+      info.replaceChildren();
+      if (chosen !== undefined && chosen !== index) {
+        const prior = chosen === null ? sitePanel : panels[chosen];
+        prior.replaceChildren();
+        prior.hidden = true;
+        (chosen === null ? siteLog : buttons[chosen]).setAttribute('aria-expanded','false');
+      }
+      if (index === undefined) {
+        chosen = undefined;
+        feed.replaceChildren();
+        return;
+      }
+      const valid = () => serial === generation && frame === view && !document.hidden;
+      const panel = index === null ? sitePanel : panels[index];
+      const trigger = index === null ? siteLog : buttons[index];
+      if (chosen !== index) panel.append(right);
+      panel.hidden = false;
+      trigger.setAttribute('aria-expanded','true');
       chosen = index;
-      buttons.forEach((btn,i) => btn.setAttribute('aria-pressed',String(index === i)));
-      clear.hidden = index === null && !kinds.value;
-      scope.hidden = index === null;
-      scope.textContent = index === null ? '' : topic(channels[index], index);
+      if (index !== null) {
+        const c = channels[index];
+        metadata(info,c);
+        const selector = c.history?.selector || c.accessSelector;
+        if (typeof renderAccess === 'function' && typeof selector === 'string' && selector)
+          disclosure(info,'Permissions','access-'+index,valid,(parent,current,onDispose) =>
+            renderAccess({parent,selector,request:call,add,when,valid:current,renderSettings,onDispose,
+              refresh:() => { if (current()) return load(); }}));
+      } else {
+        const date = add(info,'div','As of ','hint');
+        stamp(date,asOf);
+      }
       const ref = channels[index]?.archive;
       const saved = page !== null;
       const selector = channels[index]?.history?.selector;
       if (!saved && typeof selector === 'string' && selector) {
-        const valid = () => serial === generation && frame === view && !document.hidden;
         const parent = add(historyTools,'div');
         capacityControl(historyTools,channels[index].history,valid);
         if (typeof historyBrowser === 'function') {
@@ -358,6 +452,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
           panel.id = 'wire-' + count;
           button.setAttribute('aria-expanded','false');
           button.setAttribute('aria-controls',panel.id);
+          button.setAttribute('aria-label',button.textContent);
           button.onclick = async () => {
             if (generation !== serial || frame !== view || document.hidden) return;
             const collapse = openDetail?.button === button;
@@ -366,6 +461,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
             const request = {button,panel};
             openDetail = request;
             button.textContent = 'Hide protocol';
+            button.setAttribute('aria-label',button.textContent);
             button.setAttribute('aria-expanded','true');
             panel.hidden = false;
             add(panel,'p','Checking access…');
@@ -378,7 +474,11 @@ export async function activityDashboard({call, add, list, status, when, historyB
                 if (channel?.history?.selector && typeof historyBrowser==='function' &&
                     typeof id==='string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)) {
                   const jump = add(panel,'button','View saved message','secondary archive');
-                  jump.onclick = () => { if (valid()) show(entry.channel,null,id); };
+                  jump.onclick = () => {
+                    if (!valid()) return;
+                    show(entry.channel,null,id);
+                    historyTools.scrollIntoView?.({block:'start'});
+                  };
                 }
               }
             } catch {
@@ -393,7 +493,6 @@ export async function activityDashboard({call, add, list, status, when, historyB
       foot.hidden = saved || !hasDelivery;
       if (!count) add(feed,'li',saved ? page.message || 'No saved packets for this channel.' : 'No recent events in this view.','empty');
     }
-    clear.onclick = () => {kinds.value=''; show(null);};
     if (!channels.length) {
       const box = add(board,'div','','blank');
       add(box,'strong','No direct channels yet');
@@ -401,43 +500,62 @@ export async function activityDashboard({call, add, list, status, when, historyB
     }
     for (const [i,c] of channels.entries()) {
       const state = Object.hasOwn(names,c.status) ? c.status : 'unverified';
-      const btn = add(board,'button','','channel');
+      const group = add(board,'div','','connection');
+      const btn = add(group,'button','','channel');
       buttons.push(btn);
       const row = add(btn,'span','','row');
       add(row,'bdi',topic(c,i),'topic');
       add(row,'span',names[state],'signal ' + state);
       if (c.origin) add(btn,'bdi',c.origin.replace(/^https:\/\//,''),'origin');
-      if (c.scope && access[c.scope]) {
-        const grant = add(btn,'span',access[c.scope] + (c.durable ? ' · Until revoked' : ''),'grant');
+      const software = versionOf(c);
+      if (software) {
+        const report = add(row,'span','v' + software.version,'peer-version');
+        report.title = 'Reported by the peer on ' + when(software.at);
+      }
+      const panel = add(group,'div','','connection-panel');
+      panels.push(panel);
+      bind(btn,panel,i,'connection-'+i);
+    }
+    function versionOf(c) {
+      if (c.origin && ['active','pending','paused'].includes(c.status)) {
+        const software = c.peerSoftware;
+        if (typeof software?.version === 'string' && software.version.length <= 20 &&
+            /^(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}$/.test(software.version) &&
+            validTime(software.at) && software.at <= asOf) return software;
+      }
+      return null;
+    }
+
+    function metadata(parent,c) {
+      const state = Object.hasOwn(names,c.status) ? c.status : 'unverified';
+      if (c.scope && Object.hasOwn(access,c.scope)) {
+        const grant = add(parent,'span',access[c.scope] + (c.durable ? ' · Until revoked' : ''),'grant');
         if (!c.durable && c.expiresAt) {
           add(grant,'span',' · Ends ');
           stamp(grant,c.expiresAt,true);
         }
-      } else if (state === 'unverified') add(btn,'span','No verified peer yet','grant');
-      if (c.conversionPending) add(btn,'span','Ongoing access pending','grant');
+      } else if (state === 'unverified') add(parent,'span','No verified peer yet','grant');
+      if (c.conversionPending) add(parent,'span','Ongoing access pending','grant');
       if (state === 'active' && c.durable === true && Object.hasOwn(transports,c.transport)) {
         const [label, detail] = transports[c.transport];
-        const mode = add(btn,'span','','transport');
+        const mode = add(parent,'span','','transport');
         add(mode,'strong',label,'mode ' + c.transport);
         if (detail) add(mode,'span',detail);
       }
       if (c.origin && ['active','pending','paused'].includes(state)) {
-        const software = c.peerSoftware;
-        if (typeof software?.version === 'string' && software.version.length <= 20 &&
-            /^(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}$/.test(software.version) &&
-            validTime(software.at) && software.at <= asOf) {
-          const version = add(btn,'span','','peer-report');
+        const software = versionOf(c);
+        if (software) {
+          const version = add(parent,'span','','peer-report');
           add(version,'span','Peer reports v' + software.version);
           stamp(version,software.at);
-        } else add(btn,'span','Peer version unknown','grant');
+        } else add(parent,'span','Version unknown','grant');
         if (state === 'active' && c.durable === true)
-          add(btn,'span','Send Dot read receipts · ' + (c.readReceipts === true ? 'On' : 'Off'),'grant');
+          add(parent,'span','Send Dot read receipts · ' + (c.readReceipts === true ? 'On' : 'Off'),'grant');
       }
       if (c.history?.selector && validCapacity(c.history.capacity)) {
-        add(btn,'span','History · ' + capacityLabel(c.history.capacity),'grant');
-        if (c.history.storageLimited) add(btn,'span','Storage limit reached. Check available space.','grant stopped');
+        if (c.history.storageLimited) add(parent,'span','Storage limit reached. Check available space.','grant stopped');
       }
-      const summary = add(btn,'span','','summary');
+      const summary = add(parent,'span','','summary');
       const delivery = state === 'active' && c.delivery;
       add(summary,'span',delivery ? (delivery.outcome === 'accepted' ? 'Delivery accepted' : 'Delivery stopped') :
         c.lastActivityAt ? 'Last activity' : 'No recent activity',delivery && delivery.outcome === 'stopped' ? 'stopped' : '');
@@ -446,25 +564,37 @@ export async function activityDashboard({call, add, list, status, when, historyB
       const receipt = c.agentRead;
       if (state === 'active' && c.durable === true && c.origin && validTime(receipt?.at) && receipt.at <= asOf &&
           ['incoming','outgoing'].includes(receipt.direction)) {
-        const read = add(btn,'span','','peer-report');
+        const read = add(parent,'span','','peer-report');
         add(read,'span',receipt.direction === 'incoming' ? 'Last read receipt from peer Dot' : 'Last read receipt sent by your Dot');
         stamp(read,receipt.at);
       }
-      btn.onclick = () => {
-        show(chosen === i ? null : i);
-        if (chosen !== null && window.matchMedia('(max-width: 48rem)').matches) {
-          right.scrollIntoView({block:'start'});
-          clear.focus({preventScroll:true});
-        }
-      };
+    }
+    if (typeof renderSettings === 'function') {
+      const incoming = add(left,'div','','site-identity');
+      disclosure(incoming,'Incoming messages','incoming-settings',() => serial === generation && !document.hidden,
+        (parent,valid,onDispose) => renderSettings({parent,valid,onDispose,request:call,add,when}));
+    }
+    const footer = add(left,'div','','site-tools');
+    footer.append(siteLog);
+    bind(siteLog,sitePanel,null,'site-log');
+    left.append(sitePanel);
+    if (typeof renderAccess === 'function') {
+      const site = add(left,'div','','site-identity');
+      disclosure(site,'Your Site and fingerprint','local-identity',() => serial === generation && !document.hidden,
+        async (panel,valid) => {
+          const identity = await call('site_identity');
+          if (!valid()) return;
+          panel.replaceChildren();
+          add(panel,'code',identity.origin);
+          add(panel,'code',identity.fingerprint);
+        });
     }
     const index = restore ? channels.findIndex(c=>c.history?.selector===restore) : -1;
-    show(index < 0 ? null : index);
+    if (index >= 0) show(index);
   }
   async function load(restore,notice='') {
     forget();
     const serial = generation, started = Date.now();
-    refresh.disabled = true;
     status.textContent = 'Checking current access…';
     try {
       const data = await call('activity');
@@ -482,68 +612,84 @@ export async function activityDashboard({call, add, list, status, when, historyB
       if (serial !== generation) return;
       forget();
       status.textContent = 'Activity unavailable. Check your sign-in and device clock, then refresh.';
-    } finally {
-      if (serial === generation) refresh.disabled = false;
     }
   }
-  refresh.onclick = () => load();
   window.addEventListener('pagehide',forget);
-  window.addEventListener('pageshow',e => { if (e.persisted) load(); });
+  window.addEventListener('pageshow',e => { if (e.persisted) return load(); });
   document.addEventListener('visibilitychange',() => document.hidden ? forget() : load());
   if (!document.hidden) await load();
   else forget();
 }
 
 export const dashboardStyles = `
-header{flex-wrap:wrap;gap:.6rem;color:#171717;letter-spacing:-.025em}
-header b{display:flex;align-items:center;justify-content:center;width:2rem;height:2rem;padding:0;background:#171717;color:#fff;border-radius:50%;letter-spacing:.04em}
-nav{display:flex;margin-left:auto;gap:.3rem}
-nav a{display:inline-block;color:#4b4b4b;font-size:.9rem;line-height:1.4;text-decoration:none;letter-spacing:0;font-weight:600;padding:.65rem .9rem;border-radius:.8rem}
-nav a:hover,nav [aria-current]{background:#f2f2f2;color:#272727}
-main.overview{max-width:69rem;margin:1.5rem auto}
-.overview h1{font-size:clamp(1.9rem,4vw,2.55rem);letter-spacing:-.05em;margin:clamp(1.5rem,4vw,2.5rem) 0 .25rem}
-.owner-profile{margin:0 0 1.5rem}
+main.overview{max-width:48rem;margin:clamp(.5rem,5vh,3rem) auto}
+.owner-profile{margin:0 0 1.8rem}
 .overview #status:empty{display:none}
 .overview p{margin:.4rem 0}
-.toolbar{display:flex;gap:.6rem;align-items:center;justify-content:space-between;margin:.7rem 0 1rem;padding-bottom:.65rem;border-bottom:1px solid #e2e2e2}
-.toolbar span{font-size:.86rem;color:#4b4b4b}
 .overview button{margin:0;width:auto}
-.overview .refresh,.overview .clear{padding:.55rem .9rem;font-size:.9rem;min-height:2.75rem}
-.overview .refresh:before{content:"↻";font-size:1.1rem;margin-right:.45rem}
-.overview .columns{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.04fr);gap:clamp(2rem,5vw,4rem);align-items:start}
-.columns section{margin:0;min-width:0;color:#171717}
-.overview h2{font-size:1.32rem;display:flex;gap:.6rem;align-items:center;letter-spacing:-.035em;margin:0;min-height:2.8rem}
-.total{border-radius:1rem;background:#f2f2f2;padding:.2rem .55rem;font-size:.84rem}
-.cards,.events{display:grid;gap:.75rem;margin:.75rem 0;padding:0;list-style:none;min-width:0;grid-template-columns:minmax(0,1fr)}
-.overview .channel,.blank{padding:1.1rem 1.2rem 1rem;display:block;text-align:left;background:white;color:#272727;border:1px solid #e2e2e2;border-radius:1rem;font-weight:400;min-width:0;overflow-wrap:anywhere;}
-.overview .channel:not(:disabled):hover,.overview .channel[aria-pressed=true],.overview .channel[aria-pressed=true]:hover{background:#f8f8f8;border-color:#5b5b5b}
-.overview .channel[aria-pressed=true]{box-shadow:inset 0 0 0 1px #5b5b5b}
+.channels{margin:0;min-width:0;color:#171717}
+.overview h2{font-size:1.14rem;display:flex;gap:.5rem;align-items:center;letter-spacing:-.03em;margin:0;min-height:2.8rem}
+.overview h3{font-size:1.03rem;letter-spacing:-.025em;line-height:1.4;margin:.35rem 0}
+.total{color:#737373;font-size:.9rem;font-weight:500;font-variant-numeric:tabular-nums}
+.cards,.events{display:grid;margin:.45rem 0;padding:0;list-style:none;min-width:0;grid-template-columns:minmax(0,1fr)}
+.connection,.blank{border-top:1px solid #e5e5e5;overflow-wrap:anywhere;min-width:0}
+.connection:last-child,.blank{border-bottom:1px solid #e5e5e5}
+.overview .channel,.blank{padding:1rem 0}
+.overview .channel{text-align:left;background:transparent;color:#171717;width:100%;display:grid;grid-template-columns:minmax(0,1fr) 1.4rem;gap:.22rem 1rem;align-items:center;border:none;border-radius:0;font-weight:400}
+.overview .channel:not(:disabled):hover{background:#fafafa}
+.overview .channel:after{content:"";display:block;grid-column:2;grid-row:1/3;justify-self:center;width:.45rem;height:.45rem;border:solid #666;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+.overview .channel[aria-expanded=true]:after{transform:rotate(45deg)}
+.connection-panel,.timeline{min-width:0;overflow-wrap:anywhere}
+.timeline{padding:.35rem 0 1.4rem}
 .row,.summary,.peer-report,.feed-head{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
-.row{align-items:baseline;flex-wrap:wrap}
-.topic{font-size:1.12rem;line-height:1.35;letter-spacing:-.025em;font-weight:690;min-width:0}
-.signal{font-size:.76rem;font-weight:650;border-radius:2rem;padding:.18rem .65rem;color:#4b4b4b;background:#f2f2f2}
-.signal.active{background:#222;color:white}
-.signal.pending,.signal.unverified{background:white;box-shadow:inset 0 0 0 1px #aaa}
-.signal.revoked,.stopped{font-weight:700;color:#222}
-.signal:before{content:"";display:inline-block;margin:0 .38rem .08rem 0;background:currentColor;border-radius:50%;width:.4rem;height:.4rem}
-.transport{display:flex;align-items:center;flex-wrap:wrap;gap:.25rem .55rem;margin-top:.7rem;font-size:.8rem;color:#4b4b4b}
-.mode{font-size:.8rem;line-height:1.45;color:#333}
-.origin,.grant{display:block;font-size:.855rem;color:#4b4b4b;margin-top:.35rem}
-.origin{font: .83rem/1.4 ui-monospace,monospace;letter-spacing:-.025em;direction:ltr}
-.summary,.peer-report{flex-wrap:wrap;margin-top:.35rem;color:#4b4b4b;font-size:.82rem;gap:.15rem .45rem}
-.summary{border-top:1px solid #eee;margin-top:.7rem;padding-top:.5rem}
+.row{align-items:baseline;flex-wrap:wrap;gap:.25rem .7rem;grid-column:1}
+.topic{font-size:1.05rem;line-height:1.4;letter-spacing:-.022em;font-weight:640;min-width:0;flex:1 1 9rem}
+.signal,.peer-version{font-size:.78rem;color:#555}
+.signal{font-weight:550}
+.signal.active,.signal.revoked,.stopped{color:#171717;font-weight:650}
+.peer-version{font-variant-numeric:tabular-nums}
+.transport{display:flex;align-items:center;flex-wrap:wrap;gap:.2rem .55rem;font-size:.85rem;color:#4b4b4b}
+.mode{font-weight:600;color:#333}
+.origin,.grant{display:block;font-size:.875rem;color:#555}
+.origin{font-size:.84rem;letter-spacing:-.01em;direction:ltr;grid-column:1}
+.summary,.peer-report{flex-wrap:wrap;color:#4b4b4b;font-size:.85rem;gap:.15rem .45rem}
 .peer-report time{white-space:nowrap}
 time{font-variant-numeric:tabular-nums}
-.timeline,.channels{scroll-margin:1.2rem}
-.overview .jump{display:none}
-.overview .filter-events{font-size:1rem;margin:.4rem 0 .9rem;border-color:#c3c3c3}
-
-.timeline .clear,.timeline .clear:not(:disabled):hover{color:#272727;background:transparent;text-decoration:underline}
-.timeline .filter{overflow-wrap:anywhere;unicode-bidi:plaintext}
+.connection-info{display:grid;gap:.35rem;margin-bottom:.6rem;grid-template-columns:minmax(0,1fr)}
+.overview .access-toggle,.overview .site-log{display:flex;width:100%;justify-content:space-between;align-items:center;text-align:left;font-size:.9rem;min-height:2.75rem;padding:.55rem .85rem}
+.overview .connection-info .access-toggle{margin-top:.55rem}
+.overview .site-log,.overview .site-identity .access-toggle{padding:.55rem 0;font-weight:500;color:#555;border:0;border-radius:0}
+.access-panel{min-width:0;overflow-wrap:anywhere}
+.access-panel code{font:.84rem/1.55 ui-monospace,monospace}
+.permissions{padding:.75rem 1rem;background:#f8f8f8;border-radius:.85rem}
+.permissions button{margin-top:.65rem}
+.settings{min-width:0;border-top:1px solid #ddd;margin-top:1rem;padding-top:1rem}
+.site-identity .settings{padding:1rem;border:0;border-radius:.85rem;background:#f8f8f8;margin:0 0 .55rem}
+.settings h4{margin:0 0 .3rem;font-size:1rem;font-weight:650;letter-spacing:-.02em}
+.settings .hint,.settings output{font-size:.86rem;color:#555}
+.settings .policy{color:#171717;overflow-wrap:anywhere}
+.setting-share{margin-top:1rem;padding-top:1rem;border-top:1px solid #ddd}
+.setting-share strong{display:block;margin:.8rem 0}
+.settings label{font-size:.9rem;display:block;margin:.85rem 0 .3rem}
+.settings textarea,.settings input{font:inherit;font-size:1rem;display:block;color:#171717;background:#fff;border:1px solid #bbb;border-radius:.65rem;margin:.45rem 0 0;padding:.65rem;line-height:1.4;width:100%;max-width:100%;min-width:0;font-weight:400}
+.settings textarea{resize:vertical;min-height:6rem;unicode-bidi:plaintext}
+.settings input{height:2.8rem;width:min(100%,21rem)}
+.setting-actions{display:flex;align-items:center;flex-wrap:wrap;gap:.55rem;margin-top:.65rem}
+.settings .setting-actions button{min-height:2.75rem;padding:.5rem .8rem;font-size:.9rem;margin:0}
+.settings[aria-busy=true] .setting-actions{opacity:.6}
+.settings output:empty{display:none}
+.permissions .revoke-check{display:flex;flex-wrap:wrap;gap:.45rem}
+.permissions .revoke-check p{width:100%;margin:0}
+.permissions .revoke-check button{margin-top:.2rem;min-height:2.75rem;font-size:.9rem;padding:.5rem .8rem}
+.permissions .badge{font-weight:600;background:#eee;color:#222}
+.permissions p{font-size:.9rem;unicode-bidi:plaintext}
+.permissions code{background:#fff}
+.feed-head{margin-top:1.3rem}
+.overview .filter-events{font-size:1rem;margin:.4rem 0 .75rem;border-color:#c3c3c3}
 .capacity{margin:.6rem 0}
 .overview .capacity-toggle{text-align:left;display:flex;width:100%;align-items:center;justify-content:space-between;gap:.5rem}
-.capacity-toggle:after{content:"+";font-size:1.1rem;line-height:1}
-.capacity-toggle[aria-expanded=true]:after{content:"−"}
+.capacity-toggle:after,.access-toggle:after,.site-log:after{content:"+";font-size:1.1rem;line-height:1}
+.capacity-toggle[aria-expanded=true]:after,.access-toggle[aria-expanded=true]:after,.site-log[aria-expanded=true]:after{content:"−"}
 .capacity-editor{padding:.85rem 1rem;border-radius:.85rem;background:#fff;border:1px solid #e2e2e2;margin-top:.45rem;overflow-wrap:anywhere}
 .capacity .capacity-check{display:flex;gap:.55rem;align-items:center;min-height:2.75rem;cursor:pointer}
 .capacity-editor .capacity-field{font-size:.89rem}
@@ -580,24 +726,15 @@ time{font-variant-numeric:tabular-nums}
 .wire details{margin-top:.75rem;padding-top:.5rem}
 .wire summary{min-height:2.75rem;line-height:2.75rem;color:#4b4b4b}
 .hint,.empty{font-size:.85rem;color:#5b5b5b}
-@media(max-width:48rem){
-.overview .columns{display:flex;flex-direction:column;gap:1rem}
-.columns section{width:100%}
-main.overview{margin:.5rem auto}
-.overview .channel,.events li{padding:1rem}
-.toolbar{flex-wrap:wrap;margin:1rem 0}
-.overview .jump{display:block;font-size:.875rem;min-height:2.75rem}
-.overview .toolbar span{width:100%}
-.overview .timeline .jump{margin:.85rem auto}
-}
 @media(max-width:34rem){
-header{font-size:1rem}
-nav{margin:0;width:100%;border-bottom:1px solid #e2e2e2;padding:.5rem 0}
-nav a{flex:1;text-align:center;padding:.7rem .2rem}
-main.overview{padding:.8rem}
-.overview h1{margin-top:1.35rem}
-.overview .refresh{padding:.55rem}
-.events li{gap:.65rem}
-.wire{padding:.75rem}
+main.overview{margin:.35rem auto;padding:1rem}
+.owner-profile{margin-bottom:1.25rem}
+.overview .channel{column-gap:.3rem}
+.row{gap:.2rem .5rem}
+.topic{flex-basis:7.5rem}
+.origin{font-size:.8rem}
+.events li{gap:.6rem;padding:.85rem}
+.event-icon{height:1.7rem;width:1.7rem}
+.wire{padding:.65rem}
 }
 `;

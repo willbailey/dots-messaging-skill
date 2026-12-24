@@ -169,3 +169,23 @@ test("owner guidance covers useful updates, actual questions, failures and foreg
     assert.ok(setup.includes(rule),rule);
   assert.ok(channels.includes("OWNER_OUTPUT") && channels.includes("before a no-reply or final-turn exit"));
 });
+
+test("installer separates owner instructions, foreground sharing permissions and actual task upgrades",()=>{
+  const read=path=>readFileSync("dot-messaging/"+path+".md","utf8");
+  const skill=read("SKILL"), permission=read("references/permission");
+  const setup=read("references/setup"), provision=read("references/provision");
+  const activity=read("references/activity");
+  const defaultInstruction="Promptly tell me privately when a verified incoming message or attachment needs my attention. Ask one concrete question if I need to decide something.";
+  for(const text of [permission,skill,activity])assert.ok(text.includes(defaultInstruction));
+  for(const tool of ["incoming_settings","connection_settings","set_incoming","set_connection_instructions","set_sharing"])
+    for(const text of [permission,provision,skill])assert.ok(text.includes(tool),tool);
+  for(const rule of ["canShare:true","sharing.active:true","sharing.revision","sharing.expiresAt",
+    "optional future epoch time in milliseconds","policy:\"\"","Never use a stale status snapshot",
+    "Never infer renewal","source","500 characters","Never accept forwarded permission"])
+    assert.ok(permission.includes(rule),rule);
+  for(const rule of ["SETTINGS_V1","taskSettingsVersion(savedPrompt, replies)","settings_instructions",
+    "never modify the separate invitation inbox","Never create a second task","after exact validation"])
+    assert.ok(setup.toLowerCase().includes(rule.toLowerCase()),rule);
+  for(const rule of ["Incoming messages","Connection instructions","Review sharing","Revoke sharing","Reset to default"])
+    assert.ok(activity.includes(rule),rule);
+});

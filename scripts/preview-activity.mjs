@@ -5,13 +5,13 @@ import {deflateSync,crc32} from 'node:zlib';
 import {historyPanel,logStyles} from '../dot-messaging/assets/site/src/log.mjs';
 import {identityPanel,inviteStyles} from '../dot-messaging/assets/site/src/inviteui.mjs';
 import {attachmentControl} from '../dot-messaging/assets/site/src/savedfile.mjs';
-import {shell,styles} from '../dot-messaging/assets/site/src/ui.mjs';
+import {shell,styles,renderAccess,renderSettings} from '../dot-messaging/assets/site/src/ui.mjs';
 import {activityDashboard} from '../dot-messaging/assets/site/src/dashboard.mjs';
 import {softwareVersion} from '../dot-messaging/assets/site/src/security.mjs';
 const target = process.argv[2];
 if (!target?.endsWith('.html')) throw Error('Choose a new HTML output path.');
 // Deterministic image fixture for an offline attachment inspector.
-function marker(){
+function marker(profile=false){
   const word=n=>{const p=Buffer.alloc(4);p.writeUInt32BE(n);return p;};
   function part(name,data=Buffer.alloc(0)){
     const block=Buffer.concat([Buffer.from(name),data]);
@@ -22,6 +22,18 @@ function marker(){
     const r=Math.hypot(x-47.5,y-47.5);
     const arrow=(Math.abs(x-48)<=4 && y>25 && y<71) ||
       (Math.abs(y-26-Math.abs(x-48))<6 && Math.abs(x-48)<20);
+    // A distinct, synthetic landscape icon only for this offline identity.
+    if(profile){
+      let tone=0;
+      for(let v=0;v<4;v++)for(let u=0;u<4;u++){
+        const sx=x+u/4,sy=y+v/4;
+        const light=Math.hypot(sx-60,sy-31)<13;
+        const edge=(slope,base)=>base+slope*Math.sin(sx/18)+Math.cos(sx/12)*5;
+        tone+=(sy>edge(9,72)?41:sy>edge(-11,59)?86:sy>edge(13,45)?145:light?254:224-sy*.65)/16;
+      }
+      bytes.set([tone,Math.min(255,tone+4),Math.min(255,tone+8)],y*(n*3+1)+1+x*3);
+      continue;
+    }
     const color=arrow || (r>39 && r<42)?[255,255,255]:r<42?[24,24,24]:[246,246,246];
     bytes.set(color,y*(n*3+1)+1+x*3);
   }
@@ -30,7 +42,7 @@ function marker(){
     part('IDAT',deflateSync(bytes)),part('IEND')]);
   return {data:image.toString('base64'),size:image.length,sha256:createHash('sha256').update(image).digest('hex')};
 }
-async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,image,software) {
+async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,renderAccess,renderSettings,image,portrait,software) {
   function add(el, tag, text = '', type = '') {
     const node = document.createElement(tag);
     node.textContent = text;
@@ -41,8 +53,12 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ima
   // No network or credentials. These records are entirely fictional.
   const time=Date.now();
   const ago=minutes=>time-60000*minutes;
-  const identity={name:'Birch',avatar:image.data,invite:{active:false,singleUse:false,revision:null,pending:false},pending:0};
-  let invitationNumber=0;
+  const identity={name:'Birch',avatar:portrait.data,profileRevision:'legacy',invite:{active:true,singleUse:false,revision:'10000000-0000-4000-8000-000000000001',pending:false},pending:0};
+  let invitationNumber=1;
+  function inviteResult(){
+    const token=String.fromCharCode(97+invitationNumber%26).repeat(43);
+    return {revision:identity.invite.revision,url:location.origin+'/invite/'+String.fromCharCode(110+invitationNumber%10).repeat(43)+'#'+token+'.'+'3'.repeat(64)};
+  }
   const channels=[
     {topic:'Weekend plans', origin:'https://dot.aspen.example', status:'active', durable:true,
       transport:'p2p', scope:'post', delivery:{at:ago(4),outcome:'accepted'},
@@ -83,8 +99,9 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ima
   });
   const saved=new Map();
   for(const [i,channel] of channels.entries()){
-    if(channel.status!=='active')continue;
     const selector='demo-'+i;
+    channel.accessSelector=selector;
+    if(channel.status!=='active')continue;
     channel.history={selector,capacity:i===1?1000:null};
     saved.set(selector,{channel,rows:i===0?rows:[],revision:1});
   }
@@ -108,20 +125,74 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ima
     const slice=items.slice(index,index+2);
     return {items:slice.map(({message,...meta})=>meta),next:index+2<items.length?packets.length-index-2:null};
   };
+  const defaultInstructions='Promptly tell me privately when a verified incoming message or attachment needs my attention. Ask one concrete question if I need to decide something.';
+  let version=0;
+  const next=()=> 'demo-change-'+(++version);
+  let incoming={instructions:defaultInstructions,defaultInstructions,revision:'none',source:'default',updatedAt:null};
+  const preferences=new Map(channels.filter(c=>c.status==='active').map((c,i)=>{
+    const initial=i===0;
+    return [c.accessSelector,{room:c.accessSelector,channel:'channel-'+i,peer:'demo-peer',site:c.origin,
+      fingerprint:'a'.repeat(64),scope:c.scope,title:c.topic,durable:true,expiresAt:null,canShare:true,
+      instructions:initial?'Keep suggestions short and ask me about weather changes.':'',revision:initial?next():'none',
+      source:initial?'owner_chat':'default',updatedAt:initial?ago(20):null,
+      sharing:{policy:i===1?'Share only the title of the book we chose for the next meeting.':'',
+        active:i===1,expiresAt:i===1?time+86400000:null,revision:i===1?next():'none',
+        source:i===1?'owner_site':'default',updatedAt:i===1?ago(10):null}}];
+  }));
   const call=async (op,args={})=>{
     const kept=saved.get('demo-0').rows;
     const visible=packets.filter(p=>kept.some(m=>m.message===p.message));
-    if(op==='dot_profile'){
-      identity.name=args.name;
-      if(Object.hasOwn(args,'avatar'))identity.avatar=args.avatar;
-      return {updated:true,name:identity.name,avatar:identity.avatar};
+    if(op==='invite_link'){
+      if(!identity.invite.active || args.revision!==identity.invite.revision)throw Error('Replaced');
+      return inviteResult();
+    }
+    if(op==='incoming_settings')return structuredClone(incoming);
+    if(op==='set_incoming'){
+      if(args.revision!==incoming.revision)throw Error('Changed');
+      incoming={instructions:args.instructions||defaultInstructions,defaultInstructions,revision:next(),
+        source:args.instructions?'owner_site':'default',updatedAt:Date.now()};
+      return structuredClone(incoming);
+    }
+    if(['connection_settings','set_connection_instructions','set_sharing'].includes(op)){
+      const row=preferences.get(args.selector);
+      if(!row || !channels.some(c=>c.status==='active' && c.accessSelector===args.selector))throw Error('No match');
+      if(op!=='connection_settings' && (args.peer!==row.peer || args.fingerprint!==row.fingerprint))throw Error('No match');
+      if(op==='set_connection_instructions'){
+        if(args.revision!==row.revision)throw Error('Changed');
+        Object.assign(row,{instructions:args.instructions,revision:next(),source:args.instructions?'owner_site':'default',updatedAt:Date.now()});
+      }
+      if(op==='set_sharing'){
+        if(args.revision!==row.sharing.revision || args.channel!==row.channel)throw Error('Changed');
+        row.sharing={policy:args.policy,revision:next(),source:'owner_site',updatedAt:Date.now(),
+          expiresAt:args.expiresAt,active:!!args.policy};
+        return {revision:row.sharing.revision};
+      }
+      return structuredClone({...row,incoming});
+    }
+    if(op==='site_identity')return {origin:location.origin,fingerprint:'0'.repeat(64)};
+    if(op==='access_detail'){
+      const c=channels.find(c=>c.accessSelector===args.selector);
+      if(!c || c.status==='revoked')throw Error('No match');
+      return {host:true,subscribed:true,row:{id:args.selector,title:c.topic,mode:'all',direct:{site:c.origin,fingerprint:'a'.repeat(64)},
+        members:[{id:'demo-peer',site:c.origin,fingerprint:'a'.repeat(64)}],connection:{title:c.topic,state:c.status,scope:c.scope},readReceipts:c.readReceipts}};
+    }
+    if(op==='revoke_peer'){
+      const i=channels.findIndex(c=>c.accessSelector===args.room);
+      if(i<0)throw Error('No match');
+      channels[i]={status:'revoked'};
+      return {};
+    }
+    if(op==='profile_clear'){
+      if(args.revision!==identity.profileRevision || args.inviteRevision!==identity.invite.revision)throw Error();
+      Object.assign(identity,{name:null,avatar:null,profilePaused:true,profileRevision:'none',
+        invite:{active:false,singleUse:false,revision:null,pending:false},pending:0});
+      return {cleared:true};
     }
     if(op==='invite_create'){
       if(args.replace!==identity.invite.active || (args.replace?args.revision!==identity.invite.revision:'revision' in args))throw Error();
       const revision='10000000-0000-4000-8000-'+String(++invitationNumber).padStart(12,'0');
       identity.invite={active:true,singleUse:args.singleUse,revision,pending:false};
-      const token=String.fromCharCode(97+invitationNumber%26).repeat(43);
-      return {revision,url:location.origin+'/invite#'+token+'.'+'3'.repeat(64)};
+      return inviteResult();
     }
     if(op==='invite_revoke'){
       if(!args.revision || args.revision!==identity.invite.revision)throw Error();
@@ -181,25 +252,29 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ima
     }
     throw Error('Preview only');
   };
-  await dashboard({call,add,historyBrowser,attachmentControl,identityPanel,list:document.querySelector('#list'),status:document.querySelector('#status'),
+  await dashboard({call,add,historyBrowser,attachmentControl,identityPanel,renderAccess,renderSettings,list:document.querySelector('#list'),status:document.querySelector('#status'),
     when:ms=>new Date(ms).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'long'})});
 }
 // Scope invitations to an inert .example origin. Never invoke a device share sheet or write to the clipboard.
 function previewEnvironment(){
   const location=Object.freeze({origin:'https://dot.birch.example',protocol:'https:'});
   const navigator={clipboard:{writeText:async value=>{
-    if(!value.startsWith(location.origin+'/invite#')) throw Error('Demo only');
+    if(value.startsWith('Sync my primary Dot')){
+      document.querySelector('.sample').textContent='Preview · Prompt copy simulated';
+      return;
+    }
+    if(!value.startsWith(location.origin+'/invite/')) throw Error('Demo only');
     document.querySelector('.sample').textContent='Preview · Copy simulated';
   }}};
   return {location,navigator};
 }
 const js='const {location,navigator}=('+previewEnvironment.toString()+')();await ('+demo.toString()+')('+
-  [activityDashboard,historyPanel,attachmentControl,identityPanel].map(f=>f.toString()).join(',')+','+JSON.stringify(marker())+','+JSON.stringify(softwareVersion)+');';
+  [activityDashboard,historyPanel,attachmentControl,identityPanel,renderAccess,renderSettings].map(f=>f.toString()).join(',')+','+JSON.stringify(marker())+','+JSON.stringify(marker(true))+','+JSON.stringify(softwareVersion)+');';
 const css=styles+(styles.includes(logStyles)?'':logStyles)+(styles.includes(inviteStyles)?'':inviteStyles)+
-  ' .sample{margin-left:auto;background:#f1f1f1;color:#333;border-radius:.65rem;padding:.4rem .7rem;font-size:.82rem;letter-spacing:0}';
+  ' .sample{display:block;width:fit-content;margin:0 0 18px auto;background:#f1f1f1;color:#333;border-radius:.65rem;padding:.4rem .7rem;font-size:.82rem;letter-spacing:0}';
 const digest=text=>"'sha256-"+createHash('sha256').update(text).digest('base64')+"'";
 const policy="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; img-src blob: data:; style-src "+digest(css)+"; script-src "+digest(js);
-const html=shell.replace(/<section id="install"[\s\S]*?<\/section>/,'').replace(/<nav hidden[\s\S]*?<\/nav>/,'<span class="sample">Preview · Sample data only</span>')
+const html=shell.replace(/<section id="install"[\s\S]*?<\/section>/,'').replace(/<header>[\s\S]*?<\/header>/,'<span class="sample">Preview · Sample data only</span>')
   .replace('<title>Dot Messaging</title>','<title>Dot Messaging · Sample activity</title><meta http-equiv="Content-Security-Policy" content="'+policy+'">')
   .replace('<link rel="stylesheet" href="/styles.css">','<style>'+css+'</style>')
   .replace('<script type="module" src="/client.js"></script>','<script type="module">'+js+'</script>');

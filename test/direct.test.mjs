@@ -187,7 +187,8 @@ test("muting, short buffering and grant expiry remain independent",async()=>{
 });
 
 test("setup plans one mention wake per approved Site and leaves revoked access off", async () => {
-  const { nextWake } = await import("../dot-messaging/scripts/wake.mjs");
+  const { nextWake, taskSettingsVersion } = await import("../dot-messaging/scripts/wake.mjs");
+  const savedPrompts = new Map();
   const w = await demo();
   const { a, b } = w;
   await w.invite();
@@ -199,7 +200,7 @@ test("setup plans one mention wake per approved Site and leaves revoked access o
   async function next(site, task = "none", fresh = true) {
     return nextWake(await site.status(), {
       origin:site.origin, fingerprint:site.fingerprint, ...plans.get(site),
-      consent:true, mode:"mentions", task, fresh
+      consent:true, mode:"mentions", task, fresh, taskSettingsVersion:taskSettingsVersion(savedPrompts.get(site),false)
     }, w.time);
   }
   async function noSetup(site) {
@@ -223,6 +224,7 @@ test("setup plans one mention wake per approved Site and leaves revoked access o
     ]);
     const id = await site.subscribe(step.args.triggers[0].params.room);
     // The adapter saves the Site subscription. Simulate the separate task check.
+    savedPrompts.set(site,step.args.prompt);
     assert.equal((await next(site, "matching", false)).action, "ready");
     const { subscriptions } = await site.status();
     assert.equal(subscriptions.length, 1);

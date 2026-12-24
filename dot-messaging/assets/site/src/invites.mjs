@@ -10,7 +10,7 @@ export async function invitationThrottle(req,home,now){
   // Best-effort isolate throttle before any DB lookup or signature verification.
   // Admission below also uses transactional, per-invite and per-key limits.
   const ip=req.headers.get("cf-connecting-ip");
-  const key=await hash(home+"|"+(ip||"shared"));
+  const key=await hash(home+"|"+(req.method==="POST"?"request":"preview")+"|"+(ip||"shared"));
   const minute=Math.floor(now/60000);
   const row=inviteBurst.get(key);
   if (!row || row.minute!==minute){
@@ -28,10 +28,47 @@ function inviteActive(s){
 function pendingCards(s,now){
   return s.invite?.key===s.key.kid?(s.inbox??[]).filter(x=>x.exp>now):[];
 }
+// Profile writes are authenticated local operations, never a signed peer claim.
+// Revisions fence stale reads, new links and explicit opt-outs across upgrades.
+function identityRevision(s){
+  return s.dotProfile?.revision??s.profileReset??(s.dotProfile?"legacy":"none");
+}
+export function profileStatus(s){
+  return {origin:s.origin, fingerprint:s.key.kid, revision:identityRevision(s),
+    inviteRevision:s.invite?.revision??"none",active:inviteActive(s),
+    configured:!!s.dotProfile?.name,hasAvatar:!!s.dotProfile?.avatar,
+    mode:s.profileReset?"paused":s.dotProfile?.primary?"primary":s.dotProfile?"manual":"unset"};
+}
 export function ownerIdentity(s,now){
   return {name:s.dotProfile?.name??null,avatar:s.dotProfile?.avatar??null,
+    profileRevision:identityRevision(s),profilePaused:!!s.profileReset,
     pending:pendingCards(s,now).filter(x=>!x.denied).length,
     invite:{active:inviteActive(s),singleUse:!!s.invite?.singleUse,revision:s.invite?.revision??null,pending:pendingCards(s,now).some(x=>!x.denied)}};
+}
+// Two distinct capabilities. Only the authenticated owner can reconstruct
+// the fragment from the random seed held inside the encrypted local record.
+// The preview handle alone reveals no request capability or key fingerprint.
+async function inviteDerived(prefix,material){
+  const bytes=new TextEncoder().encode("dot-messaging/invite/"+prefix+"/v1\n"+material);
+  return encode(await crypto.subtle.digest("SHA-256",bytes)).slice(0,-1).replaceAll("+","-").replaceAll("/","_");
+}
+function invitationURL(home,handle,token,pin){
+  return home+"/invite/"+handle+"#"+token+"."+pin;
+}
+export async function currentInviteLink(s,home,who,args){
+  check(who && s?.owner===who && s.directOnly && s.origin===home,"owner_required",403);
+  inviteFields(args,"op revision");
+  check(inviteActive(s) && args.revision===s.invite.revision,"invite_changed",409);
+  const {seed,handle,revision,digest}=s.invite;
+  if(!seed || !handle)return {revision,unavailable:true}; // Legacy, hash only.
+  const token=await inviteDerived("request",seed);
+  check(await hash(token)===digest && await inviteDerived("preview",token)===handle,"invite_changed",409);
+  return {revision,url:invitationURL(home,handle,token,s.key.kid)};
+}
+export function visibleInvite(s,handle){
+  check(typeof handle==="string" && /^[A-Za-z0-9_-]{43}$/.test(handle) &&
+    inviteActive(s) && s.invite.handle===handle && s.invite.seed,"invite_unavailable",404);
+  return {name:s.dotProfile.name,avatar:s.dotProfile.avatar};
 }
 function clearInvites(s){
   delete s.invite;delete s.inbox;
@@ -40,20 +77,35 @@ function clearInvites(s){
 export async function editInvitation(ctx,who,a){
   const {db,clock,home}=ctx;
   const now=clock();
-  let avatar,token,digest;
-  if(a.op==="dot_profile"){
-    inviteFields(a,"op name avatar");
-    check(bounded(a.name,48)===a.name && !/[\r\n\t]/.test(a.name),"invalid_name");
-    if(a.avatar!=null){
-      check(typeof a.avatar==="string" && a.avatar.length<=349528,"invalid_image");
-      const bytes=decode(a.avatar);
-      check(bytes.length<=262144,"invalid_image");
-      try{avatar=encode((await safePng(bytes)).preview);}catch{check(false,"invalid_image");}
-    } else if(a.avatar===null)avatar=null;
+  let avatar,seed,handle,token,digest;
+  if(a.op==="sync_dot_profile"){
+    inviteFields(a,"op origin fingerprint revision inviteRevision intent name appearance avatar");
+    check(bounded(a.name,48)===a.name && !/[\p{Cc}\p{Cs}\u200b\u200e\u200f\u061c\ufeff<>:@/?#\\=]|\S\.\S|[0-9a-f]{24}/iu.test(a.name),
+      "invalid_name");
+    check(["setup","refresh"].includes(a.intent) && ["keep","none","png"].includes(a.appearance),"invalid_profile");
+    if(a.appearance==="png"){
+      check(typeof a.avatar==="string" && a.avatar.length<=10924,"invalid_image");
+      try{
+        const bytes=decode(a.avatar);
+        check(bytes.length<=8192,"invalid_image");
+        const header=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+        check(header.getUint32(16)<=96 && header.getUint32(20)<=96,"invalid_image");
+        const clean=await safePng(bytes);
+        check(clean.width<=96 && clean.height<=96,"invalid_image");
+        avatar=encode(clean.preview);
+      }catch{check(false,"invalid_image");}
+    }else{
+      check(!Object.hasOwn(a,"avatar"),"invalid_image");
+      if(a.appearance==="none")avatar=null;
+    }
+  }else if(a.op==="profile_clear"){
+    inviteFields(a,"op revision inviteRevision");
   }else if(a.op==="invite_create"){
     inviteFields(a,"op singleUse replace revision");
     check(typeof a.singleUse==="boolean" && typeof a.replace==="boolean","choose_invite");
-    token=encode(crypto.getRandomValues(new Uint8Array(32))).slice(0,-1).replaceAll("+","-").replaceAll("/","_");
+    seed=encode(crypto.getRandomValues(new Uint8Array(32)));
+    token=await inviteDerived("request",seed);
+    handle=await inviteDerived("preview",token);
     digest=await hash(token);
   }else{
     check(a.op==="invite_revoke"); inviteFields(a,"op revision");
@@ -61,9 +113,26 @@ export async function editInvitation(ctx,who,a){
   return db.change(s=>{
     check(who && s?.owner===who && s.directOnly,"owner_required",403);
     rate(s,"invite:edit",now,15);
-    if(a.op==="dot_profile"){
-      s.dotProfile={name:a.name,avatar:avatar===undefined?s.dotProfile?.avatar??null:avatar};
-      return {saved:true};
+    if(a.op==="sync_dot_profile" || a.op==="profile_clear"){
+      check(a.revision===identityRevision(s) &&
+        (a.inviteRevision===null?"none":a.inviteRevision)===(s.invite?.revision??"none"),"profile_changed",409);
+      if(a.op==="profile_clear"){
+        check(s.dotProfile,"no_profile",409);
+        delete s.dotProfile;
+        s.profileReset=uid();
+        clearInvites(s);
+        return {cleared:true};
+      }
+      check(a.origin===home && s.origin===home && a.fingerprint===s.key.kid,"wrong_installation",403);
+      check(a.intent==="refresh" || (!s.profileReset && (!s.dotProfile || s.dotProfile.primary)),
+        "refresh_required",409);
+      const picture=avatar===undefined?s.dotProfile?.avatar??null:avatar;
+      const changed=!s.dotProfile?.primary || s.dotProfile.name!==a.name || s.dotProfile.avatar!==picture;
+      if(changed){
+        s.dotProfile={name:a.name,avatar:picture,revision:uid(),primary:true};
+        delete s.profileReset;
+      }
+      return {saved:true,changed,revision:identityRevision(s),hasAvatar:!!picture};
     }
     if(a.op==="invite_revoke" || a.replace)
       check(typeof a.revision==="string" && a.revision===s.invite?.revision,"invite_changed",409);
@@ -72,9 +141,9 @@ export async function editInvitation(ctx,who,a){
     const pending=pendingCards(s,now).some(x=>!x.denied);
     check(a.replace===(inviteActive(s)||pending),"invite_changed",409);
     clearInvites(s);
-    s.invite={digest,revision:uid(),key:s.key.kid,singleUse:a.singleUse};
+    s.invite={digest,seed,handle,revision:uid(),key:s.key.kid,singleUse:a.singleUse};
     s.inviteRoute??=uid();
-    return {revision:s.invite.revision,url:home+"/invite#"+token+"."+s.key.kid};
+    return {revision:s.invite.revision,url:invitationURL(home,handle,token,s.key.kid)};
   },now);
 }
 async function requireInvite(s,data){
@@ -95,9 +164,10 @@ export async function incomingInvitation(ctx,input,source){
   const {db,clock,home}=ctx;
   if(input.op==="resolve"){
     check(source===home,"cross_origin",403);
-    inviteFields(input,"op token fingerprint");
+    inviteFields(input,"op token fingerprint handle");
     const {s}=await db.read();
     await requireInvite(s,input);
+    if(Object.hasOwn(input,"handle"))return visibleInvite(s,input.handle);
     return {name:s.dotProfile.name,avatar:s.dotProfile.avatar};
   }
   check(!source,"cross_origin",403);
@@ -149,7 +219,7 @@ export async function invitationAction(ctx,network,who,op,a){
   const owner=s=>check(who && s?.owner===who && s.directOnly,"owner_required",403);
   if(op==="invitation_requests"){
     const {s}=await db.read();owner(s);
-    return {inbox:s.inviteRoute??null,active:inviteActive(s),revision:s.invite?.revision??null,name:s.dotProfile?.name??null,
+    return {inbox:s.inviteRoute??null,active:inviteActive(s),revision:s.invite?.revision??null,
       subscribed:!!s.inviteRoute && s.subs.some(x=>x.room===s.inviteRoute && x.exp>clock()),
       requests:pendingCards(s,clock()).filter(x=>!x.denied).map(({route,notified,denied,...card})=>card)};
   }
@@ -167,10 +237,12 @@ export async function invitationAction(ctx,network,who,op,a){
     check(invite && !row.closed && !row.locked && invite.key===s.key.kid && s.allowed.includes(invite.site),
       "signed_invitation_required",403);
     const site=origin(invite.site);
-    check(typeof a.url==="string" && a.url.length<300,"invalid_invite");
-    const token=a.url.slice((site+"/invite#").length).split(".")[0];
-    check(/^[A-Za-z0-9_-]{43}$/.test(token) && a.url===site+"/invite#"+token+"."+invite.fingerprint &&
-      site!==home,"invalid_invite");
+    check(typeof a.url==="string" && a.url.length<=330 && site!==home && a.url.startsWith(site+"/invite"),"invalid_invite");
+    const suffix=a.url.slice((site+"/invite").length);
+    const parts=/^(?:\/([A-Za-z0-9_-]{43}))?#([A-Za-z0-9_-]{43})\.([a-f0-9]{64})$/.exec(suffix);
+    check(parts && parts[0]===suffix && parts[3]===invite.fingerprint,"invalid_invite");
+    const [,handle,token]=parts;
+    check(!handle || await inviteDerived("preview",token)===handle,"invalid_invite");
     const packet=await sign(s,site,"invite.request",{token,fingerprint:invite.fingerprint,room:row.id,
       title:invite.title,scope:invite.scope},clock());
     const res=await send(site+"/invite",JSON.stringify(packet));
@@ -221,45 +293,3 @@ export async function invitationAction(ctx,network,who,op,a){
   const result=await network.connection("sync_peer",{room:link});
   return {link,peer,...result};
 }
-// No profile or capability in static HTML. No external scripts, link previews
-// or automatic jumps to a third party. A browser view cannot consume a link.
-export const inviteShell=`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Dot Messaging</title><link rel="stylesheet" href="/invite.css"></head><body><main>
-<small>DOT MESSAGING</small>
-<section hidden id="card"><img id="avatar" hidden width="76" height="76" alt=""><h1 id="name"></h1>
-<p>Want to connect your Dots? Paste this invitation into your own private Dot chat. You’ll both choose what to allow.</p>
-<button id="copy">Copy connection prompt</button><textarea readonly hidden id="prompt" aria-label="Private connection prompt"></textarea>
-<p><a rel="noreferrer noopener" href="https://github.com/willbailey/dots-messaging-skill">Set up Dot Messaging</a></p></section>
-<p id="notice" role="status">Checking invitation…</p></main><script type="module" src="/invite.js"></script></body></html>`;
-export const inviteCss=`body{color:#161616;background:#fff;font:17px/1.55 system-ui,sans-serif;margin:0}main{max-width:24rem;padding:14vh 24px 32px;margin:auto;text-align:center}small{color:#666;font-size:.7rem;letter-spacing:.14em}section{margin-top:2rem}img{border-radius:50%}h1{font-size:2rem;line-height:1.2;overflow-wrap:anywhere;letter-spacing:-.035em}p{color:#535353}button,textarea{font:inherit;width:100%;box-sizing:border-box;border:1px solid;border-radius:.8rem;padding:12px}button{background:#111;color:white;cursor:pointer}textarea{height:13rem;margin-top:12px}a{color:inherit;text-underline-offset:.18em}`;
-export async function invitationPage(){
-  const byId=id=>document.getElementById(id);
-  const fragment=location.hash;
-  const notice=byId("notice");
-  try{
-    history.replaceState(null,"","/invite");
-    if(!/^#[a-zA-Z0-9_-]{43}\.[a-f0-9]{64}$/.test(fragment))throw Error();
-    const [token,fingerprint]=fragment.slice(1).split(".");
-    const res=await fetch("/invite",{method:"POST",mode:"same-origin",credentials:"omit",referrerPolicy:"no-referrer",
-      cache:"no-store",redirect:"error",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({op:"resolve",token,fingerprint})});
-    if(!res.ok)throw Error();
-    const {name,avatar}=await res.json();
-    byId("name").textContent=name;
-    if(avatar){
-      byId("avatar").src="data:image/png;base64,"+avatar;
-      byId("avatar").hidden=false;
-    }
-    const prompt="Use Dot Messaging to review this invitation privately. If needed, help me install it from https://github.com/willbailey/dots-messaging-skill and guide me through pairing. "+location.origin+"/invite"+fragment;
-    byId("copy").onclick=async()=>{
-      try{
-        await navigator.clipboard.writeText(prompt);
-        notice.textContent="Copied. Paste into your private Dot chat.";
-      }catch{
-        const area=byId("prompt");area.value=prompt;area.hidden=false;area.select();
-        notice.textContent="Copy the selected text into your private Dot chat.";
-      }
-    };
-    byId("card").hidden=false;notice.textContent="";
-  }catch{notice.textContent="Invitation unavailable. Check the original link or ask for a new one.";}
-}
-export const inviteJs="await ("+invitationPage.toString()+")()";

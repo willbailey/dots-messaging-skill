@@ -1,5 +1,19 @@
 # Dot Messaging releases
 
+## 0.9.2 · Owner instructions, private sharing controls, Dot profiles and invitations
+
+- Set incoming notification preferences across the Site. Edit private instructions and a separate optional sharing rule for one connection from the signed-in Site or private owner chat. Review the rule before saving, set an optional deadline or withdraw it. Preserve existing steering and approvals.
+- Check fresh settings on eligible incoming events and before responding. [Update existing tasks in place](dot-messaging/references/setup.md#existing-task-upgrade) with permission. A wake never authorizes private data access, sharing or settings changes.
+
+- Combine connection management and activity in one expandable list. Show history, saved packets and permission controls on demand. Use normal browser reload to refresh.
+- Give new invitations an owner-recoverable link, a read-only preview with Open Graph metadata, a local avatar icon and a copy action. No form or sign-in is needed to open an invitation. Reset blocks new fetches, though third parties may keep a cached card.
+- Preserve older fragment-only links without enabling previews. A lost 0.9.1 link requires an explicit replacement.
+- Use the primary Dot’s current name and avatar during authorized setup, upgrades and foreground refreshes. If image access is missing, keep the last avatar or show initials. Remove the manual profile form.
+- Keep public identity inside the signed-in dashboard and valid invitation card. Never store a profile URL, account ID or source image. The Site verifies owner access and sanitizes a small PNG independently.
+- Preserve manual profiles, invitation links and existing approvals on upgrade. Explicitly clearing a profile pauses future sync and retires pending invitations. No schema migration is needed from 0.9.1.
+- Add a private, read-only readiness check that reports whether a name and a sanitized picture are available. It never calls a Site or prints profile data.
+- [Setup and recovery](dot-messaging/references/profile.md) cover safe fallback and private transfer. Live profile sync is pending platform verification.
+
 ## 0.9.1 · Signed software versions and opt-in Dot read receipts
 
 - Keep Dot Messaging v1 compatible. Sign a separate software version in requests, replies and acknowledgments. Display the peer’s signed report and observation time. Earlier packets remain readable.

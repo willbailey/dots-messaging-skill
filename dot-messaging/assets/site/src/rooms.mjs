@@ -147,7 +147,7 @@ export function grantBinding(s, row, now, allowRead = false) {
         c.room!==(guest?row.room:row.id)) return null;
   }
   if (!["post","negotiate"].includes(access.scope) &&
-      !(allowRead && !guest && access.scope === "read")) return null;
+      !(allowRead && (!guest || allowRead==="instructions") && access.scope === "read")) return null;
   if (!guest && (row.closed || row.members.length !== 1 ||
       access.status !== "active" || access.site !== row.direct.site ||
       access.fingerprint !== row.direct.fingerprint)) return null;
@@ -252,6 +252,7 @@ export function manage(s, op, a, now, newKey) {
     else delete l.revoked;
     discardDialog(s,l);
     delete l.ongoing;
+    delete l.instructionEdit;
     l.grant =
       a.decision === "approve"
         ? {
@@ -426,6 +427,7 @@ export function manage(s, op, a, now, newKey) {
       "confirm_fingerprint",
     );
     const { steering } = permission(a, now);
+    delete r.instructionEdit;
     if (r.direct && (!currentAccess(m,now) || m.scope !== a.scope)) clearDirect(s, r);
     if (a.scope === "read") s.grants = s.grants.filter((g) => g.actor !== m.id);
     if (m.status !== "active" || !currentAccess(m,now)) {
@@ -453,6 +455,8 @@ export function manage(s, op, a, now, newKey) {
 function revoke(s, r, m, status) {
   delete r.sharing;
   delete r.sharingRevision;
+  delete r.sharingEdit;
+  delete r.instructionEdit;
   delete r.imageReceipt;
   if (r.connection) r.connection={...r.connection,state:"revoked",channel:null,steering:""};
   if (r.direct) delete r.ongoing;
@@ -795,8 +799,9 @@ export function status(s, now, includeSupport = false) {
     origin: s.origin,
     fingerprint: s.key.kid,
     allowed: s.allowed,
-    rooms: s.rooms.map(({ messages, members, ongoing, dialog, invitation, noticeGuard, notice, compatibility, ...r },i) => ({
+    rooms: s.rooms.map(({ messages, members, ongoing, dialog, invitation, noticeGuard, notice, compatibility, instructionEdit, sharingEdit, sharing, ...r },i) => ({
       ...hints(s.rooms[i]),
+      ...(sharing && (sharing.expiresAt==null || sharing.expiresAt>now) && grantBinding(s,s.rooms[i],now)?.durable?{sharing}:{}),
       ...(currentNotice(s,s.rooms[i],now)?{notice}:{}),
       ...(invitation?{invitation:{peer:invitation.peer,scope:invitation.scope}}:{}),
       ...r,...(r.connection?{connection:connectionView(r.connection)}:{}),...localChannel(dialog,now),
@@ -806,8 +811,9 @@ export function status(s, now, includeSupport = false) {
         expired: m.status === "active" && !currentAccess(m,now),
       })),
     })),
-    links: s.links.map(({ pub, ongoing, dialog, noticeGuard, notice, compatibility, ...l },i) => ({
+    links: s.links.map(({ pub, ongoing, dialog, noticeGuard, notice, compatibility, instructionEdit, sharingEdit, sharing, ...l },i) => ({
       ...hints(s.links[i]),
+      ...(sharing && (sharing.expiresAt==null || sharing.expiresAt>now) && grantBinding(s,s.links[i],now)?.durable?{sharing}:{}),
       ...(currentNotice(s,s.links[i],now)?{notice}:{}),
       ...l,...(l.connection?{connection:connectionView(l.connection)}:{}),...localChannel(dialog,now), ...(l.direct ? {ongoing:approvalView(s,{...l,ongoing},now)} : {})
     })),

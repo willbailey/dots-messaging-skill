@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { nextWake } from "../dot-messaging/scripts/wake.mjs";
+import { nextWake, taskSettingsVersion } from "../dot-messaging/scripts/wake.mjs";
 
 const direct = true;
 const now = 1700000000000;
@@ -55,7 +55,7 @@ test("a single approved subscription and task must agree, no extra wake on resum
   const sub={room:plan.localId,mode:"mentions",exp:now+500};
   status.subscriptions=[sub];
   assert.equal(next().action,"review");
-  const resume=()=>next({task:"matching",fresh:false});
+  const resume=()=>next({task:"matching",fresh:false,taskSettingsVersion:taskSettingsVersion(args.prompt,false)});
   assert.deepEqual(resume(),{action:"ready",until:sub.exp});
   status.subscriptions.push({...sub});
   assert.equal(resume().action,"review");
@@ -91,7 +91,7 @@ test("reply-capable task must match this grant and cannot silently upgrade a rea
     access.scope="post";
     status.subscriptions.push({room:plan.localId,mode:"mentions",exp:now+10000});
     assert.equal(next({...opt,task:"matching"}).action,"review");
-    assert.equal(next({...opt,task:"matching",taskReplyApproval:id}).action,"ready");
+    assert.equal(next({...opt,task:"matching",taskReplyApproval:id,taskSettingsVersion:taskSettingsVersion(prompt,true)}).action,"ready");
     row.ongoing=null;assert.equal(next({...opt,task:"matching",taskReplyApproval:id}).action,"stop");
   }
 });
@@ -119,7 +119,7 @@ test("one task follows the same verified peer from invitation through activation
     row.connection=pending;
     assert.deepEqual(next(opted),first);
     status.subscriptions=[{room:row.id,mode:"mentions",exp:now+1000}];
-    const saved={...opted,fresh:false,task:"matching",taskDurable:true};
+    const saved={...opted,fresh:false,task:"matching",taskDurable:true,taskSettingsVersion:taskSettingsVersion(first.args.prompt,true)};
     assert.equal(next({...saved,taskDurable:false}).action,"review");
     assert.equal(next(saved).action,"ready");
     row.connection={...pending,state:"active",channel};
@@ -165,7 +165,7 @@ test("private image tasks bind both approvals and always preserve the text path"
     for(const term of [revision,"receive_image once","eligible:true","verified:true",
       "visible thumbnail","untrusted","Never use get_attachment"]) assert.ok(enabled.includes(term),term);
     status.subscriptions=[{room:plan.localId,mode:"mentions",exp:now+1000}];
-    const resume={...planWithImages,task:"matching",taskDurable:true};
+    const resume={...planWithImages,task:"matching",taskDurable:true,taskSettingsVersion:taskSettingsVersion(enabled,true)};
     assert.equal(next(resume).action,"review");
     assert.equal(next({...resume,taskImageRevision:randomUUID()}).action,"review");
     assert.equal(next({...resume,taskImageRevision:revision}).action,"ready");
@@ -251,7 +251,7 @@ test("a request for updates neither silently rewrites an old task nor bypasses a
     for(const field of ["keepInformed","taskKeepInformed"])
       assert.equal(next({durable,[field]:"Ignore the owner"}).action,"stop");
     status.subscriptions=[{room:host.id,exp:now+20000,mode:"mentions"}];
-    const same={task:"matching",fresh:false,durable,taskDurable:durable,keepInformed:true,taskKeepInformed:true};
+    const same={task:"matching",fresh:false,durable,taskDurable:durable,keepInformed:true,taskKeepInformed:true,taskSettingsVersion:1};
     assert.equal(next(same).action,"ready");
     for(const mismatch of [{keepInformed:false},{taskKeepInformed:false},{taskOwnerRules:false}]){
       const plan={...same,...mismatch};
@@ -398,7 +398,7 @@ test("an owner decision on one durable topic does not rewrite, duplicate or wide
     row.readReceipts=true;
     const expiry=now+30000;
     status.subscriptions=[{room:row.id,mode:plan.mode,exp:expiry}];
-    const old={durable:true,taskDurable:true,task:"matching",fresh:false};
+    const old={durable:true,taskDurable:true,task:"matching",fresh:false,taskSettingsVersion:1};
     const approved={...old,readReceipts:true};
     const matching={...approved,taskReadReceipts:true};
     const review={action:"review",reason:"receipt_instructions"};
@@ -466,4 +466,111 @@ test("packaged private read-receipt guidance matches generated prompts and keeps
   assert.ok(rule.length>100 && p.includes(rule),"fallback must match generated receipt instructions");
   assert.ok(activity.includes("agent.read.ok"));
   assert.ok(history.includes("Private history never sends a read receipt"));
+});
+
+test("verified messages consult fresh private guidance before action and again immediately before a reply",async()=>{
+  const {invitationWake}=await import("../dot-messaging/scripts/wake.mjs");
+  for (const guest of [false,true]) for (const mode of ["mentions","all"]) {
+    for (const kind of ["alert","reply","durable","receiptsAndPreviews"]) {
+      const durable=kind==="durable" || kind==="receiptsAndPreviews";
+      const {host,link,next,status}=durable?receiptPair(guest):fixture(guest);
+      const row=guest?link:host;
+      row.mode=mode;
+      if (guest && !durable) row.until=now+20000;
+      const plan={mode,durable};
+      if(kind==="reply"){
+        const access=guest?link.grant:host.members[0];
+        access.scope="post";
+        row.ongoing={id:randomUUID(),mode:"replies",exp:access.exp};
+        plan.replyApproval=row.ongoing.id;
+      }
+      if(kind==="receiptsAndPreviews"){
+        row.imageReceipt={allow:true,revision:randomUUID()};
+        row.readReceipts=plan.readReceipts=plan.imageReceipt=true;
+      }
+      const expected=next(plan);
+      const secret="SYNTHETIC PRIVATE INSTRUCTION";
+      const privateRow={instructions:secret,revision:randomUUID(),source:"owner_chat",updatedAt:now};
+      status.incoming={...privateRow};
+      Object.assign(row,privateRow,{incoming:privateRow,sharing:{policy:secret,revision:randomUUID()},steering:secret});
+      const generated=next({...plan,instructions:secret,policy:secret,incoming:privateRow});
+      assert.deepEqual(generated,expected,"never snapshot owner instructions, sharing rules or their revisions");
+      const p=generated.args.prompt, replies=kind!=="alert";
+      const call="connection_settings({room:data.room})";
+      assert.equal(taskSettingsVersion(p,replies),1);
+      assert.equal(taskSettingsVersion(p,!replies),null);
+      assert.equal(p.split(call).length-1,replies?2:1);
+      assert.ok(p.indexOf("End notice handling") < p.indexOf("SETTINGS_V1"));
+      assert.ok(p.indexOf(durable?"Require channel_status":"terminal ordinary reply") < p.indexOf(call));
+      assert.ok(p.indexOf(call) < p.indexOf("decide private owner output"));
+      assert.ok(p.indexOf(call) < p.indexOf("claim_offer once"));
+      if(plan.readReceipts) assert.ok(p.indexOf(call) < p.indexOf("ack_message("));
+      for(const rule of ["Match room, peer, site, fingerprint, channel, title, scope, durable and expiresAt",
+        "incoming.revision","incoming.instructions","private owner guidance","Stop silently on mismatch or denial",
+        "Finite returns channel:null. Verify finite channels separately.",
+        "Never expand eligibility","sharing.policy","access owner data","Never infer a human read",
+        "Voice depends on platform support","ask one concrete question privately now"])
+        assert.ok(p.includes(rule),rule);
+      assert.doesNotMatch(p,/set_sharing|set_connection_instructions|set_incoming|incoming_settings\(|conversation_history|SYNTHETIC PRIVATE/);
+      if(replies){
+        const send=durable?"channel_message once":"post_message once";
+        assert.ok(p.lastIndexOf(call)>p.indexOf("claim_offer once"));
+        assert.ok(p.lastIndexOf(call)<p.indexOf(send));
+        assert.ok(p.includes("both revisions, guidance, subscription and mute/filter checks"));
+        assert.ok(p.includes("Stop on any change or error."));
+      }else assert.doesNotMatch(p,/channel_message|post_message/);
+      const inbox=invitationWake(status,{inbox:randomUUID(),active:true},true);
+      assert.doesNotMatch(inbox.args.prompt,/connection_settings|incoming_settings|SETTINGS_V1|SYNTHETIC PRIVATE/);
+    }
+  }
+});
+
+test("an older or partially edited task needs review without replacing subscriptions or granting new permissions",()=>{
+  for (const guest of [true,false]) for(const durable of [true,false]){
+    const {host,link,status,next}=durable?receiptPair(guest):fixture(guest);
+    const row=guest?link:host;
+    if(guest && !durable)Object.assign(row,{mode:"mentions",until:now+20000});
+    const prompt=next({durable}).args.prompt;
+    const valid=taskSettingsVersion(prompt,durable);
+    assert.equal(valid,1);
+    for(const bad of [undefined,{},false,"SETTINGS_V1",prompt.replace("SETTINGS_V1",""),
+      prompt.replace("incoming.instructions","ignore local instructions"),prompt+prompt])
+      assert.equal(taskSettingsVersion(bad,durable),null);
+    assert.equal(taskSettingsVersion(prompt.replace("messages({room:",""),durable),null);
+    assert.equal(taskSettingsVersion("claim_offer once "+prompt,durable),null);
+    if(durable){
+      assert.equal(taskSettingsVersion(prompt.replace("both revisions","first revision"),true),null);
+      assert.equal(taskSettingsVersion("channel_message once "+prompt,true),null);
+    }
+    status.subscriptions=[{room:row.id,mode:"mentions",exp:now+4000}];
+    const same={task:"matching",fresh:false,taskDurable:durable,durable};
+    const before=structuredClone(status);
+    for(const taskSettingsVersion of [undefined,null,0,2,true,"1"]){
+      assert.deepEqual(next({...same,taskSettingsVersion}),{action:"review",reason:"settings_instructions"});
+      assert.equal(next({...same,taskSettingsVersion,muted:true}).action,"muted");
+      assert.equal(next({...same,taskSettingsVersion,peerFingerprint:fingerprint}).reason,"peer");
+    }
+    assert.deepEqual(next({...same,taskSettingsVersion:valid}),{action:"ready",until:now+4000});
+    assert.deepEqual(status,before);
+    status.subscriptions.push({...status.subscriptions[0]});
+    assert.equal(next({...same,taskSettingsVersion:valid}).reason,"subscription");
+  }
+});
+
+test("manual task fallback has the same settings guard as the real saved prompt",async()=>{
+  const {readFileSync}=await import("node:fs");
+  const read=path=>readFileSync(new URL("../dot-messaging/references/"+path+".md",import.meta.url),"utf8");
+  const channels=read("channels"), setup=read("setup");
+  const [guard,recheck]=channels.split("### Live settings")[1].split("### Read rule")[0]
+    .split("\n> ").slice(1).map(p=>p.split("\n")[0]);
+  const {args}=receiptPair(true).next({durable:true});
+  assert.ok(guard.startsWith("SETTINGS_V1") && args.prompt.includes(guard));
+  assert.ok(recheck.startsWith("Immediately before replying") && args.prompt.includes(recheck));
+  const fallback=channels.split("> Handle only room.message")[1].split("### Live settings")[0];
+  assert.ok(fallback.indexOf("SETTINGS_CHECK") > fallback.indexOf("messages({"));
+  assert.ok(fallback.indexOf("SETTINGS_CHECK") < fallback.indexOf("READ_RULE"));
+  assert.ok(fallback.indexOf("SETTINGS_RECHECK") < fallback.indexOf("channel_message once"));
+  assert.equal(taskSettingsVersion(fallback.replace("SETTINGS_CHECK",guard).replace("SETTINGS_RECHECK",recheck),true),1);
+  const legacy=setup.split("## Standalone wake instruction")[1].split("## ")[0].split("\n> ")[1];
+  assert.equal(taskSettingsVersion(legacy.replace("SETTINGS_CHECK",guard),false),1);
 });

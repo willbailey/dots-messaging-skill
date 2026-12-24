@@ -13,7 +13,7 @@ function pngCrc(bytes, start, end) {
 function pngRequire(ok) {
   if (!ok) throw new Error("unsupported_png");
 }
-function pngParse(bytes) {
+export function pngParse(bytes) {
   pngRequire(bytes instanceof Uint8Array && bytes.length<=5*1024*1024 &&
     pngMagic.every((v,i)=>bytes[i]===v));
   const view = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
@@ -69,7 +69,7 @@ function pngParse(bytes) {
 
 // Feed small compressed chunks so a bomb can't inflate the full file in
 // one native transform. Enforce the exact scanline budget while reading.
-async function pngInflate(data, limit, consume) {
+export async function pngInflate(data, limit, consume) {
   let offset=0, total=0;
   const source = new ReadableStream({
     pull(ctrl) {
@@ -107,7 +107,7 @@ async function pngCheckEnd(data, limit) {
   } catch { return; }
   pngRequire(false);
 }
-function pngUnfilter(row, prev, channels) {
+export function pngUnfilter(row, prev, channels) {
   const filter=row[0];
   pngRequire(filter<=4);
   if (filter===0) return;
@@ -125,7 +125,7 @@ function pngUnfilter(row, prev, channels) {
     }
   }
 }
-async function pngEncode(w,h,raw) {
+export async function pngEncode(w,h,raw) {
   const compressed = new Uint8Array(await new Response(
     new Blob([raw]).stream().pipeThrough(new CompressionStream("deflate"))
   ).arrayBuffer());
@@ -140,7 +140,10 @@ async function pngEncode(w,h,raw) {
     view.setUint32(pos+8+body.length,pngCrc(out,pos+4,pos+8+body.length));
     pos+=12+body.length;
   }
-  chunk("IHDR",Uint8Array.of(0,0,0,w,0,0,0,h,8,2,0,0,0));
+  const ihdr=Uint8Array.of(0,0,0,0,0,0,0,0,8,2,0,0,0);
+  const dimensions=new DataView(ihdr.buffer);
+  dimensions.setUint32(0,w); dimensions.setUint32(4,h);
+  chunk("IHDR",ihdr);
   chunk("IDAT",compressed);
   chunk("IEND",new Uint8Array());
   return out;

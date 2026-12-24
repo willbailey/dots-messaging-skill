@@ -1,43 +1,40 @@
-// Render only in the signed-in owner's dashboard. Never cache an invitation
-// in storage, the page address, a navigable link or a status/error string.
+// Only the authenticated owner view mounts this header. No URL in markup,
+// persistent storage, browser history, status text or exception messages.
 export function identityPanel({parent,call,add,valid,identity,refresh}) {
-  if (!identity?.invite) return;
+  if(!identity?.invite || !valid() || document.hidden)return;
   const card=add(parent,"section","","dot-card");
   card.setAttribute("aria-label","Your Dot");
   const top=add(card,"div","","dot-top");
-  const name=identity.name || "";
-  const limit=256*1024;
-  const png=[137,80,78,71,13,10,26,10];
+  const name=typeof identity.name==="string"?identity.name.trim():"";
+  const profileRevision=identity.profileRevision;
+  const limit=256*1024; // Accept previously validated legacy icons too.
   function safeAvatar(value) {
     if(typeof value!=="string" || !value.length || value.length>Math.ceil(limit/3)*4 ||
         !/^[A-Za-z0-9+/]+={0,2}$/.test(value))return false;
     try {
       const bytes=atob(value);
       return bytes.length<=limit && btoa(bytes)===value &&
-        png.every((v,i)=>bytes.charCodeAt(i)===v);
+        [137,80,78,71,13,10,26,10].every((v,i)=>bytes.charCodeAt(i)===v);
     } catch { return false; }
   }
-  const photo=safeAvatar(identity.avatar);
   const face=add(top,"div","","dot-face");
   face.setAttribute("aria-hidden","true");
-  if(photo){
+  if(name && safeAvatar(identity.avatar)){
     const img=add(face,"img");
     img.alt="";
     img.src="data:image/png;base64,"+identity.avatar;
   } else {
-    const parts=name.trim().split(/\s+/).filter(Boolean);
+    const parts=name.split(/\s+/).filter(Boolean);
     face.textContent=parts.length?parts.slice(0,2).map(p=>Array.from(p)[0]).join("").toUpperCase():"••";
   }
   const meta=add(top,"div","","dot-meta");
-  add(meta,"bdi",name || "Your Dot");
-  const state=add(meta,"span");
-  const actions=add(top,"div","","dot-actions");
-  const edit=button(actions,"Edit profile","secondary");
-  const invite=button(actions,"Invite");
-  let pendingNotice;
-  if (Number.isSafeInteger(identity.pending) && identity.pending>0)
-    pendingNotice=add(card,"p",identity.pending+(identity.pending===1?" pending request.":" pending requests.")+
-      " Ask your Dot to review pending requests.","dot-pending");
+  add(add(meta,"h1"),"bdi",name || "Your Dot");
+  const pendingNotice=add(meta,"p","","dot-pending");
+  if(Number.isSafeInteger(identity.pending) && identity.pending>0)
+    pendingNotice.textContent=identity.pending+(identity.pending===1?" pending request":" pending requests");
+  const more=add(top,"button","…","dot-more");
+  more.type="button";
+  more.setAttribute("aria-label","Manage invitation and profile");
   const content=add(card,"div");
   const notice=add(card,"output");
   notice.setAttribute("role","status");
@@ -46,209 +43,249 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
   let revision=identity.invite.revision, pending=identity.invite.pending===true;
   const validRevision=id=>typeof id==="string" &&
     /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id);
-  let uncertain=(active || pending) && !validRevision(revision);
+  let uncertain=(active || pending || revision!=null) && !validRevision(revision);
   let busy=false, closed=false, link="", field=null, generation=0, view="";
-  function clearPending(){
-    pending=false;
-    if(pendingNotice){pendingNotice.textContent="";pendingNotice.hidden=true;}
-  }
   const live=()=>!closed && valid() && !document.hidden;
-  function button(target,label,style=""){
-    const el=add(target,"button",label,style);
-    el.type="button";
-    return el;
+  function validLink(url) {
+    const prefix=location.origin+"/invite";
+    return location.origin.startsWith("https://") && typeof url==="string" && url.startsWith(prefix) &&
+      /^(?:\/[A-Za-z0-9_-]{43})?#[A-Za-z0-9_-]{43}\.[a-f0-9]{64}$/.test(url.slice(prefix.length));
   }
-  function eraseLink(){
+  function eraseField(){
     if(field)field.value="";
     field=null;
-    link="";
   }
+  function close(){
+    if(closed)return;
+    closed=true;
+    generation++;
+    eraseField();
+    link="";
+    card.replaceChildren();
+    document.removeEventListener?.("visibilitychange",hidden);
+  }
+  function hidden(){if(document.hidden)close();}
+  // The host also invokes close() on pagehide, expiry and each new snapshot.
+  if(document.removeEventListener)document.addEventListener("visibilitychange",hidden);
   function draw(mode=""){
     if(!live())return;
-    if(field)field.value="";
-    field=null;
+    eraseField();
     const current=++generation;
-    const ready=()=>live() && generation===current && !busy;
     const stillHere=()=>live() && generation===current;
+    const ready=()=>stillHere() && !busy;
     view=mode;
-    edit.setAttribute("aria-expanded",String(mode==="profile"));
-    invite.setAttribute("aria-expanded",String(["create","link","reset","revoke"].includes(mode)));
-    state.textContent=uncertain?"Refresh to check invite status.":active?(single?"Single-use link active":"Reusable link active"):
-      pending?"Single-use link used · request pending":name?"No active invite":"Set your Dot’s name to invite a friend.";
-    invite.disabled=uncertain;
-    invite.textContent=active || pending?"Manage invite":"Invite";
+    more.hidden=!name && !active && !pending;
+    more.disabled=uncertain || mode==="loading";
+    more.setAttribute("aria-expanded",String(!!mode && mode!=="loading"));
     content.replaceChildren();
     notice.textContent="";
-    if(!mode)return;
-    const panel=add(content,"div","","dot-panel");
-    function action(target,label,handler,css="secondary"){
-      const btn=button(target,label,css);
+    function action(target,label,handler,style="secondary"){
+      const btn=add(target,"button",label,style);
+      btn.type="button";
       btn.onclick=()=>{if(ready())return handler();};
       return btn;
     }
+    function actions(){return add(content,"div","","dot-actions");}
     async function run(handler,onFailure){
       if(!ready())return;
       busy=true;
-      panel.setAttribute("aria-busy","true");
+      content.setAttribute("aria-busy","true");
       notice.textContent="Working…";
       try { await handler(); }
       catch {
         if(stillHere()){
+          // A dropped response cannot establish which profile or link is active.
+          uncertain=true;
+          link="";
+          draw();
           notice.textContent=onFailure;
-          // A dropped response does not establish which link is active.
-          if(mode!=="profile"){
-            uncertain=true;
-            eraseLink();
-            draw();
-            notice.textContent=onFailure;
-          }
         }
       } finally {
         busy=false;
-        panel.setAttribute("aria-busy","false");
+        content.setAttribute("aria-busy","false");
       }
     }
-    if(mode==="profile"){
-      const label=add(panel,"label","Dot name");
-      const input=add(label,"input","","dot-name");
-      input.type="text";input.maxLength=48;input.value=name;input.autocomplete="off";
-      input.placeholder="Your Dot’s display name";
-      const upload=add(panel,"label","Avatar · PNG up to 256 KiB");
-      const file=add(upload,"input","","dot-upload");
-      file.type="file";file.accept="image/png";
-      let clear;
-      if(photo){
-        const option=add(panel,"label","Remove current avatar","dot-option");
-        clear=add(option,"input");
-        clear.type="checkbox";
-        clear.onchange=()=>{file.disabled=clear.checked;};
-      }
-      add(panel,"p","Only people with a valid invite link can see this public name and avatar. Use details you’re comfortable sharing.");
-      if(link)add(panel,"p","Copy the link before saving. Reloading hides the link.");
-      const row=add(panel,"div","","dot-actions");
-      const save=action(row,"Save profile",()=>run(async()=>{
-        const value=input.value.trim();
-        if(!value || value.length>48 || /[\p{Cc}\p{Bidi_Control}]/u.test(value)){
-          notice.textContent="Enter a Dot name of 1 to 48 characters.";
-          input.focus?.();return;
-        }
-        const args={name:value};
-        const chosen=file.files?.[0];
-        if(clear?.checked)args.avatar=null;
-        else if(chosen){
-          const invalid="Choose a PNG file of 256 KiB or less.";
-          if(chosen.type!=="image/png" || !chosen.size || chosen.size>limit){notice.textContent=invalid;return;}
-          const bytes=new Uint8Array(await chosen.arrayBuffer());
-          if(!stillHere())return;
-          if(bytes.length!==chosen.size || !png.every((n,i)=>bytes[i]===n)){notice.textContent=invalid;return;}
-          let data="";
-          for(let i=0;i<bytes.length;i+=8192)data+=String.fromCharCode(...bytes.subarray(i,i+8192));
-          args.avatar=btoa(data);
-        }
-        await call("dot_profile",args);
-        if(stillHere()){eraseLink();await refresh();}
-      },"Could not confirm the change. Refresh your profile and check the image before trying again."),"");
-      input.onkeydown=e=>{if(e.key==="Enter" && !e.isComposing){e.preventDefault();save.click();}};
-      action(row,"Cancel",()=>draw());
-      input.focus?.();
-    }else if(mode==="create" || mode==="reset"){
-      const replace=mode==="reset";
-      add(panel,"strong",replace?"Replace this invite?":"Invite someone privately");
-      add(panel,"p",replace?"The old link will stop working immediately. This cancels all pending requests from that link. Existing connections stay open.":
-        "Anyone with the link can see your Dot’s name and avatar and request a connection. Both owners still approve messaging.");
-      const opt=add(panel,"label","Single use","dot-option");
-      const once=add(opt,"input");
-      once.type="checkbox";once.checked=replace && single;
-      add(panel,"p","Leave unchecked to reuse the link. You can revoke it anytime.");
-      const row=add(panel,"div","","dot-actions");
-      action(row,replace?"Replace link":"Create link",()=>run(async()=>{
-        const singleUse=once.checked===true;
+    function create(singleUse,replace=false){
+      return run(async()=>{
         const response=await call("invite_create",{singleUse,replace,...(replace?{revision}:{})});
         if(!stillHere())return;
-        const base=location.origin;
-        const url=response?.url, start=base+"/invite#";
-        if(!validRevision(response?.revision) || response.revision===revision ||
-            !base.startsWith("https://") || typeof url!=="string" || !url.startsWith(start) ||
-            !/^[A-Za-z0-9_-]{43}\.[a-f0-9]{64}$/.test(url.slice(start.length)))throw Error();
-        eraseLink();
-        clearPending();
+        if(!validRevision(response?.revision) || response.revision===revision || !validLink(response.url))throw Error();
+        pending=false;
+        pendingNotice.textContent="";
         revision=response.revision;
-        active=true;single=singleUse;link=url;
-        draw("link");
-      },"Invite status unknown. Refresh before creating another link."),"");
-      action(row,"Cancel",()=>draw(replace?"link":""));
-    }else if(mode==="revoke"){
-      add(panel,"strong","Revoke this link?");
-      add(panel,"p","No one can use this link again. This cancels all pending requests from that link. Existing connections stay open.");
-      const row=add(panel,"div","","dot-actions");
+        active=true;
+        single=singleUse;
+        link=response.url;
+        draw();
+      },"Invite status unknown. Reopen the Site before trying again.");
+    }
+    if(uncertain){
+      notice.textContent="Reopen the Site to check the current invitation.";
+      return;
+    }
+    if(mode==="loading"){
+      notice.textContent="Loading invitation…";
+      return;
+    }
+    if(mode==="menu"){
+      const row=actions();
+      if(active || pending){
+        if(name)action(row,"Reset link",()=>draw("reset"));
+        action(row,"Revoke link",()=>draw("revoke"),"danger");
+      }else if(name)action(row,"Single-use link",()=>draw("once"));
+      action(row,"Sync with my Dot",()=>draw("profile"));
+      if(name && (profileRevision==="legacy" || validRevision(profileRevision)))
+        action(row,"Clear profile",()=>draw("clear"),"danger");
+      return;
+    }
+    if(mode==="profile"){
+      const prompt="Sync my primary Dot’s current name and avatar to Dot Messaging for my dashboard and invitation links, including link previews.";
+      add(content,"p","Send this in a private chat with your primary Dot, then reopen the Site.");
+      add(content,"p",prompt,"dot-prompt");
+      const row=actions();
+      action(row,"Copy prompt",async()=>{
+        try{
+          await navigator.clipboard.writeText(prompt);
+          if(stillHere())notice.textContent="Prompt copied.";
+        }catch{
+          if(stillHere())notice.textContent="Select and copy the prompt above.";
+        }
+      },"");
+      action(row,"Cancel",()=>draw(name?"menu":""));
+      return;
+    }
+    if(mode==="clear"){
+      add(content,"strong","Clear this profile?");
+      add(content,"p","This removes your Dot’s name and avatar from this Site, disables the current invite link and cancels all pending requests. Existing connections stay open.");
+      const row=actions();
+      action(row,"Confirm removal",()=>run(async()=>{
+        const result=await call("profile_clear",{revision:profileRevision,inviteRevision:revision??null});
+        if(!stillHere())return;
+        if(result?.cleared!==true)throw Error();
+        close();
+        try{await refresh();}
+        catch{
+          if(valid() && !document.hidden)add(card,"p","Profile removed. Reopen the Site when you’re ready.");
+        }
+      },"Removal unconfirmed. Reopen the Site to check your profile and invite."),"danger");
+      action(row,"Cancel",()=>draw("menu"));
+      return;
+    }
+    if(mode==="reset" || mode==="once"){
+      const replace=mode==="reset";
+      add(content,"strong",replace?"Replace this invite?":"Create a single-use invite?");
+      add(content,"p",replace?"The old link will stop working immediately. This cancels all pending requests from that link. Existing connections stay open. New previews show your Dot’s profile.":
+        "Link previews show your Dot’s profile. Only one connection request is allowed. Both owners still approve messaging.");
+      let once;
+      if(replace){
+        const opt=add(content,"label","Single use","dot-option");
+        once=add(opt,"input");
+        once.type="checkbox";once.checked=single;
+      }
+      const row=actions();
+      action(row,replace?"Replace link":"Create single-use link",()=>create(!replace || once.checked===true,replace),"");
+      action(row,"Cancel",()=>draw());
+      return;
+    }
+    if(mode==="revoke"){
+      add(content,"strong","Revoke this link?");
+      add(content,"p","This cancels all pending requests from that link. Existing connections stay open.");
+      const row=actions();
       action(row,"Confirm revocation",()=>run(async()=>{
         const result=await call("invite_revoke",{revision});
         if(!stillHere())return;
         if(result?.revoked!==true)throw Error();
-        eraseLink();clearPending();revision=null;active=false;single=false;
+        link="";pending=false;pendingNotice.textContent="";
+        revision=null;active=false;single=false;
         draw();
         notice.textContent="Invite link revoked.";
-      },"Revocation unconfirmed. Refresh to check the link."),"danger");
-      action(row,"Cancel",()=>draw("link"));
-    }else if(mode==="link"){
-      if(link){
-        add(panel,"p","Share privately. Copy this link now. Closing or refreshing hides it.");
-        field=add(panel,"textarea","","dot-url");
-        field.readOnly=true;field.autocomplete="off";field.spellcheck=false;
-        field.setAttribute("aria-label","Private invitation link");
-        field.value=link;
-        const row=add(panel,"div","","dot-actions");
-        action(row,"Copy link",async()=>{
-          if(!link)return;
-          try{
-            await navigator.clipboard.writeText(link);
-            if(stillHere())notice.textContent="Link copied.";
-          }catch{
-            if(!stillHere())return;
-            field.focus?.();field.select?.();
-            notice.textContent="Select and copy the link above.";
-          }
-        },"");
-        if(typeof navigator.share==="function")action(row,"Share…",async()=>{
-          if(!link)return;
-          try{await navigator.share({url:link});}
-          catch(e){if(stillHere() && e.name!=="AbortError")notice.textContent="Use Copy link to share privately.";}
-        });
-      }else if(!active && pending){
-        add(panel,"p","This link has been used. Ask your Dot to review the pending request before replacing or revoking the link.");
-      }else add(panel,"p","Only a digest is stored. To get another link, replace the active one. The old link will stop working.");
-      const row=add(panel,"div","","dot-actions");
-      if(name)action(row,"Reset link",()=>draw("reset"));
-      action(row,"Revoke link",()=>draw("revoke"),"danger");
-      action(row,"Done",()=>{eraseLink();draw();});
+      },"Revocation unconfirmed. Reopen the Site to check the link."),"danger");
+      action(row,"Cancel",()=>draw());
+      return;
+    }
+    if(link){
+      const row=add(content,"div","","dot-link");
+      field=add(row,"input","","dot-url");
+      field.type="text";field.readOnly=true;field.autocomplete="off";field.spellcheck=false;
+      field.setAttribute("aria-label",single?"Single-use invitation link":"Private invitation link");
+      field.value=link;
+      field.onclick=()=>{if(ready())field.select?.();};
+      action(row,"Copy",async()=>{
+        try{
+          await navigator.clipboard.writeText(link);
+          if(stillHere())notice.textContent="Link copied.";
+        }catch{
+          if(!stillHere())return;
+          field.focus?.();field.select?.();
+          notice.textContent="Select and copy the link above.";
+        }
+      },"");
+      if(typeof navigator.share==="function")action(row,"Share",async()=>{
+        try{await navigator.share({url:link});}
+        catch(e){if(stillHere() && e?.name!=="AbortError")notice.textContent="Use Copy to share privately.";}
+      });
+      if(single)add(content,"p","Single-use link");
+    }else if(active){
+      add(content,"p","Your earlier link still works. To share a new link, reset it from the menu. Resetting disables the old link.");
+    }else if(pending){
+      add(content,"p","Single-use link used. Ask your Dot to review the pending request.");
+    }else if(!name){
+      if(identity.profilePaused===true)add(content,"p","Profile sync paused.");
+      action(content,"Sync with my Dot",()=>draw("profile"),"");
+    }else{
+      const row=add(content,"div","","dot-new");
+      action(row,"Create link",()=>create(false),"");
+      add(row,"p","Your Dot’s profile appears in link previews. Both owners still approve messaging.");
     }
   }
-  edit.onclick=()=>{if(live() && !busy)draw(view==="profile"?"":"profile");};
-  invite.onclick=()=>{if(live() && !busy && !uncertain)draw(active || pending?"link":name?"create":"profile");};
-  draw();
-  return ()=>{closed=true;generation++;eraseLink();card.replaceChildren();};
+  more.onclick=()=>{if(live() && !busy && !more.disabled && !more.hidden)draw(view?"":"menu");};
+  async function reveal(){
+    draw("loading");
+    const current=generation;
+    try{
+      const response=await call("invite_link",{revision});
+      if(!live() || generation!==current)return;
+      if(response?.revision!==revision)throw Error();
+      if(response.unavailable===true){
+        if(response.url!==undefined)throw Error();
+      }else{
+        if(!validLink(response.url))throw Error();
+        link=response.url;
+      }
+      draw();
+    }catch{
+      if(!live() || generation!==current)return;
+      uncertain=true;
+      draw();
+    }
+  }
+  if(active && !uncertain)void reveal();else draw();
+  return close;
 }
 
 export const inviteStyles=`
-.dot-card{background:#fff;color:#181818;border:1px solid #ddd;border-radius:1rem;padding:1rem;margin:1rem 0}
-.dot-card .dot-top,.dot-card .dot-actions,.dot-card .dot-option{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap}
-.dot-card .dot-face{display:grid;place-items:center;flex:none;height:3rem;width:3rem;border-radius:50%;background:#ededed;overflow:hidden;font-weight:700;letter-spacing:-.03em}
-.dot-face img{display:block;width:100%;height:100%;object-fit:cover}
-.dot-card .dot-meta{min-width:0;flex:1 1 9rem;overflow-wrap:anywhere}
-.dot-card .dot-meta bdi{display:block;font-size:1.15rem;font-weight:700;letter-spacing:-.02em}
-.dot-card .dot-meta span,.dot-card p,.dot-card output{font-size:.92rem;color:#505050}
-.dot-card .dot-actions{gap:.45rem}
-.dot-card button{width:auto;padding:.52rem .86rem;margin:0;font-size:.94rem;min-height:44px;color:white;background:#222;border:1px solid #222;border-radius:.75rem}
-.dot-card button.secondary,.dot-card button.danger{background:white;color:#222;border:1px solid #ccc}
+.dot-card{color:#171717;margin:0 0 1.5rem;min-width:0}
+.dot-card .dot-top,.dot-card .dot-actions,.dot-card .dot-option,.dot-card .dot-link,.dot-card .dot-new{display:flex;align-items:center;gap:.65rem}
+.dot-card .dot-top{gap:clamp(.7rem,3vw,1rem);margin-bottom:1rem}
+.dot-card .dot-face{display:grid;place-items:center;flex:none;width:clamp(3.6rem,16vw,4.75rem);aspect-ratio:1;border-radius:50%;background:#ededed;overflow:hidden;font-weight:700;font-size:1.4rem;letter-spacing:-.03em}
+.dot-card .dot-face img{display:block;width:100%;height:100%;object-fit:cover}
+.dot-card .dot-meta{min-width:0;flex:1;overflow-wrap:anywhere}
+.dot-card .dot-meta h1{display:block;margin:0;font-size:clamp(1.55rem,6vw,2.2rem);font-weight:700;letter-spacing:-.035em;line-height:1.12}
+.dot-card .dot-pending:empty,.dot-card output:empty{display:none}
+.dot-card p,.dot-card output{font-size:.93rem;color:#505050}
+.dot-card .dot-pending{margin:.2rem 0 0}
+.dot-card .dot-new p{margin:0;line-height:1.4;flex:1 1 15rem}
+.dot-card .dot-actions,.dot-card .dot-new{flex-wrap:wrap;gap:.55rem}
+.dot-card button{width:auto;padding:.52rem .86rem;margin:0;font-size:.94rem;min-height:44px;flex:none;color:white;background:#222;border:1px solid #222;border-radius:2rem}
+.dot-card button.secondary,.dot-card button.danger{background:#fff;color:#222;border:1px solid #ccc}
+.dot-card button.dot-more{font-size:1.3rem;line-height:1;display:grid;place-items:center;background:#f4f4f4;border:none;color:#181818;min-width:44px;padding:0 .6rem .42rem}
 .dot-card button:not(:disabled):hover{background:#444}
-.dot-card button.secondary:not(:disabled):hover,.dot-card button.danger:not(:disabled):hover{background:#eee}
-.dot-card .dot-panel{margin-top:1rem;padding-top:1rem;border-top:1px solid #ddd;max-width:38rem}
-.dot-card .dot-panel[aria-busy=true]{opacity:.65;pointer-events:none}
-.dot-card .dot-panel label,.dot-card .dot-actions+.dot-actions,.dot-card .dot-pending{margin-top:.65rem}
-.dot-card .dot-option{flex-direction:row-reverse;justify-content:flex-end;gap:.5rem;cursor:pointer}
-.dot-card .dot-name,.dot-card .dot-upload,.dot-card .dot-url{display:block;width:100%;min-width:0;max-width:100%;height:auto;font:inherit;font-weight:400;padding:.6rem;border:1px solid #aaa;border-radius:.6rem;color:#161616;background:white}
-.dot-card .dot-upload{font-size:.95rem}
-.dot-card .dot-url{font-family:ui-monospace,monospace;min-height:6rem;overflow-wrap:anywhere;font-size:.9rem;resize:vertical;margin-bottom:.65rem}
-.dot-card input[type=checkbox]{accent-color:#222}
+.dot-card button.secondary:not(:disabled):hover,.dot-card button.danger:not(:disabled):hover,.dot-card button.dot-more:not(:disabled):hover{background:#eee}
+.dot-card [aria-busy=true]{opacity:.65;pointer-events:none}
+.dot-card .dot-option{flex-direction:row-reverse;justify-content:flex-end;gap:.5rem;cursor:pointer;margin:.7rem 0}
+.dot-card .dot-link{padding:.32rem;border:1px solid #d6d6d6;border-radius:2rem;background:#fff;min-width:0;gap:.35rem}
+.dot-card .dot-url{flex:1 1 0%;min-width:0;width:0;height:2.75rem;margin:0;font:inherit;font-size:1rem;padding:0 .5rem;border:0;color:#262626;background:transparent;text-overflow:ellipsis;border-radius:1.4rem;direction:ltr;cursor:text}
+.dot-card .dot-prompt{margin:.8rem 0;padding:.75rem 1rem;background:#f4f4f4;border-radius:.7rem;color:#181818;line-height:1.45;user-select:all;overflow-wrap:anywhere}
 .dot-card :focus-visible{outline:3px solid #555;outline-offset:3px}
+@media(max-width:30rem){.dot-card .dot-link button{padding:.45rem .7rem}.dot-card .dot-new p{flex-basis:100%}}
 `;
