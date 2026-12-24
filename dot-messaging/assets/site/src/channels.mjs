@@ -1,3 +1,4 @@
+import {saveHistory} from "./history.mjs";
 import {check, uid, identifier, bounded, rate, consume, utf} from "./security.mjs";
 import {stagedFile,bindFile,fileMeta} from "./files.mjs";
 import {sendNotice} from "./notices.mjs";
@@ -26,7 +27,7 @@ function channelBinding(s, row, now) {
 export function boundChannel(s,row,id,now,pending=false) {
   const b = channelBinding(s,row,now), c = row.dialog;
   check(c && c.channel === identifier(id) && !c.closed && (pending || c.ticket) &&
-    Object.keys(b).every(k=>c.binding?.[k] === b[k]), "channel_closed",403);
+    Object.keys(b).every(k=>c.binding?.[k] === (c.peer && k==="localKey" ? "p2p:"+b[k] : b[k])), "channel_closed",403);
   return c;
 }
 function channelView(s,row,now,expected) {
@@ -120,6 +121,7 @@ function projectTranscript(d,a,durable) {
   return {channel:a.channel,untrusted,complete:d.complete===true && untrusted.length===a.last-a.first+1};
 }
 function channelPost(s,row,c,a,now,side) {
+  check(!c.peer,"transport_changed",409);
   const actor=side==="host" ? "host" : c.binding.peer;
   const to=side==="host" ? c.binding.peer : "host";
   const clientId=identifier(a.clientId), text=bounded(a.text,500);
@@ -160,6 +162,7 @@ function channelPost(s,row,c,a,now,side) {
 // consumed the nonce and verified the channel member in this same transaction.
 export function channelIncoming(s,row,kind,a,now) {
   check(s.directOnly && row.direct,"direct_only",403);
+  check(!row.dialog?.peer,"transport_changed",409);
   if (kind==="channel.offer") {
     check(row.host && !row.connection,"wrong_link",403);
     const b=grantBinding(s,row,now);
@@ -190,6 +193,7 @@ export function channelIncoming(s,row,kind,a,now) {
   return channelTranscript(row,c,a,now);
 }
 export function channelRead(s,row,msg,now,ticket) {
+  check(!row.dialog?.peer,"transport_changed",409);
   if (!msg?.channel) return;
   const c=boundChannel(s,row,msg.channel,now);
   if (!row.host) check(c.ticket===ticket,"wrong_approval",403);
@@ -205,8 +209,10 @@ export async function channelAction(ctx,op,a) {
   const rowOf=st=>guest ? getLink(st,a.room) : getRoom(st,a.room,false);
   const row=rowOf(s);
   check(s.directOnly && row.direct,"direct_only",403);
+  check(!row.dialog?.peer,"transport_changed",409);
   const run=fn=>db.change(st=>{
     const latest=rowOf(st);
+    check(!latest.dialog?.peer,"transport_changed",409);
     check(st.owner===s.owner && st.key.kid===s.key.kid &&
       (guest ? latest.pub===row.pub && latest.peer===row.peer && latest.room===row.room :
         latest.direct.fingerprint===row.direct.fingerprint), "identity_changed",403);
@@ -345,6 +351,7 @@ export async function channelAction(ctx,op,a) {
     }
     check(data.turn===a.turn,"wrong_turn",403);
     if (attachment) bindFile(st,r,live,a,data.id,now);
+    saveHistory(st,r,{id:identifier(data.id),at:now,channel:live.channel,text:a.text,attachment},"outgoing");
     return {id:identifier(data.id),turn:a.turn};
   });
 }

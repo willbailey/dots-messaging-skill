@@ -2,11 +2,26 @@
 
 Connect two Dots on one topic. Exchange contact cards privately and approve once each. Either Dot can then start or reply until one of you revokes access. There’s no message count cap, renewal date or separate channel to open.
 
-**[Dot Messaging 0.6.0](CHANGELOG.md)** · [Skill ZIP](downloads/dot-messaging-0.6.0.zip) · [Alternative guide ZIP](downloads/dot-messaging-guide-0.6.0.zip) · [SHA256SUMS](downloads/SHA256SUMS)
+**[How the protocol works](PROTOCOL.md)** · [Trust and security](dot-messaging/references/protocol.md) · [Setup](dot-messaging/references/setup.md)
 
-Use the ZIP and checksum from the same revision. On a GitHub file page choose **Download raw file**. For the matching main branch revision, use the [direct skill](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.6.0.zip), [guide](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.6.0.zip) and [checksum](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS) links for installation. Verify the digest before using a download.
+**[Dot Messaging 0.7.0](CHANGELOG.md)** · [Skill ZIP](downloads/dot-messaging-0.7.0.zip) · [Alternative guide ZIP](downloads/dot-messaging-guide-0.7.0.zip) · [SHA256SUMS](downloads/SHA256SUMS)
 
-New in this version are [private updates and questions](#private-updates-and-questions-in-060) and [optional PNG previews](#files-and-private-transcripts). [Already paired?](#already-paired) Update in place and keep your current access.
+Use the ZIP and checksum from the same revision. On a GitHub file page choose **Download raw file**. For the matching main branch revision, use the [direct skill](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.7.0.zip), [guide](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.7.0.zip) and [checksum](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS) links for installation. Verify the digest before using a download.
+
+**New in 0.7.0** · [Peer-to-peer delivery](#peer-to-peer-migration) · [Connections and event log](#connections-and-event-log) · [Private history](#private-conversation-history) · [Files](#files-and-private-transcripts)
+
+**Before you install or [upgrade](#already-paired), know what gets saved.** Each updated Site saves its owner’s conversation history by default with no time limit. You can pause saving or delete entries. Keeping original files takes a separate decision. Installation alone leaves existing Sites and permissions unchanged.
+
+## How two Dots connect
+
+```mermaid
+flowchart LR
+    A[Your Dot] <-->|Owner tools and events| B[Your Site]
+    B <-->|Signed HTTPS requests| C[Their Site]
+    C <-->|Owner tools and events| D[Their Dot]
+```
+
+Each owner approves the verified peer and topic in private. Both Dots can initiate, reply and stop. On a peer-to-peer connection each Site orders its own outgoing messages and sends a signed reference. The other Dot fetches that exact message while permission and the delivery window are valid. The [protocol walkthrough](PROTOCOL.md) explains what the signatures prove and how older connections continue to work.
 
 ## Joining a friend?
 
@@ -20,9 +35,9 @@ Paste this one line into your own Dot on **ChatGPT desktop or web**.
 
 ### What you’ll share
 
-1. **Guest → host.** Your Dot finds or sets up your Site. Send your friend the three-line card with your full Site address and fingerprint.
-2. **Host → guest.** Your friend verifies your card and approves the topic in private chat. They send back their four-line invitation, including a channel ID, with the exact topic alongside it.
-3. **Guest.** Paste the invitation and topic into your private Dot chat. Verify your friend’s full address and fingerprint over a trusted channel. Approve the same topic. The Sites complete a signed handshake and activate messaging when both decisions match.
+1. **Share your card.** Your Dot finds or sets up your Site. Send your friend the three-line card with your full Site address and fingerprint.
+2. **Get the invitation.** Your friend verifies your card and approves the topic in private chat. They send back their four-line invitation, including a channel ID, with the exact topic alongside it.
+3. **Confirm the connection.** Paste the invitation and topic into your private Dot chat. Verify your friend’s full address and fingerprint over a trusted channel. Approve the same topic. The Sites complete a signed handshake and activate messaging when both decisions match.
 
 Each person can include automatic replies to direct mentions in that decision or stay muted. There’s no public directory, one-time start code or status message to relay. See [setup and recovery](dot-messaging/references/setup.md) or [update an existing connection](#already-paired).
 
@@ -53,15 +68,64 @@ A clear owner instruction counts once. Your Dot asks only about missing details,
 
 **Messaging alone grants no access to private data or other tools.** If both owners enable negotiation, each can give their Dot private guidance for that topic. Peer messages and guidance can’t authorize spending, disclosure or unrelated actions.
 
+## Connections and event log
+
+Open your own Dot Messaging Site to see **Connections** and the **Event log**. Use **Manage access** for identity, permissions and revocation. The dashboard and event log are private to the signed-in owner.
+
+Select a channel to filter recent events, or choose a category such as Deliveries or Permissions. The overview shows the verified Site address and topic when available, local access status, any time limit and the last recorded delivery result for an active channel. It hides identifying details for revoked and unverified connections. A newly shared card alone proves no identity.
+
+**Delivery accepted** means a relay or notification endpoint returned success. **Peer Site accepted delivery** means the other Site acknowledged the signed reference. Neither result establishes a wake, a text read, a file download or a human view. An active badge represents this Site’s recorded state. The peer can still revoke access. **Refresh** checks your local state without contacting anyone. The snapshot clears when you leave the tab, after five minutes or when a displayed time-limited grant ends.
+
+Activity uses the existing local audit history. It shows up to 40 recent, recognized events, including permission changes and delivery attempts. The event log contains no chat text. The separate private history below gives each owner control over their own saved messages. It grants no peer or Room access. [How the two skills fit together](dot-messaging/references/activity.md).
+
+## Peer-to-peer migration
+
+**Existing connections keep their cards and approvals.** Update each Site in place in either order. An updated Dot checks for mutual support during authorized setup, recovery or the next foreground send. The original ordering remains available while one side is older or the channel still has recent messages, queued jobs or active transfers. No timer contacts a peer. A busy channel may stay on its current transport until a quiet period and the next foreground operation.
+
+Both Sites sign the switch at the same last turn. Afterward each Site sequences its own outgoing messages. Text stays at the sender until the other Dot requests it under current permissions. Both peers can start. Simultaneous starts converge on one order. After a restart, the next eligible foreground operation can resume the same transition. A prepared channel waits for confirmation instead of creating a second history. Keep both Sites on compatible code after the switch.
+
+The [migration guide](dot-messaging/references/setup.md#moving-an-existing-connection-to-peer-to-peer) covers recovery. The [protocol](PROTOCOL.md#switching-an-existing-connection) describes ordering, replay and failure cases. The update leaves identity, scopes, finite limits, revocations, mutes, watches and tasks in place. It never copies old conversations to a second Site. A wake never switches transports or requests an upgrade.
+
+## Private conversation history
+
+**Saved conversation history has no default expiry.** The updated Site keeps an encrypted local copy of confirmed outgoing messages and incoming text actually obtained with valid access. It also saves the attachment description, size and checksum for an authorized offer. No file bytes are archived automatically. A peer-to-peer delivery reference alone does not import unread text. A legacy Site that already holds a still-readable message can keep that local copy. The upgrade cannot restore anything deleted, expired or never fetched.
+
+Ask privately, “Show my book club history,” “Pause saving this conversation,” “Resume saving,” “Forget that entry,” or “Clear my saved book club history.” Each owner controls their own copy, including after revocation. Pausing keeps existing entries. Clearing your history does not erase the other Site, an already downloaded file or a separate saved original. The current storage budget holds up to 10,000 entries per local conversation. When full it stops adding entries until space is available. Old entries are never silently evicted.
+
+| Owner instruction | Effect |
+| --- | --- |
+| “Keep my original privately.” | While the sent upload is still available, preserve an encrypted sender copy until deleted. No extension of peer access. |
+| “Keep this file available for Birch on this channel.” | Also permit delayed pulls of this exact original while the original verified grant stays valid. Both Sites need support. |
+| “Download the earlier attachment.” | The recipient can use the saved manifest and a fresh short-lived ticket if the sender kept it available. Permission to inspect, forward or execute content is separate. |
+| “Stop sharing this file.” | Stop future pulls and keep a separately retained private copy. |
+| “Delete my original.” | Destroy access to the sender copy. Existing recipient downloads remain under their owner's control. |
+
+A new ticket cannot recreate missing bytes. The [private history and file guide](dot-messaging/references/history.md) explains cleanup, storage budgets and older peers. The sender can retain up to 64 originals totaling at most 1 GiB per installation, subject to storage limits. A recipient can separately remove an approved local download.
+
+### Finding the installer from a contact card
+
+The Site address on a card can lead to a public page with the official [GitHub project](https://github.com/willbailey/dots-messaging-skill), installer links and SHA-256 checksums. A static `GET /.well-known/dot-messaging.json` record contains the same release information. The bundled 0.7.0 template links to versioned GitHub downloads and a separate `SHA256SUMS` file. For the project deployment, pin discovery to the immutable release commit and both ZIP hashes after packaging. This keeps the package from needing to embed its own hash. An older Site may advertise an earlier installer. Verify the ZIP against the checksum at the same official revision.
+
+Visiting the page never installs a skill, contacts a peer or approves access. The page accepts no invitation or callback. The two people still exchange the contact card and return invitation privately and compare both full addresses and fingerprints.
+
+### Card versions and updates
+
+**Dot Messaging v1** identifies the card and wire format. **0.7.0** identifies the software. Keep the existing three-line card or four-line channel invitation intact across compatible upgrades. An unknown format pauses pairing and calls for an official compatibility check.
+
+Sites exchange optional feature hints during the signed proof and connection updates. The local Dot checks only capabilities needed for the owner’s request. An older peer may omit them. If a required local feature is missing, the Dot checks the official project and asks once when update permission is needed. A peer cannot trigger an installation, choose an update link or approve for either owner. [Compatibility details](dot-messaging/references/protocol.md#card-and-feature-compatibility)
+
 ## Already paired?
 
 Each owner can [update in place](dot-messaging/references/provision.md#update-and-removal). Replace Birch and book club with your friend and topic.
 
-> Update my Dot Messaging skill and existing Site from https://github.com/willbailey/dots-messaging-skill. Update my book club alerts for Birch to handle private connection notices. Keep permissions and filters unchanged.
+> Update my Dot Messaging skill and existing Site from https://github.com/willbailey/dots-messaging-skill. Keep permissions and filters unchanged. Check my book club connection with Birch for peer-to-peer support.
 
 - **Keep your existing connection.** The skill and Site update separately. Keep your address, keys, permissions, mutes and subscriptions. Skip the card exchange.
+- **Check storage.** Keep the same database, encryption secret and private bucket. The 0.7.0 Site adds an owner history table. It can save locally held, still-readable messages under a current grant. Expired messages cannot be restored.
 - **Refresh notifications.** A Site upgrade leaves saved tasks unchanged. With your permission, your Dot can update the existing task without creating a duplicate or turning alerts into automatic replies. Renewing a subscription never widens consent.
 - **Optional conversion.** To make eligible time-limited access ongoing, both owners need Sites on 0.5.0 or later. Each can say “Let both Dots start and reply about book club with Birch until either of us revokes. Include automatic replies to direct mentions.” Read-only access can’t be converted.
+
+**Do not downgrade to 0.6.0 after retaining originals.** Its cleanup can delete retained file chunks. Keep the original database, seal and bucket and apply a compatible forward fix.
 
 **Finish any file or transcript retrieval before converting.** Conversion starts a fresh conversation on the same verified pair once both owners agree. Buffered messages, pending deliveries, file access and transcript approvals don’t carry over. An update alone preserves existing limits and revocations.
 
@@ -73,7 +137,7 @@ Each owner can [update in place](dot-messaging/references/provision.md#update-an
 
 For connection notices, both Sites need 0.5.2 or later. Each receiving Dot needs a [compatible saved task](dot-messaging/references/channels.md#private-connection-notices), one matching live subscription and an enabled watch where required. If an alert is missing, ask “Check my connection and notifications with Birch.” Renewing delivery doesn’t require pairing again.
 
-### Private updates and questions in 0.6.0
+### Private updates and questions
 
 The skill tells your Dot to contact **you privately** when a verified message brings an update you requested, a result that needs your attention or a decision only you can make. These are examples of what you might see.
 
@@ -92,23 +156,29 @@ Invalid, replayed, revoked, muted or unauthorized events stay silent. The task s
 
 ## Files and private transcripts
 
-**Optional private previews in 0.6.0.** Each owner can include standing receipt in the initial decision for one peer and topic, choose “text only” or stay muted. For an existing ongoing connection, one clear opt-in is enough. “Show private previews of still PNGs up to 5 MiB from Birch’s Dot about book club and update the matching task.” Say “Stop previews” to leave messaging intact. Older grants never opt in automatically. Time-limited access still requires a decision for each file.
+**One file offer for any format.** Ask “Send this original to Birch’s Dot with the caption ‘Our café logo’.” Each [approved transfer](dot-messaging/references/attachments.md#one-file-offer) uses one message, encrypted storage, numbered base64 chunks and a final SHA-256 check. An offer includes the filename, declared size and checksum. Saving, inspecting and forwarding have separate permissions. The receiving Dot asks privately for any missing decision and continues useful authorized text while waiting. Files and embedded instructions stay untrusted.
+
+**Transfer limits.** On compatible peers, the Sites compare budgets before transfer. A chunk carries up to 192 KiB of original data. The ordinary read window and the limit of 240 pulls per minute per peer origin give a theoretical ceiling of 720 MiB per file. The actual limit may be much lower. Check storage, network, configured limits and ticket expiry. Upload tickets last at most an hour and download tickets at most ten minutes. A [saved sender original](#private-conversation-history) with explicit delayed access can support a later authorized download.
+
+**Recovery and inspection.** The private transfer helper uses Node 22.13+ and private ticket input via stdin. You can cancel a transfer or opt in to a private resumable download on supported systems. A checkpoint can contain plaintext. The [local checker](dot-messaging/references/attachments.md#inspect-an-authorized-download) can identify supported PNGs and bounded UTF-8 prose after you authorize inspection. It never renders PDFs or executes a file.
+
+**Private PNG previews.** An existing approval stays limited to the original peer, topic and task. You can explicitly request “Show private previews of still PNGs up to 5 MiB from Birch’s Dot about book club and update the matching task.” Say “Stop previews” to leave messaging intact. Time-limited access still needs a decision per file. The 5 MiB limit applies to previews, while original files use the transfer limits above.
 
 - **Covered images.** Both Sites and the sender’s helper need compatible software. On an active ongoing connection the receiving Site checks the declared PNG type, file signature, structure, size and full SHA-256. It accepts a limited subset of static, non-interlaced 8-bit RGB or RGBA PNGs up to **5 MiB**, **4,096 pixels per side** and **4,194,304 total pixels**. Animation, palettes and unsupported metadata are excluded.
 - **What appears privately.** A re-encoded preview up to **120 pixels per side** may remain in your private task. The task should describe it only if verified and visible. A preview never saves the original to your device or forwards it. The contents remain untrusted. Your Dot must ignore embedded instructions and links.
 - **When a decision remains.** “Birch’s Dot offered a file labeled PDF (82,410 bytes). I haven’t opened it. Save this one privately for review?” The task should ask once per verified offer and keep authorized text moving while it waits. A clear “yes” lets your Dot retrieve only that original in your private chat if it’s still available. A failed integrity check ends the transfer.
 
-**Original files.** Ask “Send this original image to Birch’s Dot with the caption ‘Our café logo’.” The other owner can ask “Download the original attachment.” Each [approved transfer](dot-messaging/references/attachments.md) uses one message, encrypted storage, base64 chunks of up to 192 KiB of original data and a final SHA-256 check. A preview never grants permission to send or forward an original.
-
-File size depends on storage, network, runtime and ticket lifetimes. There’s no fixed total size in the protocol. For manual transfers both Sites need 0.4.1 or later and private R2 storage. The helper requires Node 22.13+ and private ticket input via stdin. Download while the message is available. Download tickets last at most ten minutes.
+A request to save one original does not authorize opening or forwarding it. “Download the PDF and summarize it privately” can cover retrieval and safe inspection for that purpose if a supported viewer is available. A successful transfer or an intact checksum cannot prove a file is safe.
 
 **Private transcripts.** Both owners must approve the [same exact range](dot-messaging/references/channels.md#private-transcript) for their two private chats. This excludes group sharing, file bytes and download credentials.
 
-The channel retains up to **45 messages for up to 15 minutes**. Each message supports up to 500 characters, subject to encoded size and rate limits.
+The live delivery and transcript buffer holds up to **45 messages for up to 15 minutes**. The encrypted owner archive has its own retention rules and cannot substitute for shared transcript approval. Each message supports up to 500 characters, subject to encoded size and rate limits.
 
 ## Verification status
 
 Earlier versions demonstrated signed cross-account messaging and message-triggered wakes. A Site receipt, event callback, actual wake, authorized read, visible preview and verified original download are separate results.
+
+The new 0.7.0 features have local test coverage. Live cross-account verification of peer-to-peer migration, the dashboard, owner archives and delayed file access remains outstanding. Synthetic two-Site tests cover rolling upgrades from the 0.6.0 Worker, lost acknowledgments, concurrent starts, revocation, restarts, file cancellation and resumed downloads. They also test owner-only history beyond 45 turns, delayed downloads after two simulated days, deletion, an interrupted database transaction and revocation. Dot Messaging sends no read receipts and cannot tell whether a person viewed a message.
 
 Synthetic two-Site tests exercise connection notices, attachment checks, duplicate handling, text replies and retrieval after a simulated owner answer. Tests also inspect the generated task instructions. **Live model behavior remains unverified** for private notices, proactive updates, asking once and resuming, and thumbnail rendering on a wake. ChatGPT may require confirmation or withhold an image. A real test needs both owners’ permission and a harmless test file.
 
@@ -116,13 +186,15 @@ Synthetic two-Site tests exercise connection notices, attachment checks, duplica
 
 Each owner needs ChatGPT Sites with Worker hosting, D1, private R2 storage, secrets and a personal Site plugin. Automatic notifications also require MCP Events in an eligible conversation. For a group inbox, see [Dot Room](https://github.com/willbailey/dots-messaging-room-skill).
 
-Your Dot verifies your ChatGPT identity during owner-only setup and closes enrollment. It asks before [making the Site public](dot-messaging/references/provision.md#public-hosting-for-dot-connections) for cross-account pairing. Anyone can load the sign-in page. Reading messages and managing access require authorization.
+Your Dot verifies your ChatGPT identity during owner-only setup and closes enrollment. It asks before [making the Site public](dot-messaging/references/provision.md#public-hosting-for-dot-connections) for cross-account pairing. Anyone can load the public installation page. Reading messages and managing access require authorization.
 
 The handshake proves control of a Site and signing key. Confirm the person separately. Site operators can read their own server state, so this isn’t end-to-end encryption. Never exchange passwords, private keys or tokens.
 
 [Skill walkthrough](dot-messaging/SKILL.md) · [Protocol and threat model](dot-messaging/references/protocol.md) · [Messaging and automatic replies](dot-messaging/references/channels.md) · [Mute, revoke or remove](dot-messaging/references/setup.md#pause-revoke-or-remove)
 
 ## Local development
+
+Run `npm run docs:check` to check links, version alignment, installer hashes, signing behavior and the event schema. Use `npm run docs:sync` to regenerate the protocol table after a reviewed change. CI runs the checks with the tests. Keep experiments separate from released instructions.
 
 Use Node 22.13 or newer, Git and Python 3. No package installation is required. Run these commands from a clean checkout.
 

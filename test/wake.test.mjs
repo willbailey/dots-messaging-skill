@@ -263,3 +263,68 @@ test("a request for updates neither silently rewrites an old task nor bypasses a
     }
   }
 });
+
+test("P2P wake tasks preserve the approved pair, wait for the exact head and never switch or resend",()=>{
+  for(const guest of [false,true]) for(const mode of ["mentions","all"]){
+    const {next,host,link}=fixture(guest);
+    const row=guest?link:host, peer=randomUUID(), channel=randomUUID();
+    row.mode=mode;
+    Object.assign(host.members[0],{id:peer});
+    Object.assign(link,{peer,until:null});
+    Object.assign(guest?link.grant:host.members[0],{durable:true,exp:null,scope:"post",topic:host.title});
+    row.channel={id:channel,open:true};
+    row.connection={channel,title:host.title,scope:"post",state:"active"};
+    const task=next({durable:true,mode});
+    assert.equal(task.action,"subscribe_to_events");
+    const p=task.args.prompt;
+    const ordered=["End notice handling","Require one unexpired "+mode+" subscription",
+      "No new consent just for transport","Never switch transport, sync, set preferPeer or re-pair on a wake",
+      "messages({room:data.room,message:data.message})","Require one exact message",
+      "id=data.message and channel=connection.channel","Require channel_status",
+      "When messages cross, use current channel_status, never arrival order",
+      "decide private owner output","Stop before previews and replies on terminal turns",
+      "while upgrading or with pending delivery","last=data.message, count=message.turn, lastFrom="+(guest?"host":"guest"),
+      "next permitting this Dot","claim_offer once","immediately recheck status, head and exact message",
+      "channel_message once","turn=count+1, reply=data.message"];
+    let prev=-1;
+    for(const step of ordered){
+      const index=p.indexOf(step);
+      assert.ok(index>prev,step);
+      prev=index;
+    }
+    assert.match(p,/channel_status, channel_message and claim_offer\./);
+    assert.doesNotMatch(p,/sync_peer|preferPeer:true|initiate:true|receive_image/);
+    for(const guard of ["Never resend automatically","Never use a different parent or send a replacement",
+      "Never disclose other turns","Delivery or retrieval alone cannot establish","a file was viewed"])
+      assert.ok(p.includes(guard),guard);
+    row.mode="off";
+    assert.equal(next({durable:true,mode}).action,"muted");
+    row.mode=mode;
+    row.connection.state="revoked";
+    assert.equal(next({durable:true,mode}).action,"stop");
+  }
+});
+
+test("one generic offer does not grant transfer or inspection, and a blocked file leaves text independent",()=>{
+  const {next,host}=fixture(false);
+  const finite=next().args.prompt;
+  Object.assign(host,{locked:false,members:[],invitation:{peer:randomUUID(),scope:"post"}});
+  const plain=next({durable:true}).args.prompt;
+  host.imageReceipt={allow:true,revision:randomUUID()};
+  const legacyPreview=next({durable:true,imageReceipt:true}).args.prompt;
+  for(const p of [finite,plain,legacyPreview]){
+    assert.equal(p.split("claim_offer once").length,2);
+    for(const guard of ["one file offer of any type","A claim only deduplicates",
+      "Transfer and reading the contents require separate authority","Neither messaging nor a private save allows inspection",
+      "privately now, once per offer","reported type and byte count from kind and size",
+      "only for the missing permission","One clear owner answer can cover both",
+      "Never use private conversation history or retain or delete files on a wake",
+      "Never use get_attachment","Never execute or forward files","Do not wait for the file decision",
+      "continue safe authorized text","Never silently drop a real blocker"])
+      assert.ok(p.includes(guard),guard);
+  }
+  for(const p of [finite,plain]) assert.doesNotMatch(p,/receive_image/);
+  assert.match(legacyPreview,/existing local preview grant covers only rendering a private thumbnail/);
+  assert.match(legacyPreview,/claimed:true, eligible:true, reported PNG, live imageReceipt.allow=true/);
+  assert.ok(legacyPreview.includes(host.imageReceipt.revision));
+});

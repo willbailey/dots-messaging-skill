@@ -1,7 +1,7 @@
 {
   "name": "dot-messaging",
   "private": true,
-  "version": "0.6.0",
+  "version": "0.7.0",
   "type": "module",
   "engines": {
     "node": ">=22.13"
@@ -9,6 +9,8 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "package": "node scripts/package.mjs",
-    "bootstrap": "node dot-messaging/scripts/bootstrap.mjs"
+    "bootstrap": "node dot-messaging/scripts/bootstrap.mjs",
+    "docs:check": "node scripts/check-docs.mjs",
+    "docs:sync": "node scripts/check-docs.mjs --write"
   }
 }

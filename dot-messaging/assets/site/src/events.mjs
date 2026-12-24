@@ -1,3 +1,4 @@
+import {canPeerWake} from "./peers.mjs";
 import {
   check,
   uid,
@@ -211,11 +212,14 @@ export async function subscription(ctx, p, owner, remove = false) {
 export function dispatcher(ctx, network) {
   const { db, clock } = ctx;
   async function attempt(job) {
-    if (job.remote) {
+    if (job.peerEpoch) {
+      const grant=await network.peer("check",job);
+      if (!grant.eligible || grant.mention!==job.mention) return 403;
+    } else if (job.remote) {
       const grant = await network.remote(job.room, "check", job);
       if (!grant.eligible || grant.mention !== job.mention) return 403;
     }
-    if (!job.remote && !job.peer && job.channel) {
+    if (!job.remote && !job.peer && !job.peerEpoch && job.channel) {
       const {s}=await db.read();
       const r=getRoom(s,job.room);
       if (r.connection?.state==="active") {
@@ -242,9 +246,12 @@ export function dispatcher(ctx, network) {
       return out.received === msg.id ? 200 : 403;
     }
     const sub = s.subs.find((x) => x.id === job.sub && x.exp > now);
-    if (!sub) return 403;
+    if (!sub || sub.room!==job.room || !["all","mentions"].includes(sub.mode)) return 403;
     canWatch(s, job.room, now);
-    if (job.control) {
+    if (job.peerEpoch) {
+      const row=[...s.rooms,...s.links].find(x=>x.id===job.room);
+      if (job.control || !canPeerWake(s,row,job,now)) return 403;
+    } else if (job.control) {
       const row=[...s.rooms,...s.links].find(x=>x.id===job.room);
       if (currentNotice(s,row,now)?.id!==job.message || row.noticeGuard.claimed) return 403;
     } else if (!job.remote) {

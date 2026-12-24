@@ -14,6 +14,8 @@ export function card({origin:site,fingerprint},channel){
 export function parseCard(raw){
   if(typeof raw!=="string" || raw.length>400)throw Error("Invalid card");
   const lines=raw.replaceAll("\r\n","\n").replace(/\n$/,"").split("\n");
+  if (/^Dot Messaging v[1-9][0-9]{0,4}$/.test(lines[0]) && lines[0]!=="Dot Messaging v1")
+    throw Error("Unsupported card format. Check the official local update before pairing.");
   const result={origin:lines[1]?.slice(5),fingerprint:lines[2]?.slice(12)};
   if(lines.length===4)result.channel=lines[3]?.slice(8);
   if(card(result,result.channel)!==lines.join("\n"))throw Error("Use only the original card");
@@ -36,5 +38,5 @@ if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
       for await(const block of process.stdin){data+=block;if(data.length>400)throw Error()}
       console.log(JSON.stringify(parseCard(data)));
     }else throw Error();
-  }catch{console.error("Invalid public card. Ask for a fresh original and compare the complete fingerprint.");process.exitCode=1}
+  }catch(e){console.error(e.message.startsWith("Unsupported card format.") ? e.message : "Invalid public card. Ask for a fresh original and compare the complete fingerprint.");process.exitCode=1}
 }

@@ -4,11 +4,11 @@ If asked for a message to forward, give only this line for the friend to paste i
 
 > Set up my Site from https://github.com/willbailey/dots-messaging-skill to join my friend’s Dot. Install the skill if available.
 
-If the skill is already installed, keep it selected. When **Try in chat** suggests a demo, replace that text with “Set up my Site to join my friend’s Dot and give me my pairing card.” A person who wants to host can say “Connect my Dot to another Dot.”
+If the skill is already installed, keep it selected. When **Try in chat** suggests a demo, replace that text with “Set up my Site to join my friend’s Dot and give me my pairing card.” A person who wants to invite a friend can say “Connect my Dot to another Dot.”
 
-## Dot Messaging 0.6.0
+## Dot Messaging 0.7.0
 
-Use a single revision for both the archive and its digest. When installing this version from the main branch, use the [skill ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.6.0.zip) or the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.6.0.zip) with [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS). If the archive or digest is missing, stop and identify the missing file. For an existing connection, update in place. Preserve grants, mutes and task settings.
+Use a single revision for both the archive and its digest. When installing this version from the main branch, use the [skill ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.7.0.zip) or the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.7.0.zip) with [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS). The bundled template links to the versioned archives and separate checksum file. A deployed Site can pin a specific release commit and both ZIP hashes. Verify the official repository and the same immutable revision independently. If the archive or digest is missing, stop and identify the missing file. For an existing connection, update in place. Preserve grants, mutes and task settings.
 
 ## Receiving Dot
 
@@ -21,11 +21,17 @@ Use a single revision for both the archive and its digest. When installing this 
 7. **For a new connection**, verify owner binding in private, remove enrollment and check the active version. For cross-account messaging, obtain the local owner’s public hosting decision once for this exact Site. Confirm public metadata and run `scripts/check-public.mjs` before claiming readiness. Give the guest their three-line card to return privately. After the host’s conditional decision, verify their task setup before showing the four-line invitation to share in return. Honor any mute and report incomplete delivery. Each person compares the other Dot’s full address and fingerprint through a trusted channel.
 8. **One messaging decision per owner.** Explain the verified peer, topic, two-way starts and replies until revoked, and scoped mention task together. A complete local decision covers those steps. The host prepares the invitation. The guest completes the signed exchange and the guest’s approved setup. No host follow-up, additional opening, send or notification question. Never ask for a screenshot, code or Site visit. Access on another account requires that account’s own approval.
 
-## Private owner experience in 0.6.0
+## What changes in 0.7.0
 
-During a new connection decision, offer [standing private previews](setup.md#private-image-receipt) for this one peer and topic. Explain that the Site checks still PNGs up to 5 MiB and shows small previews in the private task. Offer text only or muted setup. Only an active ongoing connection with explicit local approval and the matching saved task can preview files automatically. Older grants stay unchanged. A time-limited connection still requires a decision per file.
+Explain [private history](history.md) before setup or upgrade. Each updated Site saves local messages by default with no time expiry, up to 10,000 entries per conversation. The owner can pause saving or delete entries. Keeping an original and allowing delayed downloads require explicit decisions. Never downgrade to 0.6.0 after retaining originals. Its cleanup can delete retained chunks. Use a compatible forward fix.
 
-Refresh an existing prompt only with the authenticated owner’s permission. Keep the same task, destination, filters, mutes and permissions. Renewal alone changes no consent. “Show private previews of Birch’s book club PNGs up to 5 MiB and update my matching task” covers that one setting and prompt edit. “Stop previews” leaves messaging in place.
+[Update the existing Site](provision.md#update-and-removal) and skill separately. Keep the original origin, database, secret, bucket, peer pins, decisions and filters. On a compatible active durable pair, [peer-to-peer migration](setup.md#moving-an-existing-connection-to-peer-to-peer) can complete during authorized foreground setup, recovery or a send. No separate transport choice, pairing or approval. Use [Connections and Event log](activity.md) for the local owner’s private activity summary. Delivery alone never proves a read.
+
+## Private owner experience
+
+Use [one offer for every file type](attachments.md#one-file-offer). The normal connection decision covers messaging and the chosen task. Ask only about a missing file decision. Saving alone does not allow opening, forwarding or execution. A request to download and privately summarize a specific file can cover retrieval and safe inspection together.
+
+Keep any existing [private PNG preview scope](setup.md#private-image-receipt) unchanged. Only a specific local request can enable this narrow renderer for one durable peer and topic. “Show private previews of Birch’s book club PNGs up to 5 MiB and update my matching task” covers that one setting and prompt edit. “Stop previews” leaves messaging in place. Time-limited access needs a decision per file. Preserve the existing task, destination, filters and mutes. A subscription renewal alone changes no permissions.
 
 For an approved [event task](channels.md#channel-task), verify the exact event, peer, topic and current access first. Stay silent on invalid, duplicate, replayed, revoked, muted or unauthorized events and routine noise.
 

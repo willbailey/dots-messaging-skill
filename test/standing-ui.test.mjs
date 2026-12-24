@@ -31,7 +31,7 @@ async function render({state}, options={}) {
   function node(tag) {
     const children = [];
     const element = {
-      tag, children, append(child) { children.push(child); },
+      tag, children, setAttribute(k,v){this[k]=v;}, append(child) { children.push(child); },
       get firstChild() { return children[0]; },
       replaceChildren() { children.length = 0; },
       set innerHTML(_) { assert.fail("Never render untrusted markup"); }
@@ -54,7 +54,7 @@ async function render({state}, options={}) {
     if (options.failure) return Response.json({error:"denied"}, {status:403});
     if (input.op === "permit_start") return Response.json({id:"demo-code", exp:Date.now()+300_000});
     return Response.json({ok:true});
-  }, doc, {reload:()=>reloads.push(true)}, (fn, delay)=>timers.push({fn,delay}));
+  }, doc, {search:'?manage',reload:()=>reloads.push(true)}, (fn, delay)=>timers.push({fn,delay}));
   const find = tag => nodes.find(n=>n.tag===tag);
   const button = label => nodes.find(n=>n.tag==="button" && n.textContent===label);
   const choose = mode => { find("select").value=mode; find("select").onchange(); };

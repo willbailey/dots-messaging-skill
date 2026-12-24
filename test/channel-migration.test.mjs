@@ -1,4 +1,5 @@
 import test from "node:test";
+import {localBinding,migrateHistory} from "../dot-messaging/assets/site/scripts/local-db.mjs";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash, createHmac, randomBytes, randomUUID as uuid } from "node:crypto";
@@ -62,7 +63,9 @@ async function pair(t) {
     const origin = "https://direct." + label + ".chatgpt.site";
     const env = {
       ROOM_ORIGIN: origin, ROOM_SEAL: randomBytes(32).toString("base64"),
-      ROOM_SETUP: "private-enroll", DB: database(),
+      // Bootstrap from the published schema. Simulate the current D1 API
+      // (including batch and all) on that same connection for both Workers.
+      ROOM_SETUP: "private-enroll", DB: localBinding(database().sql),
     };
     t.after(() => env.DB.sql.close());
     let worker = old;
@@ -84,7 +87,10 @@ async function pair(t) {
     return {
       origin, fingerprint, tool, rpc,
       status: () => tool("room_status"),
-      switchTo: version => { worker = version; },
+      switchTo: version => {
+        if (version===upgraded) migrateHistory(env.DB.sql);
+        worker = version;
+      },
       sealed: () => env.DB.sql.prepare("SELECT revision, sealed FROM room_state WHERE id=1").get(),
       async subscribe(room) {
         const key = randomBytes(32);

@@ -14,7 +14,9 @@ let bundle = "";
 // No third-party dependencies. CI also exercises the exact combined Worker.
 for (const file of [
   "security",
+  "history",
   "store",
+  "support",
   "rooms",
   "files",
   "png",
@@ -22,8 +24,13 @@ for (const file of [
   "notices",
   "connections",
   "channels",
+  "transition",
+  "peers",
   "relay",
   "events",
+  "activity",
+  "discovery",
+  "dashboard",
   "ui",
   "worker",
 ]) {

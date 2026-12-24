@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash,createHmac,randomUUID as uuid,randomBytes} from "node:crypto";
 import {card,parseCard,matchCard} from "../dot-messaging/scripts/pair.mjs";
-import {database} from "../dot-messaging/assets/site/scripts/local-db.mjs";
+import {database,migrateHistory} from "../dot-messaging/assets/site/scripts/local-db.mjs";
 import {application} from "../dot-messaging/assets/site/src/worker.mjs";
 const home="https://direct.synthetic.chatgpt.site";
 const fp="a".repeat(64);
@@ -52,8 +52,15 @@ async function demo(directOnly=true, initial=application){
  };
  async function service(label){
   const origin="https://direct."+label+".chatgpt.site",owner=label+"-owner";
-  const server={origin,owner,env:{ROOM_ORIGIN:origin,ROOM_SEAL:randomBytes(32).toString("base64"),DB:database(),ROOM_SETUP:"private-enroll"}};
-  server.restart=(factory=initial)=>{server.app=factory({directOnly,send,clock:()=>w.time,sleep:async ms=>{w.time+=ms}})};
+  let legacy=initial!==application;
+  const server={origin,owner,env:{ROOM_ORIGIN:origin,ROOM_SEAL:randomBytes(32).toString("base64"),DB:database({legacy}),ROOM_SETUP:"private-enroll"}};
+  server.restart=(factory=initial)=>{
+    if (legacy && factory!==initial) {
+      migrateHistory(server.env.DB.sql);
+      legacy=false;
+    }
+    server.app=factory({directOnly,send,clock:()=>w.time,sleep:async ms=>{w.time+=ms}});
+  };
   server.restart();
   server.req=(path,obj,user=owner)=>{
     const headers={"Content-Type":"application/json"};
@@ -2563,4 +2570,312 @@ test("a requested terminal result remains readable to its owner without permitti
   await assert.rejects(w.a.tool("messages",result,w.b.owner));
   await assert.rejects(w.a.tool("post_message",{room:w.room,reply:id,mention:w.peer,text:"Thanks",clientId:uuid()}));
   assert.equal(w.events.length,2);
+});
+
+// Exercise the migrated channel with actual signed file pulls. All Sites,
+// files, owners and webhook endpoints are synthetic and in memory.
+async function filePeers(){
+  const p=await durablePair();
+  p.channel=await p.activate();
+  for(const side of [p.host,p.guest]) side.server.env.BUCKET=fileBucket();
+  const r=await p.guest.call("sync_peer",{preferPeer:true});
+  assert.equal(r.transport,"p2p");
+  return p;
+}
+test("P2P generic file limits, cancellation, refusal and continued chat need no new grant",async()=>{
+  const {host,guest,channel,w}=await filePeers();
+  guest.server.env.ROOM_FILE_MAX_BYTES="5242881";
+  const bytes=randomBytes(5242881);
+  const spec={...manifest(bytes,"untrusted.pdf"),channel,mime:"application/pdf"};
+  const limits=await host.call("attachment_limits",{channel});
+  assert.equal(limits.maxBytes,bytes.length);
+  assert.equal(limits.negotiated,true);
+  assert.equal(limits.chunkBytes,fileSize);
+  await assert.rejects(host.call("begin_attachment",{...spec,size:bytes.length+1}));
+  const upload=await host.call("begin_attachment",spec);
+  for(let i=0;i<Math.ceil(bytes.length/fileSize);i++)
+    await successfulChunk(host,upload,i,bytes.subarray(i*fileSize,(i+1)*fileSize));
+  const args=host.post(channel,1,null,{attachment:upload.attachment});
+  const {id}=await host.send(args);
+  assert.equal((await host.send(args)).id,id);
+  assert.deepEqual(w.events.map(e=>e.data),[{room:guest.room,message:id}]);
+  const ref={channel,message:id};
+  const ask=await guest.call("claim_offer",ref);
+  assert.equal(ask.eligible,false);
+  assert.ok(ask.question.includes("PDF"));
+  assert.deepEqual(await guest.call("claim_offer",ref),{claimed:false});
+  assert.equal(pullCount(w),0);
+  const text=await guest.send(guest.post(channel,2,id));
+  assert.equal((await host.head()).last,text.id);
+  const ticket=await guest.call("get_attachment",ref);
+  assert.equal(ticket.mime,"application/pdf");
+  const {attachment}=ticket;
+  await assert.rejects(guest.server.tool("cancel_attachment",{room:guest.room,channel,attachment},host.server.owner));
+  await assert.rejects(guest.call("cancel_attachment",{channel:uuid(),attachment}));
+  const result=createHash("sha256");
+  for(let i=0;i<Math.ceil(bytes.length/fileSize);i++){
+    if(i===3) guest.server.restart();
+    const piece=await successfulChunk(guest,ticket,i);
+    result.update(Buffer.from(piece.data,"base64"));
+  }
+  assert.equal(result.digest("hex"),spec.sha256);
+  assert.equal(w.events.length,2);
+  await guest.call("cancel_attachment",{channel,attachment});
+  await deniedChunk(guest,fileBody(ticket,0));
+  const newTicket=await guest.call("get_attachment",ref);
+  await successfulChunk(guest,newTicket,0);
+  for(let i=0;i<2;i++) await host.call("cancel_attachment",{channel,attachment});
+  await deniedChunk(guest,fileBody(newTicket,1));
+  assert.equal((await guest.head()).open,true);
+  assert.equal(w.events.length,2);
+});
+
+test("P2P carries previous private rendering decisions both ways without enabling new permissions",async()=>{
+  for(const name of ["guest","host"]){
+    const p=await durablePair();
+    const recipient=p[name],sender=p[name==="host"?"guest":"host"];
+    const channel=await p.activate();
+    for(const side of [recipient,sender]) side.server.env.BUCKET=fileBucket();
+    const {revision}=await optIn(recipient);
+    assert.equal((await recipient.call("sync_peer",{preferPeer:true})).transport,"p2p");
+    assert.equal((await recipient.record()).imageReceipt.revision,revision);
+    assert.equal((await sender.record()).imageReceipt,undefined);
+    const id=await sendImage(sender,channel,testPng());
+    const ref={room:recipient.room,channel,message:id};
+    const approved=await recipient.call("claim_offer",ref);
+    assert.equal(approved.eligible,true);
+    assert.ok(await receivePreview(recipient,ref,revision));
+    assert.equal(await receivePreview(recipient,ref,revision),null);
+    const pull=await recipient.call("get_attachment",ref);
+    await successfulChunk(recipient,pull,0);
+    await sender.revoke();
+    await deniedChunk(recipient,fileBody(pull,0));
+    await assert.rejects(recipient.call("get_attachment",ref));
+  }
+});
+
+test("P2P claimed file type never authorizes execution, changed bytes or another offer",async()=>{
+  const {host,guest,channel,w}=await filePeers();
+  const {revision}=await optIn(host);
+  const bytes=Buffer.from("This is synthetic text with a misleading label");
+  const message=await sendImage(guest,channel,bytes.length<60?Buffer.concat([bytes,bytes]):bytes);
+  const ref={room:host.room,channel,message};
+  const claim=await host.call("claim_offer",ref);
+  assert.equal(claim.eligible,true);
+  assert.equal(await receivePreview(host,ref,revision),null);
+  const ticket=await host.call("get_attachment",ref);
+  const storage=guest.server.env.BUCKET.data;
+  const key=storage.keys().next().value;
+  storage.get(key)[0]^=1;
+  assert.ok(!(await fileRequest(host,fileBody(ticket,0))).ok);
+  const {id}=await host.send(host.post(channel,2,message));
+  assert.equal((await guest.head()).last,id);
+  assert.equal(w.events.length,2);
+});
+
+// Owner history and retained originals use the public MCP entry point here.
+// All Site users, enrollments, objects and callback routes are synthetic.
+async function historyFile({role="host",keep=false,legacy=false}={}) {
+  const p=await durablePair(), channel=await p.activate();
+  const sender=p[role], recipient=p[role==="host"?"guest":"host"];
+  for (const side of [sender,recipient]) side.server.env.BUCKET=fileBucket();
+  if (!legacy) assert.equal((await sender.call("sync_peer",{preferPeer:true})).transport,"p2p");
+  const bytes=randomBytes(fileSize+35), meta=manifest(bytes,"private-synthetic.bin");
+  const up=await sender.call("begin_attachment",{...meta,channel});
+  await successfulChunk(sender,up,0,bytes.subarray(0,fileSize));
+  await successfulChunk(sender,up,1,bytes.subarray(fileSize));
+  const attachment=up.attachment;
+  const {id:message}=await sender.send(sender.post(channel,1,null,{attachment}));
+  const args={channel,message,attachment,sha256:meta.sha256};
+  const get=()=>recipient.call("get_attachment",{channel,message});
+  const sent=await sender.call("conversation_history");
+  assert.ok(sent.items.some(i=>i.message===message&&i.attachment?.sha256===meta.sha256));
+  const read=await recipient.call("messages",{message});
+  const [item]=read.untrusted??read.untrustedPeerData.untrusted;
+  assert.equal(item.attachment.attachment,attachment);
+  assert.equal(pullCount(p.w),0);
+  const retain=()=>sender.call("retain_original",{...args,allow:true});
+  if (keep) assert.equal((await retain()).retained,true);
+  return {...p,sender,recipient,channel,bytes,meta,args,get,retain};
+}
+
+test("history keeps an attachment manifest, never the file or its expired ticket by default",async()=>{
+  const {w,sender,recipient,args,get,retain}=await historyFile();
+  const first=await get();
+  w.time+=16*60000;
+  w.a.restart();w.b.restart();
+  for (const side of [sender,recipient]) {
+    const history=await side.call("conversation_history");
+    assert.equal(history.items[0].attachment.sha256,args.sha256);
+    assert.equal(history.items[0].attachment.attachment,args.attachment);
+    assert.ok(!JSON.stringify(history).includes(first.token));
+    assert.deepEqual((await side.call("retained_originals")).items,[]);
+    await assert.rejects(side.call("messages",{message:args.message}));
+    await assert.rejects(side.call("get_original",args));
+  }
+  await deniedChunk(recipient,fileBody(first,0));
+  await assert.rejects(get());
+  await assert.rejects(retain());
+  assert.equal(pullCount(w),0);
+  assert.equal(w.events.length,1);
+});
+
+test("delayed originals require exact prior retention, a new ticket and current signed authority in either direction",async()=>{
+  for (const role of ["host","guest"]) {
+    const {w,sender,recipient,bytes,args,get,retain}=await historyFile({role,keep:true});
+    const first=await get();
+    assert.equal((await retain()).retained,true);
+    await assert.rejects(recipient.call("retain_original",args));
+    await assert.rejects(sender.call("retain_original",{...args,sha256:"0".repeat(64)}));
+    await assert.rejects(sender.call("delete_original",{...args,channel:uuid()}));
+    await assert.rejects(sender.server.tool("get_original",{room:sender.room,...args},recipient.server.owner));
+    await assert.rejects(sender.server.tool("retained_originals",{room:sender.room},recipient.server.owner));
+    w.time+=2*86400000;
+    w.a.restart();w.b.restart();
+    await deniedChunk(recipient,fileBody(first,0));
+    const second=await get();
+    assert.notEqual(second.token,first.token);
+    assert.equal(second.sha256,args.sha256);
+    assert.ok(second.expiresAt<=w.time+600000);
+    assert.equal(pullCount(w),0);
+    const one=await successfulChunk(recipient,second,0);
+    w.time+=600001;
+    await deniedChunk(recipient,fileBody(second,1));
+    const third=await get();
+    assert.notEqual(third.token,second.token);
+    const two=await successfulChunk(recipient,third,1);
+    assert.deepEqual(Buffer.concat([one,two].map(p=>Buffer.from(p.data,"base64"))),bytes);
+    const probes=w.packets.filter(p=>JSON.parse(p.body).kind==="file.probe");
+    assert.ok(probes.length>=2);
+    assert.equal((await sender.server.req("/room/v1",probes[0],null)).status,403);
+    const probe=probes.at(-1);
+    assert.equal((await sender.server.req("/room/v1",probe,null)).status,409);
+    assert.equal(w.events.length,1);
+    await sender.call("delete_history",{message:args.message});
+    assert.deepEqual((await sender.call("conversation_history")).items,[]);
+    const list=await sender.call("retained_originals");
+    assert.equal(list.items.length,1);
+    assert.deepEqual(Object.keys(list.items[0]).sort(),["room","channel","message","attachment","name","size","sha256","delayed"].sort());
+    const mine=await sender.call("get_original",args);
+    await successfulChunk(sender,mine,0);
+    assert.equal((await sender.call("delete_original",args)).deleted,true);
+    await deniedChunk(sender,fileBody(mine,1));
+    await deniedChunk(recipient,fileBody(third,0));
+    await assert.rejects(get());
+    await assert.rejects(sender.call("get_original",args));
+    assert.equal((await recipient.call("conversation_history")).items.length,1);
+    assert.equal(w.events.length,1);
+  }
+});
+
+test("revocation blocks delayed retrieval and active pulls but leaves both local histories and the owner's retained original",async()=>{
+  for(const role of ["host","guest"]){
+    const {w,sender,recipient,args,get}=await historyFile({role,keep:true});
+    w.time+=3600000;
+    const ticket=await get();
+    await successfulChunk(recipient,ticket,0);
+    await (role==="host"?sender:recipient).revoke();
+    w.a.restart();w.b.restart();
+    await deniedChunk(recipient,fileBody(ticket,1));
+    await assert.rejects(get());
+    const before=w.packets.length;
+    for(const side of [sender,recipient])
+      assert.equal((await side.call("conversation_history")).items[0].attachment.sha256,args.sha256);
+    const mine=await sender.call("get_original",args);
+    await successfulChunk(sender,mine,0);
+    assert.equal(w.packets.length,before);
+    await sender.call("delete_original",args);
+    await deniedChunk(sender,fileBody(mine,1));
+    await assert.rejects(get());
+  }
+});
+
+test("an explicitly retained legacy offer survives in-place migration without a new grant or peer history request",async()=>{
+  for(const role of ["host","guest"]){
+    const {w,sender,recipient,args,get}=await historyFile({role,keep:true,legacy:true});
+    w.time+=86400000;
+    assert.equal((await recipient.call("sync_peer",{preferPeer:true})).transport,"p2p");
+    const ticket=await get();
+    await successfulChunk(recipient,ticket,0);
+    await recipient.call("delete_history",{message:args.message});
+    await deniedChunk(recipient,fileBody(ticket,1));
+    await assert.rejects(get());
+    assert.equal((await sender.call("conversation_history")).items.length,1);
+    await sender.call("cancel_attachment",{channel:args.channel,attachment:args.attachment});
+    await deniedChunk(recipient,fileBody(ticket,1));
+    await successfulChunk(sender,await sender.call("get_original",args),1);
+  }
+});
+
+test("owner-only original retention is local, opt-in, and independent of the archive and delayed sharing",async()=>{
+  const {w,sender,recipient,args,get,retain}=await historyFile();
+  const {sweepFiles}=await import("../dot-messaging/assets/site/src/files.mjs");
+  const {storage}=await import("../dot-messaging/assets/site/src/store.mjs");
+  const {env}=sender.server, db=storage(env,true), bucket=env.BUCKET;
+  const traffic=w.packets.length;
+  const response=await sender.call("retain_original",args);
+  assert.deepEqual(response,{retained:true,delayed:false});
+  assert.equal(w.packets.length,traffic);
+  const index=await sender.call("retained_originals");
+  assert.equal(index.items[0].delayed,false);
+  assert.equal((await recipient.call("retained_originals")).items.length,0);
+  w.time+=86400000;
+  await sweepFiles(bucket,w.time,db);
+  assert.equal(bucket.data.size,2);
+  await assert.rejects(get());
+  await assert.rejects(retain());
+  await successfulChunk(sender,await sender.call("get_original",args),0);
+  await sender.call("delete_original",args);
+  await sweepFiles(bucket,w.time,db);
+  assert.equal(bucket.data.size,0);
+  assert.equal((await sender.call("conversation_history")).items.length,1);
+});
+
+test("delayed peer retrieval works after 45 turns even before the clock window ends",async()=>{
+  const {w,sender,recipient,channel,args,get,retain}=await historyFile({keep:true});
+  let last=args.message;
+  for (let turn=2;turn<=48;turn++) {
+    if (turn%8===2) w.time+=61000;
+    const {id}=await sender.send(sender.post(channel,turn,last,{initiate:true}));
+    last=id;
+  }
+  await assert.rejects(recipient.call("messages",{message:args.message}));
+  const early=await get();
+  const probes=w.packets.filter(p=>JSON.parse(p.body).kind==="file.probe");
+  assert.equal(probes.length,1);
+  await successfulChunk(recipient,early,0);
+  await sender.call("cancel_attachment",{channel,attachment:args.attachment});
+  await deniedChunk(recipient,fileBody(early,1));
+  await assert.rejects(get());
+  await assert.rejects(retain());
+  assert.equal((await sender.call("retained_originals")).items[0].delayed,false);
+  await successfulChunk(sender,await sender.call("get_original",args),1);
+});
+
+test("a real 0.6.0 file sender stays compatible with live transfers and never grants a delayed pull",async t=>{
+  const {mkdtemp,readFile,rm}=await import("node:fs/promises");
+  const {execFileSync}=await import("node:child_process");
+  const {join}=await import("node:path");
+  const {tmpdir}=await import("node:os");
+  const {pathToFileURL}=await import("node:url");
+  const zip="downloads/dot-messaging-0.6.0.zip";
+  assert.equal(sum256(await readFile(zip)),"a53bfb581226edcb8ed1750c29da3bf1e68a48ad7ee5116203a5061841671b1a");
+  const dir=await mkdtemp(join(tmpdir(),"old-file-sender-"));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  execFileSync("unzip",["-q",zip,"-d",dir]);
+  const old=await import(pathToFileURL(join(dir,"dot-messaging/assets/site/src/worker.mjs")).href);
+  const {host,guest,activate,w}=await durablePair();
+  const channel=await activate();
+  host.server.env.BUCKET=fileBucket();guest.server.env.BUCKET=fileBucket();
+  host.server.restart(old.application);
+  const message=await sendImage(host,channel,testPng());
+  const args={channel,message};
+  await guest.call("messages",{message});
+  const ticket=await guest.call("get_attachment",args);
+  await successfulChunk(guest,ticket,0);
+  w.time+=3600000;
+  await assert.rejects(guest.call("get_attachment",args));
+  assert.equal((await guest.call("conversation_history")).items[0].message,message);
+  assert.equal(pullCount(w),1);
+  assert.equal(w.events.length,1);
 });

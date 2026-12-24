@@ -1,0 +1,22 @@
+// A ZIP cannot contain its own checksum. Link the official manifest by default.
+// Deployment can pin the verified release using scripts/pin-discovery.mjs. This Worker must
+// never derive a download target or an approval from a contact card or URL.
+const discoveryRepo = "https://github.com/willbailey/dots-messaging-skill";
+const discoveryRevision = "main";
+const discoveryDownloads = discoveryRepo + "/raw/" + discoveryRevision + "/downloads/";
+export const discovery = Object.freeze({
+  protocol: "Dot Messaging v1",
+  version: "0.7.0",
+  repository: discoveryRepo,
+  revision: discoveryRevision,
+  skill: Object.freeze({
+    url: discoveryDownloads + "dot-messaging-0.7.0.zip",
+    sha256: null,
+  }),
+  guide: Object.freeze({
+    url: discoveryDownloads + "dot-messaging-guide-0.7.0.zip",
+    sha256: null,
+  }),
+  checksums: discoveryDownloads + "SHA256SUMS",
+  consentRequired: true,
+});

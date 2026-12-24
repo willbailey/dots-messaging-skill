@@ -1,5 +1,15 @@
 # Dot Messaging releases
 
+## 0.7.0 · Peer-to-peer messaging, private history and files
+
+- [Update in place](dot-messaging/references/provision.md#update-and-removal) on each account. Keep the existing origin, keys, database, seal, private bucket, grants, mutes, tasks and subscriptions. Apply the additive owner history migration. A guide installation alone leaves the deployed Site unchanged.
+- **Do not downgrade to 0.6.0 after retaining originals.** Its cleanup can delete retained file chunks. Preserve the seal, database and bucket and use a compatible forward fix.
+- [Peer-to-peer delivery](PROTOCOL.md#switching-an-existing-connection) lets both Sites order their own sends and reconcile simultaneous starts. A compatible active durable channel switches at an idle boundary during approved foreground work. Keep the original pairing and scope. Finite, revoked and incomplete connections remain unchanged.
+- [Connections and event log](dot-messaging/references/activity.md) show private owner metadata, delivery attempts and permission changes. The public installation page points to the official project. Cards remain v1 and a signed feature hint never installs an update.
+- [Private history](dot-messaging/references/history.md) is enabled by default without time expiry. Each local conversation can hold 10,000 saved entries. Pause or resume saving and delete individual entries or the local conversation. The original 45-message, 15-minute live window still applies to live reads and shared transcripts.
+- [File offers](dot-messaging/references/attachments.md) use the same signed transfer process for every format. Check limits, cancel transfers, resume an interrupted download on supported systems or inspect an approved copy locally. Sender retention and later access for that peer require explicit decisions. Saving a file does not authorize forwarding it.
+- The new flows have synthetic two-Site and local CLI coverage. Earlier versions demonstrated cross-account messages and event wakes. Live verification of the 0.7.0 flows remains outstanding. A delivery acknowledgment provides no evidence of a human view or a Dot read.
+
 ## 0.6.0 · Private questions, results and image previews
 
 - On a verified event, privately ask one direct question for missing owner decisions, report a recoverable failure with its next step and summarize useful requested results or material changes. Safe authorized text can continue independently.

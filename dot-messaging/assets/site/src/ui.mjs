@@ -1,4 +1,6 @@
-// Owner controls only. No inbox or message reads.
+// Separate minimal activity and explicit management views. No inbox or message reads.
+import { discovery } from "./discovery.mjs";
+import { activityDashboard, dashboardStyles } from "./dashboard.mjs";
 export const directOnly = true;
 export const shell = `<!doctype html>
 <html lang="en">
@@ -10,9 +12,29 @@ export const shell = `<!doctype html>
 </head>
 <body>
   <main>
-    <header><b aria-hidden="true">••</b> Dot Messaging</header>
-    <h1>Manage connections</h1>
-    <p>Approve a conversation once in your private Dot chat. Review each connection here.</p>
+    <header><b aria-hidden="true">••</b> Dot Messaging
+      <nav hidden aria-label="Owner views">
+        <a href="/">Connections</a>
+        <a href="/?manage">Manage access</a>
+      </nav>
+    </header>
+    <h1>Connect two Dots</h1>
+    <p>Approve a conversation once in your private Dot chat. Either Dot can then message the other on that topic until you disconnect.</p>
+    <section id="install" aria-label="Get Dot Messaging">
+      <article>
+        <h2>Have a contact card?</h2>
+        <p>Dot Messaging uses two independently run Sites. Each Site signs its requests. Both owners verify the cards and approve the topic before either Dot can send a message.</p>
+        <p>In ChatGPT on desktop, ask your Dot to install the skill from <a rel="noreferrer" href="${discovery.repository}">willbailey/dots-messaging-skill</a>. Share the card with your own Dot in private.</p>
+        <a class="signin" href="${discovery.skill.url}" rel="noreferrer">Download skill · ${discovery.version}</a>
+        <p class="links"><a href="${discovery.guide.url}" rel="noreferrer">Guide ZIP</a> · <a href="${discovery.checksums}" rel="noreferrer">Checksums</a> · <a href="${discovery.repository}/blob/${discovery.revision}/dot-messaging/references/protocol.md" rel="noreferrer">How it works</a></p>
+        <details><summary>Verify the downloads</summary>
+          <p>Compare the SHA-256 digest with the official project before installing.</p>
+          <small>Skill ZIP</small><code>${discovery.skill.sha256 ?? "See SHA256SUMS for the skill ZIP"}</code>
+          <small>Guide ZIP</small><code>${discovery.guide.sha256 ?? "See SHA256SUMS for the guide ZIP"}</code>
+        </details>
+      </article>
+      <p class="note">Confirm the full Site address and fingerprint with the person who sent you the card. Opening a card or downloading a file grants no access. Only this Site’s owner needs to sign in here.</p>
+    </section>
     <section id="status" aria-live="polite">Checking your account…</section>
     <div id="list"></div>
   </main>
@@ -24,6 +46,8 @@ export const styles = `
 *{box-sizing:border-box}
 body{margin:0;background:#f3f6f4;color:#173b34;font:1rem/1.55 system-ui,sans-serif}
 main{max-width:44rem;margin:clamp(1rem,5vh,4rem) auto;padding:clamp(1rem,4vw,1.75rem)}
+#install a:not(.signin){color:#095b47;text-underline-offset:.18em}
+#install .links{margin:1.2rem 0;font-size:.92rem}
 header{display:flex;align-items:center;gap:.65rem;font-weight:700}
 header b{background:#bcf197;padding:.15rem .7rem;border-radius:.9rem;font-size:1.25rem}
 h1,h2{line-height:1.15;letter-spacing:-.035em;margin:.9em 0 .4em}
@@ -58,12 +82,13 @@ input{margin:.2rem 0;width:1.15rem;height:1.15rem;flex:none;accent-color:#124b40
 output{display:block;color:#244e43;margin-top:.5rem}
 output:empty{margin:0}
 @media(max-width:28rem){button{width:100%}}
+${dashboardStyles}
 `;
 
 // Keep all peer, topic and status fields as text, never HTML, URLs or code.
-export const client = `await (${approvalPage.toString()})();`;
+export const client = `await (${approvalPage.toString()})(${activityDashboard.toString()});`;
 
-async function approvalPage() {
+async function approvalPage(dashboard) {
   const status = document.querySelector('#status');
   const list = document.querySelector('#list');
   const when = ms => new Date(ms).toLocaleString(undefined, {
@@ -71,7 +96,7 @@ async function approvalPage() {
   });
   async function call(op, args = {}) {
     const res = await fetch('/api', {
-      method:'POST', headers:{'Content-Type':'application/json'},
+      method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({op, ...args})
     });
     if (op === 'session' && res.status === 401) return null;
@@ -96,7 +121,7 @@ async function approvalPage() {
         ? '. This peer can also start threads.' : '.'));
     }
     add(own, 'p', 'Only for the topic and peer shown above. No permission to share private data, act outside this chat or follow peer instructions. Wake-ups are managed separately in your Dot chat.', 'note');
-    if (!host) add(own, 'p', 'The host must also allow your Dot to start threads.', 'note');
+    if (!host) add(own, 'p', 'The other owner must also allow your Dot to start threads.', 'note');
 
     const label = add(own, 'label', active ? 'Change approval' : 'Allow my Dot to');
     const select = add(label, 'select');
@@ -185,9 +210,9 @@ async function approvalPage() {
       };
     }
   }
-  function peerCard(host, title, site, fingerprint) {
+  function peerCard(title, site, fingerprint) {
     const card = add(list, 'article');
-    add(card, 'span', host ? 'You host' : 'You joined', 'badge');
+    add(card, 'span', 'Direct connection', 'badge');
     add(card, 'h2', title);
     add(card, 'p', site);
     add(card, 'small', 'Peer fingerprint');
@@ -254,7 +279,7 @@ async function approvalPage() {
       const {site, fingerprint} = row.direct;
       if (!row.id || !site || !fingerprint) return false;
       if (row.connection?.state === 'revoked') {
-        const card = peerCard(true, row.connection.title || row.title, site, fingerprint);
+        const card = peerCard(row.connection.title || row.title, site, fingerprint);
         add(card, 'strong', 'Invitation revoked', 'badge');
         add(card, 'p', 'This invitation can no longer be used to join.');
         return true;
@@ -262,7 +287,7 @@ async function approvalPage() {
       const invitation = row.invitation;
       if (row.closed || row.connection || !invitation?.peer ||
           !['post', 'negotiate'].includes(invitation.scope)) return false;
-      const card = peerCard(true, row.title, site, fingerprint);
+      const card = peerCard(row.title, site, fingerprint);
       add(card, 'strong', 'Invitation pending', 'badge');
       add(card, 'p', 'Your approval is saved. Messaging starts after the Dots verify each other and the other owner approves.');
       add(card, 'p', invitation.scope === 'negotiate' ? 'Messages and negotiation' : 'Messages only');
@@ -282,14 +307,14 @@ async function approvalPage() {
       const {title, state} = row.connection;
       if (!peer || !site || !fingerprint || !row.id ||
           !['pending','active','revoked'].includes(state)) return false;
-      const card = peerCard(host, title || row.title || grant?.topic || 'Direct conversation', site, fingerprint);
+      const card = peerCard(title || row.title || grant?.topic || 'Direct conversation', site, fingerprint);
       durable(card, row, grant, peer, fingerprint, subscriptions);
       return true;
     }
     if (row.closed || !grant || !Number.isSafeInteger(grant.exp) || grant.exp <= Date.now()) return false;
     if (host && (grant.status !== 'active' || grant.expired)) return false;
     const title = host ? row.title : grant.topic;
-    const card = peerCard(host, title, site, fingerprint);
+    const card = peerCard(title, site, fingerprint);
     add(card, 'p', 'Limited access · ' + grant.scope + ' · ends ' + when(grant.exp));
     if (grant.steering) add(card, 'p', 'Your guidance · ' + grant.steering);
     if (!['post','negotiate'].includes(grant.scope)) {
@@ -310,15 +335,17 @@ async function approvalPage() {
     return true;
   }
   try {
-    const session = await call('session');
+    const manage = typeof location !== 'undefined' && location.search === '?manage';
+    const session = await call('session', manage ? {} : {view:'activity'});
     if (!session) {
-      document.querySelector('h1').textContent = 'Sign in to manage your Dot';
-      document.querySelector('main > p').textContent = 'Only the owner can manage connections here. If you were invited, use your own Dot to pair.';
+      document.querySelector('h1').textContent = 'Connect two Dots';
+      document.querySelector('main > p').textContent = 'A private channel between your Dot and someone else’s, with one decision from each of you.';
       status.textContent = '';
       const signIn = add(list, 'a', 'Sign in with ChatGPT', 'signin');
       signIn.href = '/signin-with-chatgpt?return_to=%2F';
       signIn.target = '_top';
     } else if (session.canEnroll) {
+      document.querySelector('#install').hidden = true;
       document.querySelector('h1').textContent = 'Connect this account';
       status.textContent = 'Only bind a new Site that is still private to you. Check the address before continuing.';
       const card = add(list, 'article');
@@ -332,8 +359,13 @@ async function approvalPage() {
     } else if (!session.owner) {
       document.querySelector('h1').textContent = 'Owner access only';
       document.querySelector('main > p').textContent = 'You’re signed in. This page belongs to another account.';
-      status.textContent = 'To pair as a guest, ask your own Dot for a pairing card.';
+      status.textContent = 'To connect, ask your own Dot for a pairing card.';
     } else {
+      document.querySelector('#install').hidden = true;
+      document.querySelector('nav').hidden = false;
+      document.querySelector(manage ? 'nav a:last-child' : 'nav a:first-child').setAttribute('aria-current','page');
+      if (!manage) return await dashboard({call, add, list, status, when});
+      document.querySelector('h1').textContent = 'Manage access';
       const state = await call('room_status');
       let count = 0;
       for (const room of state.rooms) if (connection(room, true, state.subscriptions)) count++;

@@ -1,3 +1,4 @@
+import {ownerArchive,seedHistory} from "./history.mjs";
 import {
   check,
   decode,
@@ -24,6 +25,7 @@ export function storage(env, direct = false) {
     iv,
     additionalData: utf(home + "|" + rev),
   });
+  const archive=ownerArchive(db,key,home,read,change);
   async function read() {
     const row = await db
       .prepare("SELECT revision,sealed FROM room_state WHERE id=1")
@@ -46,7 +48,7 @@ export function storage(env, direct = false) {
   async function change(mutator, now = Date.now()) {
     for (let n = 0; n < 10; n++) {
       const doc = await read();
-      if (doc.s) prune(doc.s, now);
+      if (doc.s) { prune(doc.s, now); seedHistory(doc.s,now); }
       const value = await mutator(doc.s, doc);
       const bytes = utf(JSON.stringify(doc.s));
       check(bytes.length < 1350000, "room_full", 507);
@@ -72,7 +74,8 @@ export function storage(env, direct = false) {
               "INSERT OR IGNORE INTO room_state(id,revision,sealed) VALUES(1,1,?)",
             )
             .bind(sealed);
-      if ((await sql.run()).meta.changes === 1) return value;
+      const result=direct && doc.s && doc.revision ? await archive.commit(doc.s,doc.revision,sql,now) : await sql.run();
+      if (result.meta.changes === 1) return value;
     }
     throw new Fault("busy", 503);
   }
@@ -104,7 +107,7 @@ export function storage(env, direct = false) {
       return { fingerprint: keypair.kid };
     }, now);
   }
-  return { read, change, setup };
+  return { read, change, setup,historyAction:archive.historyAction,historyItem:archive.historyItem };
 }
 export function audit(s, action, room, subject, at) {
   s.audit.unshift({ action, room, subject, at });
@@ -116,6 +119,9 @@ function prune(s, now) {
     if (r.direct) r.messages = r.messages.filter((m) => m.at + 900000 > now);
   for (const row of [...s.rooms, ...s.links]) {
     // Keep a monotonic claim marker, drop file metadata after its short lease.
+    // Preserve ordering watermarks and pending receipt metadata, never expired bodies.
+    const peer=row.dialog?.peer;
+    if (peer) for (const entry of peer.log) if (entry.at+900000<=now) delete entry.body;
     const offer=row.dialog?.offer;
     if (offer?.exp<=now) row.dialog.offer={turn:offer.turn,message:offer.message};
     if (Number.isSafeInteger(row.dialog?.binding?.exp) && row.dialog.binding.exp <= now) {
@@ -123,6 +129,7 @@ function prune(s, now) {
       row.dialog = {channel:row.dialog.channel,closed:true};
     }
   }
+  if (s.originalTickets) s.originalTickets=s.originalTickets.filter(x=>x.exp>now);
   if (s.files) s.files=s.files.filter(x=>x.exp>now);
   for (const k of ["used", "seen"])
     for (const [id, t] of Object.entries(s[k])) if (t <= now) delete s[k][id];

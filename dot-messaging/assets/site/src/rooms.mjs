@@ -1,3 +1,5 @@
+import {saveHistory} from "./history.mjs";
+import {wireSupport,peerSupport,checkFeature} from "./support.mjs";
 import {
   check,
   identifier,
@@ -552,7 +554,8 @@ export function enqueueLocal(s, room, msg, now, remote = false) {
         room,
         message: msg.id,
         at: msg.at,
-        exp: now + 120000,
+        exp: msg.peerEpoch ? Math.min(now,msg.at)+120000 : now+120000,
+        ...(msg.peerEpoch ? {peerEpoch:msg.peerEpoch} : {}),
         remote,
         ...(msg.channel ? {channel:msg.channel} : {}),
         mention: msg.mention,
@@ -690,6 +693,7 @@ export function post(s, r, actor, a, now, peerStart = false, once = false) {
   return appendMessage(s,r,msg,now);
 }
 export function appendMessage(s,r,msg,now) {
+  saveHistory(s,r,msg,["host","owner"].includes(msg.from)?"outgoing":"incoming");
   r.messages.push(msg);
   if (r.messages.length > 45) {
     r.messages.shift();
@@ -768,15 +772,25 @@ export function permitStart(s, a, now) {
 }
 function localChannel(dialog, now) {
   return !dialog ? {} : {channel:{
-    id:dialog.channel,open:!!dialog.ticket && !dialog.closed && currentAccess(dialog.binding,now)
+    ...(dialog.peer?{transport:dialog.peer.phase==="active"?"p2p":"upgrading"}:{}),
+    id:dialog.channel,open:dialog.peer?.phase!=="prepared" && !!dialog.ticket && !dialog.closed && currentAccess(dialog.binding,now)
   }};
 }
-export function status(s, now) {
+export function status(s, now, includeSupport = false) {
+  const hints = row => {
+    if (!s.directOnly || !includeSupport) return {};
+    const peer = peerSupport(row,now);
+    if (!peer || !s.allowed.includes(row.host || row.direct.site)) return {};
+    return {peerSupport:peer,featureStatus:Object.fromEntries(wireSupport.features.map(
+      key=>[key,checkFeature(wireSupport,peer,key)]))};
+  };
   return {
+    ...(s.directOnly && includeSupport ? {support:wireSupport} : {}),
     origin: s.origin,
     fingerprint: s.key.kid,
     allowed: s.allowed,
-    rooms: s.rooms.map(({ messages, members, ongoing, dialog, invitation, noticeGuard, notice, ...r },i) => ({
+    rooms: s.rooms.map(({ messages, members, ongoing, dialog, invitation, noticeGuard, notice, compatibility, ...r },i) => ({
+      ...hints(s.rooms[i]),
       ...(currentNotice(s,s.rooms[i],now)?{notice}:{}),
       ...(invitation?{invitation:{peer:invitation.peer,scope:invitation.scope}}:{}),
       ...r,...(r.connection?{connection:connectionView(r.connection)}:{}),...localChannel(dialog,now),
@@ -786,7 +800,8 @@ export function status(s, now) {
         expired: m.status === "active" && !currentAccess(m,now),
       })),
     })),
-    links: s.links.map(({ pub, ongoing, dialog, noticeGuard, notice, ...l },i) => ({
+    links: s.links.map(({ pub, ongoing, dialog, noticeGuard, notice, compatibility, ...l },i) => ({
+      ...hints(s.links[i]),
       ...(currentNotice(s,s.links[i],now)?{notice}:{}),
       ...l,...(l.connection?{connection:connectionView(l.connection)}:{}),...localChannel(dialog,now), ...(l.direct ? {ongoing:approvalView(s,{...l,ongoing},now)} : {})
     })),

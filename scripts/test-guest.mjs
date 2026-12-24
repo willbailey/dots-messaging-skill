@@ -68,10 +68,18 @@ async function rehearse(dest) {
         method:"POST",headers:{"content-type":"application/json"},
         body:JSON.stringify({method,id:1,jsonrpc:"2.0",params:{}})
       })).json();
-      assert.equal((await rpc("initialize")).result.serverInfo.version,"0.6.0");
+      assert.equal((await rpc("initialize")).result.serverInfo.version,"0.7.0");
       const catalog=(await rpc("tools/list")).result.tools;
       for (const operation of ["connect_peer","sync_peer","claim_notice","claim_offer","receive_image","set_image_receipt","set_sharing","revoke_peer","channel_message"])
         assert.ok(catalog.some(t=>t.name===operation));
+      if (catalog.some(t=>t.name==="conversation_history")) {
+        const migration="drizzle/0001_owner_history.sql";
+        assert.equal(read(dest,"dist/"+migration),read(dest,migration));
+        for(const op of ["set_history","delete_history","retain_original","get_original","delete_original","retained_originals"])
+          assert.ok(catalog.some(t=>t.name===op));
+        env.DB.sql.exec(read(dest,migration));
+        env.DB.sql.exec(read(dest,migration));
+      }
       assert.equal(catalog.find(t=>t.name==="create_direct").inputSchema.properties.durable.type,"boolean");
       const { card, parseCard } = await load(skill, "scripts/pair.mjs");
       assert.deepEqual(parseCard(card(status)), { origin, fingerprint });

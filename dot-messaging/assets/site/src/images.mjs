@@ -41,22 +41,22 @@ function offerRoute(s,a,now) {
     "offer_inactive",403);
   return {row,c,sub:routes[0].id};
 }
-async function remoteOffer(network,a) {
-  const data=await network.remote(a.room,"read",{message:a.message});
-  const msg=data.untrustedPeerData.untrusted[0];
+async function remoteOffer(network,a,peer) {
+  const data=peer ? await network.peer("messages",a) : await network.remote(a.room,"read",{message:a.message});
+  const msg=(data.untrusted??data.untrustedPeerData.untrusted)[0];
   const head=await network.channel("channel_status",{room:a.room,channel:a.channel});
   check(head.open && head.channel===a.channel && head.last===a.message &&
     head.count===msg?.turn,"offer_superseded",403);
   return msg;
 }
 function checkedOffer(row,c,a,now,remote) {
-  const msg=row.host ? remote : visible(row,null,{message:a.message},now)[0];
+  const msg=row.host || c.peer ? remote : visible(row,null,{message:a.message},now)[0];
   check(msg?.attachment && msg.id===identifier(a.message) && msg.channel===c.channel &&
     msg.from===(row.host?"host":c.binding.peer) && msg.mention===(row.host?row.peer:"host") &&
     msg.terminal===false && !msg.synthetic && !msg.negotiate &&
     Number.isSafeInteger(msg.at) && msg.at+retention>now &&
     Number.isSafeInteger(msg.turn) && msg.turn>0 &&
-    (row.host || (c.last===msg.id && c.count===msg.turn)),"offer_unavailable",403);
+    ((row.host && !c.peer) || (c.last===msg.id && c.count===msg.turn)),"offer_unavailable",403);
   return msg;
 }
 // Local text only. Keep the specific decision intelligible even when the
@@ -70,7 +70,7 @@ export async function claimOffer({db,clock},network,a) {
   const {row,c,sub}=offerRoute(s,a,clock());
   identifier(a.message);
   if (c.offer?.message===a.message) return {claimed:false};
-  const remote=row.host ? await remoteOffer(network,a) : null;
+  const remote=row.host || c.peer ? await remoteOffer(network,a,!!c.peer) : null;
   return db.change(st=>{
     const now=clock(), live=offerRoute(st,a,now);
     check(live.sub===sub && live.c.ticket===c.ticket,"route_changed",403);
@@ -97,7 +97,7 @@ function imagePermit(s,a,now,started) {
   check(f && f.sub===sub && f.message===identifier(a.message) && f.exp>now &&
     c.binding.durable && row.imageReceipt?.allow===true && f.revision===identifier(a.revision) &&
     f.revision===row.imageReceipt.revision && !!f.started===started &&
-    (row.host || c.last===f.message),"image_not_authorized",403);
+    ((row.host && !c.peer) || c.last===f.message),"image_not_authorized",403);
   return {...live,f};
 }
 function matchImage(f,msg) {
@@ -113,7 +113,7 @@ export async function receiveImage({db,clock},network,a) {
     const {row,c,f}=imagePermit(s,a,clock(),false);
     rate(s,"png_receipt",clock(),6);
     f.started=true;
-    return {guest:!!row.host,ticket:c.ticket,offer:f};
+    return {guest:!!row.host,peer:!!c.peer,ticket:c.ticket,offer:f};
   },clock());
   const expected=initial.offer;
   const guard=(s,now)=>{
@@ -123,7 +123,7 @@ export async function receiveImage({db,clock},network,a) {
     return live;
   };
   const verifyHead=async()=>{
-    const remote=initial.guest?await remoteOffer(network,a):null;
+    const remote=initial.guest||initial.peer?await remoteOffer(network,a,initial.peer):null;
     const {s}=await db.read(), now=clock(), {row,c}=guard(s,now);
     matchImage(expected,checkedOffer(row,c,a,now,remote));
   };

@@ -126,8 +126,8 @@ test("README and guest guide match the installer version and verify download dig
   const readme=read("README.md"),share=read(name+"/references/share.md");
   const list=read("downloads/SHA256SUMS").trim().split("\n");
   assert.ok(readme.includes("](downloads/SHA256SUMS)"));
-  assert.ok(read("CHANGELOG.md").includes("## "+version+" · Private questions, results and image previews"));
-  for(const v of ["0.5.2",version]) for(const suffix of ["-","-guide-"]){
+  assert.ok(read("CHANGELOG.md").includes("## "+version+" · Peer-to-peer messaging, private history and files"));
+  for(const v of ["0.5.2","0.6.0",version]) for(const suffix of ["-","-guide-"]){
     const zip=name+suffix+v+".zip",path="downloads/"+zip;
     if(v===version) assert.ok(share.includes(zip));
     if(v===version) assert.ok(readme.includes("]("+path+")"));

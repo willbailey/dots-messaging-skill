@@ -1,3 +1,7 @@
+import {saveHistory} from "./history.mjs";
+import {migrateTransport,transitionIncoming} from "./transition.mjs";
+import {peerIncoming,peerAction,deliveryTarget} from "./peers.mjs";
+import {wireSupport,noteSupport} from "./support.mjs";
 import {
   origin,
   check,
@@ -26,7 +30,7 @@ import {
   confirmAccess,
   retention,
 } from "./rooms.mjs";
-import {servePart,transferPart,fetchPiece} from "./files.mjs";
+import {servePart,transferPart,fetchPiece,fileBounds,pullsPerMinute} from "./files.mjs";
 import {channelAction,channelIncoming,channelRead} from "./channels.mjs";
 import {connectionAction,connectionIncoming} from "./connections.mjs";
 import {discardDialog,currentWatch} from "./rooms.mjs";
@@ -115,8 +119,10 @@ export function relay(ctx) {
       st.intents = st.intents.filter((x) => x !== i);
       const peer = identifier(receipt.data.peer);
       const prev = st.links.find((l) => l.host === host && l.room === room);
-      if (prev?.peer === peer && prev.pub === receipt.pub)
+      if (prev?.peer === peer && prev.pub === receipt.pub) {
+        if (direct) noteSupport(prev,receipt.data,clock());
         return { link: prev.id, peer };
+      }
       check(!prev && st.links.length < 20, "remove_stale_link", 409);
       const id = uid();
       st.links.push({
@@ -130,6 +136,7 @@ export function relay(ctx) {
         mode: "off",
         until: 0,
       });
+      if (direct) noteSupport(st.links.at(-1),receipt.data,clock());
       audit(st, "host_verified", id, host, clock());
       return { link: id, peer };
     }, clock());
@@ -154,13 +161,33 @@ export function relay(ctx) {
           const minute=Math.floor(clock()/60000);
           if (st.fileRate?.minute!==minute) st.fileRate={minute,byPeer:{}};
           const byPeer=st.fileRate.byPeer;
-          check((byPeer[p.from]??0)<240,"file_rate",429);
+          check((byPeer[p.from]??0)<pullsPerMinute,"file_rate",429);
           byPeer[p.from]=(byPeer[p.from]??0)+1;
         } else rate(st, p.from, clock(), 65);
         return fn(st);
       }, clock());
     let out;
-    if (p.kind === "prove") {
+    if (typeof p.kind==="string" && p.kind.startsWith("transport.")) {
+      out=await change(st=>transitionIncoming(st,p,clock(),fingerprint));
+    } else if (p.kind==="peer.deliver") {
+      const probe=await change(st=>{
+        const r=d.side==="host" ? st.links.find(l=>l.room===room && l.host===p.from && l.peer===d.peer)
+          : st.rooms.find(r=>r.id===room);
+        if (r?.dialog?.peer?.received===d.ref?.seq)
+          return {duplicate:peerIncoming(st,p,clock(),fingerprint,fileBounds(ctx))};
+        return {target:deliveryTarget(st,p,clock(),fingerprint)};
+      });
+      if (probe.duplicate) out=probe.duplicate;
+      else {
+        await peerAction({db,clock,exchange},"verify_delivery",probe.target);
+        out=await db.change(st=>{
+          check(st.key.kid===s.key.kid && st.allowed.includes(p.from),"removed",403);
+          return peerIncoming(st,p,clock(),fingerprint,fileBounds(ctx));
+        },clock());
+      }
+    } else if (typeof p.kind==="string" && p.kind.startsWith("peer.")) {
+      out=await change(st=>peerIncoming(st,p,clock(),fingerprint,fileBounds(ctx)));
+    } else if (p.kind === "prove") {
       out = await change((st) => {
         const i = st.intents.find(
           (t) =>
@@ -175,7 +202,8 @@ export function relay(ctx) {
         check(i, "no_intent", 403);
         i.proved = true;
         i.pub = p.pub;
-        return { nonce: i.nonce, challenge: identifier(d.challenge) };
+        return { nonce: i.nonce, challenge: identifier(d.challenge),
+          ...(i.direct ? {support:wireSupport} : {}) };
       });
     } else if (p.kind === "join") {
       const nonce = identifier(d.nonce),
@@ -222,9 +250,9 @@ export function relay(ctx) {
           403,
         );
         consume(st, proof, clock());
-        return {
+        const response = {
           nonce,
-          ...(d.direct === true ? { direct: true } : {}),
+          ...(d.direct === true ? { direct: true, support:wireSupport } : {}),
           peer: join(
             st,
             getRoom(st, room),
@@ -238,10 +266,12 @@ export function relay(ctx) {
             clock(),
           ),
         };
+        if (d.direct === true) noteSupport(getRoom(st,room),proof.data,clock());
+        return response;
       }, clock());
     } else if (p.kind==="connection.sync") {
       out=await change(st=>connectionIncoming(st,p,fingerprint,clock()));
-    } else if (p.kind === "file.read") {
+    } else if (p.kind === "file.read" || p.kind === "file.probe") {
       out=await servePart(ctx,p,change);
     } else if (p.kind==="channel.message" &&
         s.rooms.some(r=>r.id===room && r.connection?.state==="active")) {
@@ -436,7 +466,10 @@ export function relay(ctx) {
       }
       if (kind === "check")
         return { eligible: d.eligible === true, mention: d.mention };
-      if (kind === "post") return { id: identifier(d.id) };
+      if (kind === "post") {
+        if (grant) saveHistory(st,link,{id:identifier(d.id),at:clock(),text:a.text},"outgoing");
+        return { id: identifier(d.id) };
+      }
       if (grant) {
         check(
           Array.isArray(d.untrusted) && d.untrusted.length <= 1,
@@ -456,6 +489,7 @@ export function relay(ctx) {
             403,
           );
         channelRead(st,link,msg,clock());
+        if (msg?.from==="host") saveHistory(st,link,msg,"incoming");
         const context =
           msg?.from === "host" &&
           msg.negotiate === true &&
@@ -475,12 +509,38 @@ export function relay(ctx) {
       return { host: l.host, untrustedPeerData: d };
     }, clock());
   }
+  async function syncConnection(op,a) {
+    const ctx={db,clock,exchange};
+    const result=await connectionAction(ctx,op,a);
+    if (op!=="sync_peer" || a.preferPeer!==true || result.state!=="active") return result;
+    const transport=await migrateTransport(ctx,a.room);
+    if (transport.transport==="p2p") await peerAction(ctx,"recover",{room:a.room,channel:result.channel});
+    return {...result,...transport};
+  }
+  async function routeChannel(op,a) {
+    const ctx={db,clock,exchange};
+    let state=await snapshot();
+    const find=()=>[...state.rooms,...state.links].find(r=>r.id===a.room);
+    let row=find();
+    if (op==="channel_message" && a.preferPeer===true && row?.connection?.state==="active" &&
+        row.dialog?.channel===a.channel && !row.dialog?.closed &&
+        (!row.dialog.peer || row.dialog.peer.phase!=="active" || !row.dialog.peer.confirmed)) {
+      const result=await syncConnection("sync_peer",{room:a.room,preferPeer:true});
+      check(result.transport!=="upgrading","transport_not_ready",409);
+      state=await snapshot();
+      row=find();
+    }
+    if (row?.dialog?.peer) return peerAction(ctx,op,a);
+    return channelAction(ctx,op,a);
+  }
   return {
     request,
     transfer:a=>transferPart(ctx,a,exchange),
+    fileProbe:(s,to,pub,data)=>exchange(s,to,pub,"file.probe",data),
     imagePiece:(s,row,c,f,i)=>fetchPiece(s,row,c,f,i,exchange),
-    connection:(op,a)=>connectionAction({db,clock,exchange},op,a),
-    channel:(op,a)=>channelAction({db,clock,exchange},op,a),
+    connection:syncConnection,
+    channel:routeChannel,
+    peer:(op,a)=>peerAction({db,clock,exchange},op,a),
     incoming,
     remote,
     notify: async (s, m, data) =>

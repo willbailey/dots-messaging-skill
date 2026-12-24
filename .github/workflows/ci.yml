@@ -15,6 +15,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
+      - run: npm run docs:check
+      - run: node --test experiments/peer-to-peer/lab.test.mjs
       - run: npm test
       - run: npm run package
       - run: python3 scripts/check-downloads.py
@@ -22,5 +24,5 @@ jobs:
       - run: cd release && sha256sum --check SHA256SUMS
       - name: Verify the standalone ZIP
         run: |
-          unzip -q "downloads/dot-messaging-0.6.0.zip" -d "$RUNNER_TEMP/skills"
+          unzip -q "downloads/dot-messaging-0.7.0.zip" -d "$RUNNER_TEMP/skills"
           node scripts/test-guest.mjs "$RUNNER_TEMP/skills/dot-messaging"
