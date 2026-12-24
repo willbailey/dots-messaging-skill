@@ -152,6 +152,7 @@ test("0.3.0 encrypted state, standing grants, notices and ordinary replies survi
   const reply = await guest.tool("post_message", { ...fromGuest("Old peer reply"), reply: first.id });
   assert.deepEqual(events.at(-1), { room, message: reply.id });
   const prior = await guest.status(), guestCipher = guest.sealed();
+  const secondUpgrade = Date.now();
   guest.switchTo(upgraded);
   assert.deepEqual(await guest.status(), prior);
   assert.deepEqual(guest.sealed(), guestCipher);
@@ -170,7 +171,14 @@ test("0.3.0 encrypted state, standing grants, notices and ordinary replies survi
   }
   assert.deepEqual(after[0].rooms[0].members, before[0].rooms[0].members);
   assert.deepEqual(after[0].rooms[0].ongoing, before[0].rooms[0].ongoing);
-  assert.deepEqual(after[1].links, before[1].links);
+  // Only the newly verified peer report may differ. No grant, key, mute,
+  // receipt consent or other pre-upgrade link property can change.
+  assert.equal(before[1].links[0].observedSoftware, undefined);
+  const observed = after[1].links[0].observedSoftware;
+  assert.ok(Number.isSafeInteger(observed.at) && observed.at >= secondUpgrade && observed.at <= Date.now());
+  assert.deepEqual(after[1].links, [{...before[1].links[0], observedSoftware: {
+    at: observed.at, version: JSON.parse(readFileSync("package.json","utf8")).version,
+  }}]);
   host.switchTo(old);
   guest.switchTo(old);
   assert.deepEqual(await host.status(), after[0]);

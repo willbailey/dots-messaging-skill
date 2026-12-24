@@ -189,6 +189,69 @@ test('overview uses only minimal reads, escapes topics, filters locally and dist
   assert.match(v.strings(),/Site connected/);
   assert.equal(v.calls.length,2);
 });
+test('a software report is informational and receipt direction remains separate from delivery and local opt-in',async()=>{
+  for(const direction of ['incoming','outgoing']){
+    const data=snapshot(),channel=data.channels[0];
+    channel.peerSoftware={version:'0.9.1',at:data.asOf-60000};
+    channel.agentRead={at:data.asOf-120000,direction};
+    channel.readReceipts=direction==='outgoing';
+    const v=await view(data);
+    assert.ok(v.get('Peer reports v0.9.1'));
+    const times=v.all().filter(n=>n.className==='peer-report').map(n=>n.children.find(c=>c.tag==='time')?.dateTime);
+    assert.deepEqual(times,[channel.peerSoftware.at,channel.agentRead.at].map(ms=>new Date(ms).toISOString()));
+    assert.ok(v.get('Delivery accepted'));
+    assert.ok(v.get(direction==='incoming'?'Last read receipt from peer Dot':'Last read receipt sent by your Dot'));
+    assert.ok(v.get('Send Dot read receipts · '+(channel.readReceipts?'On':'Off')));
+    assert.match(v.strings(),/Human viewing and file inspection remain unknown/);
+    assert.ok(!v.all().some(n=>n.tag==='a'||n.tag==='input'));
+    assert.deepEqual(v.calls,[{op:'session',view:'activity'},{op:'activity'}]);
+  }
+  const absent=await view(snapshot());
+  assert.ok(absent.get('Peer version unknown'));
+  assert.ok(absent.get('Send Dot read receipts · Off'));
+  assert.doesNotMatch(absent.strings(),/Last read receipt|unread/i);
+  for(const [version,direction,delta] of [['<img onerror="unsafe">','human',0],['0.9.1','incoming',1],
+    ['00.9.1','peer',0],['9.1','incoming',Infinity]]){
+    const data=snapshot(),at=data.asOf+delta;
+    data.channels[0].peerSoftware={version,at};
+    data.channels[0].agentRead={direction,at};
+    const v=await view(data);
+    assert.ok(v.get('Peer version unknown'));
+    assert.doesNotMatch(v.strings(),/Peer reports|unsafe|Last read receipt/);
+  }
+  const waiting=snapshot();
+  Object.assign(waiting.channels[0],{status:'pending',peerSoftware:{version:'0.9.1',at:waiting.asOf}});
+  const pending=await view(waiting);
+  assert.ok(pending.get('Peer reports v0.9.1'));
+  assert.doesNotMatch(pending.strings(),/Last read receipt|Send Dot read receipts/);
+  const other=snapshot();
+  other.channels.shift();
+  Object.assign(other.channels[0],{peerSoftware:{version:'0.9.1',at:other.asOf},
+    agentRead:{direction:'incoming',at:other.asOf},readReceipts:true});
+  assert.doesNotMatch((await view(other)).strings(),/Peer reports|Last read receipt|Send Dot read receipts/);
+});
+
+test('only an agent.read request denotes a Dot acknowledgment, while its .ok response confirms receipt acceptance',async()=>{
+  for(const [kind,direction,explanation] of [
+    ['agent.read','incoming','The peer Dot acknowledged reading this message.'],
+    ['agent.read','outgoing','Your Dot acknowledged reading this message.'],
+    ['agent.read.ok','incoming','The peer Site accepted your Dot’s read receipt.'],
+    ['agent.read.ok','outgoing','Your Site accepted the peer Dot’s read receipt.']
+  ]){
+    const {data,detail,ref}=packetFixture();
+    const message=uid(),body=JSON.stringify({kind,data:{message,peer:uid(),room:uid(),channel:uid()}});
+    const v=await view(data,()=>Response.json({...detail,kind,direction,packet:{body,sig:'synthetic'},saved:null}));
+    assert.ok(!v.strings().includes(explanation));
+    await v.get('View protocol').onclick();
+    assert.deepEqual(v.calls.slice(2),[{op:'protocol_detail',ref}]);
+    assert.ok(v.strings().includes(explanation));
+    assert.equal(v.get(body).tag,'pre');
+    if(kind==='agent.read.ok')assert.doesNotMatch(v.strings(),/acknowledged reading this message/);
+    await v.get('Hide protocol').onclick();
+    assert.ok(!v.strings().includes(explanation));
+  }
+});
+
 test('activity clears on access loss, old snapshots, a hidden page and expiry and reloads after return',async()=>{
   const v=await view(snapshot());
   const jump=v.get('Event log ↓');
@@ -468,6 +531,12 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   assert.equal(messages()[0].textContent,'How about a walk by the lake?');
   assert.ok(v.get('Original expired'));
   assert.ok(v.get('Saved original'));
+  assert.ok(v.get('Peer Dot acknowledged reading'));
+  assert.ok(v.get('Your Dot sent a read receipt'));
+  assert.ok(v.get('Last read receipt from peer Dot'));
+  assert.ok(v.get('Send Dot read receipts · On') && v.get('Send Dot read receipts · Off'));
+  assert.match(v.strings(),/Peer reports v\d+\.\d+\.\d+/);
+  assert.ok(v.get('Peer version unknown'));
   await v.get('Preview').onclick();
   assert.ok(v.all().some(n=>n.tag==='img' && n.src.startsWith('blob:')));
   await v.get('Hide preview').onclick();
@@ -483,6 +552,14 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   v.get('View saved message').onclick();
   await new Promise(done=>setImmediate(done));
   assert.equal(messages().length,1);
+  await v.get('Inspect').onclick();
+  await v.get('agent.read').onclick();
+  assert.match(v.strings(),/peer Dot acknowledged reading this message/);
+  const packet=JSON.parse(v.all().find(n=>n.tag==='pre' && n.textContent.includes('"agent.read"')).textContent);
+  assert.deepEqual(Object.keys(packet.data).sort(),['channel','message','peer','room']);
+  assert.ok(!JSON.stringify(packet).includes(messages()[0].textContent));
+  await v.get('agent.read.ok').onclick();
+  assert.match(v.strings(),/Your Site accepted the peer Dot’s read receipt/);
   await v.get('Back to conversation').onclick();
   assert.equal(messages().length,7);
   v.get('Show all').onclick();

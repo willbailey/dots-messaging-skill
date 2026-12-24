@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {createHash,randomUUID as id} from "node:crypto";
-import {keys,sign,verify} from "../dot-messaging/assets/site/src/security.mjs";
+import {keys,sign,verify,softwareVersion} from "../dot-messaging/assets/site/src/security.mjs";
 import {projectPacket} from "../dot-messaging/assets/site/src/packet.mjs";
+import {rememberExchange,recordExchange,recordProtocol} from "../dot-messaging/assets/site/src/trace.mjs";
 
 const local={origin:"https://home.synthetic.chatgpt.site",key:await keys()};
 const other="https://peer.synthetic.chatgpt.site";
@@ -64,7 +65,7 @@ test("ticket-bearing and extension-bearing packets retain typed message details 
     assert.equal(saved.direction,"outgoing");
     assert.deepEqual(saved.data,expected);
     const {v,from,to,id:requestId,iat,exp,reply}=JSON.parse(packet.body);
-    assert.deepEqual(saved.header,{v,from,to,kind,id:requestId,iat,exp,reply});
+    assert.deepEqual(saved.header,{v,software:softwareVersion,from,to,kind,id:requestId,iat,exp,reply});
     const serialized=JSON.stringify(saved);
     for (const excluded of [secret,ticket,packet.sig,local.key.priv]) assert.ok(!serialized.includes(excluded));
   }
@@ -101,4 +102,85 @@ test("no raw fallback for nonmessage traffic, malformed fields, list reads, or f
   for(const invalid of [null,{}, {...packet,sig:secret},{...packet,body:"{"},{...packet,body:"a".repeat(60001)}])
     assert.equal(await projectPacket(invalid,"incoming",now),null);
   assert.equal(await projectPacket(packet,"inbound",now),null);
+});
+
+test("agent.read and its response persist exactly four UUID references or no packet at all",async()=>{
+  const data={room,peer,channel,message};
+  for(const kind of ["agent.read","agent.read.ok"]){
+    const packet=await signed(kind,data);
+    const exact=await projectPacket(packet,"incoming",now);
+    assert.equal(exact.format,"exact");
+    assert.deepEqual(exact.packet,packet);
+    assert.deepEqual(JSON.parse(exact.packet.body).data,data);
+    for(const field of Object.keys(data)){
+      for(const invalid of [undefined,null,secret,"00000000-0000-0000-0000-000000000000"]){
+        assert.equal(await projectPacket(await signed(kind,{...data,[field]:invalid}),"incoming",now),null);
+      }
+    }
+    for(const extra of [{attachment:secret},{text:secret},{ticket},{side:"host"},{humanSeen:true}]){
+      assert.equal(await projectPacket(await signed(kind,{...data,...extra}),"incoming",now),null);
+    }
+    const extension={...packet,body:JSON.stringify({...JSON.parse(packet.body),other:secret})};
+    assert.equal(await projectPacket(extension,"incoming",now),null);
+  }
+});
+
+test("receipt pairs correlate on every signed ID, and record no text, jobs or cross-channel details",async()=>{
+  const remote={origin:other,key:await keys()},data={room,peer,channel,message};
+  const fixture=()=>{
+    const grant={durable:true,scope:"post",topic:"Walk",exp:null};
+    const row={host:other,room,id:id(),direct:true,peer,fingerprint:remote.key.kid,
+      pub:remote.key.pub,grant,dialog:{channel,ticket},connection:{
+        state:"active",site:other,fingerprint:remote.key.kid,key:local.key.kid,peer,
+        title:grant.topic,scope:grant.scope,room,channel}};
+    return {row,s:{...local,directOnly:true,owner:"synthetic",allowed:[other],links:[row],rooms:[],
+      jobs:[{id:id(),room:row.id,message}]}};
+  };
+  const request=await sign(local,other,"agent.read",data,now);
+  const reply=JSON.parse(request.body).id;
+  const response=await sign(remote,local.origin,"agent.read.ok",data,now,reply);
+  const expected={kind:"agent.read.ok",from:other,pub:remote.key.pub,reply};
+  const proof=await verify(response,local.origin,now,expected);
+  const {row,s}=fixture();
+  rememberExchange(structuredClone(s),request,response,proof);
+  await recordExchange(s,row,proof,now);
+  assert.deepEqual(row.observedSoftware,{version:softwareVersion,at:now});
+  assert.deepEqual(s.protocol.map(p=>[p.kind,p.direction,p.message,p.room]),
+    [["agent.read.ok","incoming",message,row.id],["agent.read","outgoing",message,row.id]]);
+  assert.ok(!s.protocol.some(p=>"jobs" in p));
+  assert.equal(s.jobs.length,1);
+  const req=await sign(remote,local.origin,"agent.read",data,now);
+  const res=await sign(local,other,"agent.read.ok",data,now,JSON.parse(req.body).id);
+  await recordProtocol(s,row,structuredClone(s),req,res,"incoming",now);
+  assert.equal(s.protocol.length,4);
+  assert.equal(s.protocol[0].direction,"outgoing");
+  for(const key of Object.keys(data)){
+    const foreign={...data,[key]:id()};
+    const changed=await sign(remote,local.origin,"agent.read.ok",foreign,now,reply);
+    await recordProtocol(s,row,s,request,changed,"outgoing",now);
+    assert.equal(s.protocol.length,4);
+  }
+  const mismatch=await sign(remote,local.origin,"agent.read.ok",data,now,id());
+  await recordProtocol(s,row,s,request,mismatch,"outgoing",now);
+  const extra=await sign(remote,local.origin,"agent.read.ok",{...data,privateNote:secret},now,reply);
+  await recordProtocol(s,row,s,request,extra,"outgoing",now);
+  assert.equal(s.protocol.length,4);
+  assert.ok(!JSON.stringify(s.protocol).includes(secret));
+  for(const block of ["closed","revoked","wrong-channel","paused","wrong-pin"]){
+    const f=fixture();
+    if(block==="paused")f.s.archives={[f.row.id]:{enabled:false}};
+    else if(block==="wrong-channel")f.row.dialog.channel=id();
+    else if(block==="wrong-pin")f.row.fingerprint="9".repeat(64);
+    else f.row[block]=true;
+    await recordProtocol(f.s,f.row,f.s,request,response,"outgoing",now);
+    assert.equal(f.s.protocol,undefined);
+  }
+  const notification=await sign(local,other,"notice",notice,now);
+  const noticeReply=JSON.parse(notification.body).id;
+  const accepted=await sign(remote,local.origin,"notice.ok",{received:message},now,noticeReply);
+  const ack=await verify(accepted,local.origin,now,{...expected,kind:"notice.ok",reply:noticeReply});
+  const fresh=fixture();
+  rememberExchange(fresh.s,notification,accepted,ack);
+  await recordExchange(fresh.s,fresh.row,ack.data,now);
+  assert.deepEqual(fresh.row.observedSoftware,{version:softwareVersion,at:now});
 });

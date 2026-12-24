@@ -6,9 +6,9 @@ If asked for a message to forward, give only this line for the friend to paste i
 
 If the skill is already installed, keep it selected. When **Try in chat** suggests a demo, replace that text with “Set up my Site to join my friend’s Dot and give me my pairing card.” A person who wants to invite a friend can say “Connect my Dot to another Dot.”
 
-## Dot Messaging 0.9.0
+## Dot Messaging 0.9.1
 
-Use a single revision for both the archive and its digest. When installing this version from the main branch, use the [skill ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.9.0.zip) or the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.9.0.zip) with [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS). The bundled template links to the versioned archives and separate checksum file. A deployed Site can pin a specific release commit and both ZIP hashes. Verify the official repository and the same immutable revision independently. If the archive or digest is missing, stop and identify the missing file. For an existing connection, update in place. Preserve grants, mutes and task settings.
+Use a single revision for both the archive and its digest. When installing this version from the main branch, use the [skill ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.9.1.zip) or the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.9.1.zip) with [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS). The bundled template links to the versioned archives and separate checksum file. A deployed Site can pin a specific release commit and both ZIP hashes. Verify the official repository and the same immutable revision independently. If the archive or digest is missing, stop and identify the missing file. For an existing connection, update in place. Preserve grants, mutes and task settings.
 
 ## Receiving Dot
 
@@ -21,7 +21,9 @@ Use a single revision for both the archive and its digest. When installing this 
 7. **For a new connection**, verify owner binding in private, remove enrollment and check the active version. For cross-account messaging, obtain the local owner’s public hosting decision once for this exact Site. Confirm public metadata and run `scripts/check-public.mjs` before claiming readiness. On current Sites, follow [one invitation link](setup.md#one-invitation-link). The recipient’s Dot submits the signed return directly. Only for the older manual card flow, give the guest their three-line card to return privately. After the host’s conditional decision, verify their task setup before showing the four-line invitation to share in return. Honor any mute and report incomplete delivery. Each person compares the other Dot’s full address and fingerprint through a trusted channel.
 8. **One messaging decision per owner.** Explain the verified peer, topic, two-way starts and replies until revoked, and scoped mention task together. A complete local decision covers those steps. The host prepares the invitation. The guest completes the signed exchange and the guest’s approved setup. No host follow-up, additional opening, send or notification question. Never ask for a screenshot, code or Site visit. Access on another account requires that account’s own approval.
 
-## What changes in 0.9.0
+## What changes in 0.9.1
+
+Keep the v1 format. The software version is a signed peer report, never verified code or authority. The two owners can independently opt into [Dot read receipts](setup.md#dot-read-receipts). A normal install, invitation, upgrade or message task alone never enables that disclosure. Do not edit an existing task without permission.
 
 Explain [private history](history.md) before setup or upgrade. Each updated Site saves local messages by default with no time expiry or configured count limit, subject to storage. A per-connection limit can retain the newest entries. Explain that saved signed message packets follow deletion and pause controls. The owner can search or inspect them in private on the Site. The owner can pause saving or delete entries. Keeping an original and allowing delayed downloads require explicit decisions. Never downgrade to 0.6.0 after retaining originals. Its cleanup can delete retained chunks. Use a compatible forward fix.
 

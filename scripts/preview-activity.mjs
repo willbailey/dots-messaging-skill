@@ -7,6 +7,7 @@ import {identityPanel,inviteStyles} from '../dot-messaging/assets/site/src/invit
 import {attachmentControl} from '../dot-messaging/assets/site/src/savedfile.mjs';
 import {shell,styles} from '../dot-messaging/assets/site/src/ui.mjs';
 import {activityDashboard} from '../dot-messaging/assets/site/src/dashboard.mjs';
+import {softwareVersion} from '../dot-messaging/assets/site/src/security.mjs';
 const target = process.argv[2];
 if (!target?.endsWith('.html')) throw Error('Choose a new HTML output path.');
 // Deterministic image fixture for an offline attachment inspector.
@@ -29,7 +30,7 @@ function marker(){
     part('IDAT',deflateSync(bytes)),part('IEND')]);
   return {data:image.toString('base64'),size:image.length,sha256:createHash('sha256').update(image).digest('hex')};
 }
-async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,image) {
+async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,image,software) {
   function add(el, tag, text = '', type = '') {
     const node = document.createElement(tag);
     node.textContent = text;
@@ -44,9 +45,10 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ima
   let invitationNumber=0;
   const channels=[
     {topic:'Weekend plans', origin:'https://dot.aspen.example', status:'active', durable:true,
-      transport:'p2p', scope:'post', delivery:{at:ago(4),outcome:'accepted'}},
+      transport:'p2p', scope:'post', delivery:{at:ago(4),outcome:'accepted'},
+      peerSoftware:{version:software,at:ago(3)},readReceipts:true},
     {topic:'Book club', origin:'https://dot.maple.example', status:'active', durable:true,
-      transport:'upgrading', scope:'post', lastActivityAt:ago(12)},
+      transport:'upgrading', scope:'post', readReceipts:false,lastActivityAt:ago(12)},
     {topic:'Garden swap', origin:'https://dot.alder.example', status:'active', durable:true,
       transport:'available', scope:'negotiate', lastActivityAt:ago(26)},
     {topic:'Cycling routes', origin:'https://dot.cedar.example', status:'active', durable:true,
@@ -68,9 +70,17 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ima
   rows[2].file={state:'retained',preview:true,download:true};
   rows[4].attachment={name:'dock.png',mime:'image/png',size:301924,sha256:'cd'.repeat(32)};
   rows[4].file={state:'expired',preview:false,download:false};
-  const packets=rows.map(({message,at,direction},i)=>({
-    message,ref:'sample-'+i,at,direction,kind:i===1?'read.ok':i===2?'notice':'peer.deliver'
-  }));
+  rows[0].agentReadAt=ago(3);
+  rows[1].agentReadAt=ago(4.5);
+  const packets=rows.flatMap(({message,at,direction,agentReadAt},i)=>{
+    const delivery={message,ref:'sample-'+i,at,direction,kind:i===1?'read.ok':i===2?'notice':'peer.deliver'};
+    if(!agentReadAt)return [delivery];
+    return [
+      {message,ref:'ack-'+i,at:agentReadAt+1,direction,kind:'agent.read.ok'},
+      {message,ref:'read-'+i,at:agentReadAt,direction:direction==='incoming'?'outgoing':'incoming',kind:'agent.read'},
+      delivery
+    ];
+  });
   const saved=new Map();
   for(const [i,channel] of channels.entries()){
     if(channel.status!=='active')continue;
@@ -80,15 +90,19 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ima
   }
   channels[0].archive = 'sample-archive';
   const events=[
-    [4,0,'delivery','Peer Site accepted delivery'],
-    [5,0,'protocol','Incoming · read.ok'],
-    [6,0,'protocol','Outgoing · notice'],
+    [3,0,'protocol','Sent · agent.read.ok','ack-0'],
+    [3,0,'protocol','Received · agent.read','read-0'],
+    [4,0,'delivery','Peer Site accepted delivery','sample-0'],
+    [4.5,0,'protocol','Received · agent.read.ok','ack-1'],
+    [4.5,0,'protocol','Sent · agent.read','read-1'],
+    [5,0,'protocol','Received · read.ok','sample-1'],
+    [6,0,'protocol','Sent · notice','sample-2'],
     [11,0,'connection','Connection activated'],
     [12,1,'connection','Peer-to-peer upgrade started'],
     [26,2,'notification','Mentions enabled'],
     [53,3,'permission','Ongoing messaging approved'],
     [180,4,'connection','Peer verified']
-  ].map(([minutes,channel,kind,label])=>({at:ago(minutes),channel,kind,label}));
+  ].map(([minutes,channel,kind,label,protocol])=>({at:ago(minutes),channel,kind,label,protocol}));
   const packetPage=(items,start=0)=>{
     const index=start ? packets.length-start : 0;
     const slice=items.slice(index,index+2);
@@ -114,15 +128,22 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ima
       identity.invite={active:false,singleUse:false,revision:null,pending:false};
       return {revoked:true};
     }
-    if(op==='activity')return {identity:structuredClone(identity),channels,events:events.map((e,i)=>i<3 && visible.includes(packets[i])?
-      {...e,protocol:packets[i].ref}:e),asOf:Date.now()};
+    if(op==='activity'){
+      const latest=visible.find(p=>p.kind==='agent.read');
+      const agentRead=latest?{at:latest.at,direction:latest.direction}:undefined;
+      return {identity:structuredClone(identity),channels:[{...channels[0],agentRead},...channels.slice(1)],
+        events:events.filter(e=>!e.protocol || visible.some(p=>p.ref===e.protocol)),asOf:Date.now()};
+    }
     if(op==='protocol_page' && args.archive==='sample-archive')return packetPage(visible,args.before);
     if(op==='protocol_detail'){
       const item=visible.find(row=>row.ref===args.ref);
       if(item){
         const message=kept.find(row=>row.message===item.message);
-        const data=item.kind==='read.ok'?{untrusted:[message]}:{message:item.message};
-        const fields={v:1,kind:item.kind,iat:item.at,data};
+        const receipt=item.kind==='agent.read' || item.kind==='agent.read.ok';
+        const data=receipt?{room:'3eb52887-cf14-4303-86db-8c033e18f564',channel:'49cef766-f05d-4fd5-8234-25db8cb106e3',
+          peer:'d76d271d-03b3-40d5-ae3f-1c2ce80b3136',message:item.message}:
+          item.kind==='read.ok'?{untrusted:[message]}:{message:item.message};
+        const fields={v:1,software,kind:item.kind,iat:item.at,data};
         const exact=item.kind!=='peer.deliver';
         const body=JSON.stringify(fields);
         const sum=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(body));
@@ -173,7 +194,7 @@ function previewEnvironment(){
   return {location,navigator};
 }
 const js='const {location,navigator}=('+previewEnvironment.toString()+')();await ('+demo.toString()+')('+
-  [activityDashboard,historyPanel,attachmentControl,identityPanel].map(f=>f.toString()).join(',')+','+JSON.stringify(marker())+');';
+  [activityDashboard,historyPanel,attachmentControl,identityPanel].map(f=>f.toString()).join(',')+','+JSON.stringify(marker())+','+JSON.stringify(softwareVersion)+');';
 const css=styles+(styles.includes(logStyles)?'':logStyles)+(styles.includes(inviteStyles)?'':inviteStyles)+
   ' .sample{margin-left:auto;background:#f1f1f1;color:#333;border-radius:.65rem;padding:.4rem .7rem;font-size:.82rem;letter-spacing:0}';
 const digest=text=>"'sha256-"+createHash('sha256').update(text).digest('base64')+"'";

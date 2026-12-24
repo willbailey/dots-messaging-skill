@@ -197,6 +197,17 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
         time.title=when(item.at);
         time.setAttribute('aria-label',time.title);
         add(bubble,'bdi',item.text,'hist-body');
+        if (number(item.agentReadAt) && item.agentReadAt>0 && item.agentReadAt<=8640000000000000) {
+          const read=add(bubble,'div','','hist-line hist-read');
+          add(read,'span',sent?'Peer Dot acknowledged reading':'Your Dot sent a read receipt');
+          const at=new Date(item.agentReadAt);
+          const label=at.toDateString()===today ? at.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})
+            : at.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
+          const receipt=add(read,'time',label);
+          receipt.dateTime=at.toISOString();
+          receipt.title=when(item.agentReadAt);
+          receipt.setAttribute('aria-label',receipt.title);
+        }
         const file=item.attachment;
         const hasFile=typeof file?.name==='string' && number(file.size);
         if (hasFile) {
@@ -333,6 +344,7 @@ export const logStyles=`
 .hist-bubble .hist-line{gap:.18rem .45rem;justify-content:start;font-size:.8rem}
 .hist-who{font-weight:675;color:#191919}
 .hist-bubble time{margin-left:auto}
+.hist-bubble .hist-read{margin-top:.45rem;color:#474747}
 .hist-empty{padding:.85rem .9rem;background:#f6f6f6;border-radius:.95rem}
 .hist-body,.hist-file{display:block;white-space:pre-wrap;unicode-bidi:plaintext;margin-top:.55rem}
 .hist-file{font-size:.88rem;color:#4c4c4c}

@@ -131,6 +131,8 @@ function prune(s, now) {
   for (const row of [...s.rooms, ...s.links]) {
     // Keep a monotonic claim marker, drop file metadata after its short lease.
     // Preserve ordering watermarks and pending receipt metadata, never expired bodies.
+    const c=row.dialog;
+    if(c)for(const field of ["sentRefs","fetched"])if(c[field])c[field]=c[field].filter(x=>x.exp>now);
     const peer=row.dialog?.peer;
     if (peer) for (const entry of peer.log) if (entry.at+900000<=now) delete entry.body;
     const offer=row.dialog?.offer;

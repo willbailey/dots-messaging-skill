@@ -127,6 +127,19 @@ export async function https(url, body, headers = {}) {
     headers: { "Content-Type": "application/json", ...headers },
   });
 }
+// Wire v1 remains stable across releases. A version is an authenticated
+// self-report from the peer, never evidence of permissions or installed code.
+export const softwareVersion = "0.9.1";
+export function validSoftwareVersion(value) {
+  return typeof value === "string" && value.length <= 20 &&
+    /^(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}$/.test(value);
+}
+// Keep proof of verification private to this request. Plain JSON or a copy
+// of a verified envelope must never be usable as a fresh observation.
+const softwareProofs = new WeakMap();
+export function verifiedSoftware(p) {
+  return softwareProofs.get(p);
+}
 const curve = { name: "ECDSA", namedCurve: "P-256" };
 const algo = { name: "ECDSA", hash: "SHA-256" };
 export async function keys() {
@@ -141,6 +154,7 @@ export async function keys() {
 export async function sign(state, to, kind, data, now, reply = null) {
   const body = JSON.stringify({
     v: 1,
+    software: softwareVersion,
     from: state.origin,
     to,
     kind,
@@ -175,6 +189,7 @@ export async function verify(packet, here, now, expect = {}) {
     const p = JSON.parse(body);
     check(
       p.v === 1 &&
+        (!Object.hasOwn(p,"software") || validSoftwareVersion(p.software)) &&
         origin(p.from) !== here &&
         p.to === here &&
         identifier(p.id) &&
@@ -204,6 +219,12 @@ export async function verify(packet, here, now, expect = {}) {
         utf("dot-room/1\n" + body),
       ),
     );
+    if (Object.hasOwn(p,"software")) {
+      softwareProofs.set(p, Object.freeze({
+        version:p.software, from:p.from, fingerprint:await hash(p.pub),
+        pub:p.pub, iat:p.iat, exp:p.exp
+      }));
+    }
     return p;
   } catch {
     throw new Fault("invalid_proof", 403);

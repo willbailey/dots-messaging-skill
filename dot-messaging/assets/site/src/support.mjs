@@ -1,9 +1,24 @@
+import {verifiedSoftware} from "./security.mjs";
+
 // Optional compatibility hints carried by existing signed v1 proofs. Peers
 // can describe support, never dictate an upgrade, URL, grant or action.
 export const wireSupport = Object.freeze({
-  v:1, features:Object.freeze(["durable","files","png","p2p"]),
+  v:1, features:Object.freeze(["durable","files","png","p2p","agent-read"]),
 });
 const hintLifetime = 24*60*60*1000;
+
+// The caller must first authorize this operation and consume its nonce. Only
+// the original verified proof for this exact pin can update the local display.
+export function observeSoftware(row,p,now) {
+  const proof=verifiedSoftware(p);
+  if (!proof || !row?.direct || row.revoked || row.closed || row.connection?.state==="revoked" ||
+      !Number.isSafeInteger(now) || proof.iat>now+5000 || proof.exp<=now ||
+      proof.from!==p.from || proof.pub!==p.pub || proof.version!==p.software ||
+      proof.from!==(row.host || row.direct.site) ||
+      proof.fingerprint!==(row.host ? row.fingerprint : row.direct.fingerprint) ||
+      row.observedSoftware?.at>now) return;
+  row.observedSoftware={version:proof.version,at:now};
+}
 
 export function noteSupport(row, data, now) {
   delete row.compatibility;

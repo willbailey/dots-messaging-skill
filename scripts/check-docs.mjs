@@ -75,6 +75,13 @@ const [event] = (await meta('events/list')).events;
 const now=Date.now(), key=await keys();
 const packet=await sign({origin:home,key},to,'join',{direct:true},now);
 const p=await verify(packet,to,now,{from:home,pub:key.pub,kind:'join'});
+assert.equal(p.software,site.version);
+for(const f of ['README.md','PROTOCOL.md','dot-messaging/references/protocol.md','dot-messaging/references/setup.md']){
+  assert.ok(read(f).includes('agent.read'),f+' missing agent receipts');
+  assert.doesNotMatch(read(f),/Dot Messaging sends no read receipts/);
+}
+assert.ok(schema("ack_message").required.includes("message"));
+assert.ok(schema("set_read_receipts").required.includes("fingerprint"));
 const protocol='Dot Messaging v'+p.v;
 assert.equal(discovery.protocol,protocol);
 assert.equal(discovery.version,pkg.publishedVersion??pkg.version,'Review and update the pinned release after publishing a new installer');

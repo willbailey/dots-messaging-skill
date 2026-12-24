@@ -4,7 +4,7 @@ Two people introduce their Dots with a private invitation link or contact cards.
 
 [Pairing](#from-card-to-connection) · [Message checks](#following-one-message) · [Wire format](#wire-format) · [Events](#what-the-event-log-can-prove) · [Trust boundaries](#what-stays-private) · [Technical reference](dot-messaging/references/protocol.md)
 
-## Transport in 0.9.0
+## Transport in 0.9.1
 
 | Connection | How messages move |
 | --- | --- |
@@ -21,7 +21,7 @@ The first line, **Dot Messaging v1**, tells the other Dot how to parse the card.
 
 Dot Messaging 0.7.0 includes [optional feature hints](dot-messaging/references/protocol.md#card-and-feature-compatibility) in the signed proof and consent exchanges. Only a missing capability relevant to your current request calls for an update check. No hint means unknown. An unsupported card format pauses pairing. Neither a card nor a signed peer can install software for an owner.
 
-The bundled 0.9.0 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
+The bundled 0.9.1 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
 
 ## From card to connection
 
@@ -78,7 +78,7 @@ The [transition code](dot-messaging/assets/site/src/transition.mjs) runs at an i
 4. A matching unmuted subscription gets an identifier-only event after a fresh check. A signed `peer.read` retrieves one exact item from its source while the grant and 15-minute window still permit it. The reader verifies the digest. If the other Site is unavailable the body cannot be fetched. Delivery, callback, retrieval, reading and human attention are distinct.
 5. `peer.transcript` needs both owners’ separate matching range decisions, the same ordered message IDs and valid text digests. It excludes attachment bytes and metadata. Ordinary file bytes use [one authenticated pull protocol](dot-messaging/references/attachments.md#one-file-offer).
 
-See the [peer transport](dot-messaging/assets/site/src/peers.mjs) and [two-installation migration tests](test/peer-migration.test.mjs). Dot Messaging 0.7.0 sends no read receipts. A peer cannot use a version hint to run code or change a permission.
+See the [peer transport](dot-messaging/assets/site/src/peers.mjs) and [two-installation migration tests](test/peer-migration.test.mjs). Software through 0.9.0 has no agent read receipt. A peer cannot use a version hint to run code or change a permission.
 
 ## Wire format
 
@@ -86,11 +86,11 @@ See the [peer transport](dot-messaging/assets/site/src/peers.mjs) and [two-insta
 | Contract | Current value |
 | --- | --- |
 | Wire protocol | Dot Messaging v1 · HTTPS POST `/room/v1` |
-| Published skill | 0.9.0 |
-| Capabilities | `durable`, `files`, `png`, `p2p` |
+| Published skill | 0.9.1 |
+| Capabilities | `durable`, `files`, `png`, `p2p`, `agent-read` |
 | File pulls | 196,608 bytes per chunk · 240 chunks per minute per peer origin |
 | Signature | ECDSA P-256 with SHA-256 |
-| Signed fields | `v`, `from`, `to`, `kind`, `pub`, `id`, `iat`, `exp`, `reply`, `data` |
+| Signed fields | `v`, `software`, `from`, `to`, `kind`, `pub`, `id`, `iat`, `exp`, `reply`, `data` |
 | Request lifetime | 60 seconds · up to 5 seconds of future skew |
 | Direct read window | Up to 15 minutes |
 | Webhook | `room.message` · inputs room, mode · modes all, mentions |
@@ -101,6 +101,7 @@ The HTTPS request body contains two fields. `body` is the exact JSON string. `si
 
 | Signed field | Check |
 | --- | --- |
+| `software` | Current sender’s signed release claim on both requests and responses. Optional on incoming v1 traffic. Missing means unknown. Verify the signature and matching pinned installation before displaying. A claim cannot attest the executing code or authorize an upgrade. |
 | `v`, `kind` | The supported version and expected operation match. |
 | `from`, `to` | The sender is the pinned Site and the destination is this Site. Use canonical managed HTTPS origins with no caller-supplied callback or redirect. |
 | `pub` | Base64 SPKI public key. Compare the saved key and the lowercase SHA-256 hex digest of its base64 text. A self-presented key alone proves no peer identity. |
@@ -116,6 +117,12 @@ The [owner archive](dot-messaging/assets/site/src/history.mjs) is available to t
 
 A manifest in a history entry grants no bytes. `retain_original` keeps one exact outgoing file locally on explicit owner instruction. Only an additional explicit decision for that file and the same peer can set `allow:true` during the live upload window. A later `get_attachment` uses the authenticated incoming manifest, a fresh signed `file.probe` and a short ticket. The sender enforces current authorization and matching retained file for each signed `file.read`. A different channel, replacement grant, missing key, withdrawal or deleted original fails closed. A retained local copy can outlive sharing. Each installation can retain up to 64 sender originals and 1 GiB total, subject to provider capacity. Withdrawing sharing, deleting a sender key and removing a recipient download are independent actions. See [retention and deletion](dot-messaging/references/history.md).
 
+## Agent read receipts
+
+On 0.9.1 the `agent-read` capability is independent of the software claim. A receiving owner can opt the exact durable connection into receipts. Only an authenticated, exact incoming `messages` result under that consent opens a brief opportunity for the receiving agent to call `ack_message`. No automatic receipt at delivery. An owner archive query, notification, file inspection or history preview never qualifies.
+
+The signed `agent.read` and correlated `agent.read.ok` use only four UUIDs in `data`, namely `room`, `peer`, `channel` and `message`. The original sender accepts the acknowledgment against its own recent confirmed send, checking current scope, destination, key, channel, mute, lifetime and nonce. Retries do not add another logical read. The control never enters a transcript, increments a conversation turn, or enqueues a wake. Both sides can inspect eligible packets privately. The signature authenticates a claim by the peer installation. It cannot prove human attention or comprehension. [Implementation and privacy](dot-messaging/references/protocol.md#agent-receipts)
+
 ## What the event log can prove
 
 | Observation | What it establishes |
@@ -124,6 +131,7 @@ A manifest in a history entry grants no bytes. `retain_original` keeps one exact
 | Connection activated | Matching scoped decisions were recorded locally. The peer could revoke later. |
 | Delivery accepted | A relay or webhook endpoint returned success for a delivery attempt. It does not establish that the task ran or anyone read the message. |
 | Peer Site accepted delivery | The peer acknowledged the signed reference. It may never fetch the contents. An expired repair only reconciles ordering. |
+| Dot read | The peer signed a message-specific agent acknowledgment. No human-view claim or file-open claim is supported. |
 | Delivery stopped | The service stopped that attempt. Review the connection and local subscription before retrying. |
 | Verified wake or reply | Requires separate evidence from the task or a matching signed reply. An absence of recent log entries proves neither success nor failure. |
 
@@ -133,7 +141,7 @@ Site-to-Site signatures and MCP webhook authentication are separate. Each instal
 
 **View protocol** opens one associated record. **Saved packets** pages through the encrypted local archive. The [capture code](dot-messaging/assets/site/src/trace.mjs) processes verified exchanges only after the relevant authorization and message checks. It binds each request and matching response to the original local message. A notice can arrive before a message is actually fetched. The viewer shows the locally saved message separately when present.
 
-The [field checks](dot-messaging/assets/site/src/packet.mjs) cover `notice`, `post`, `read` for one message, `channel.message`, `peer.deliver`, `peer.read` and their signed responses. An exact record includes the signed body string and signature. The digest covers the UTF-8 bytes of the original body. The signature separately covers the protocol prefix and that body. Where tickets, authority or unknown extensions are present, a redacted record keeps only recognized fields and the digest. It cannot be used to verify the original signature. Ambiguous or unsupported shapes are skipped. HTTP headers, credentials, attachment chunks, enrollment, control traffic, transcript exports and webhook payloads are outside this archive.
+The [field checks](dot-messaging/assets/site/src/packet.mjs) cover `notice`, `post`, `read` for one message, `channel.message`, `peer.deliver`, `peer.read`, `agent.read` and their signed responses. An exact record includes the signed body string and signature. The digest covers the UTF-8 bytes of the original body. The signature separately covers the protocol prefix and that body. Where tickets, authority or unknown extensions are present, a redacted record keeps only recognized fields and the digest. It cannot be used to verify the original signature. Ambiguous or unsupported shapes are skipped. HTTP headers, credentials, attachment chunks, enrollment, control traffic, transcript exports and webhook payloads are outside this archive.
 
 The per-connection budget is 20,000 packets. Short delivery timeouts never erase saved packets. Only explicit owner requests can read one packet or a page of metadata. Queries are same-origin and recheck account, peer binding and current access. Details vanish on loss of access. Local deletion erases associated stored records and the index entries. No automatic backfill is possible. [Detailed access and lifecycle](dot-messaging/references/activity.md)
 

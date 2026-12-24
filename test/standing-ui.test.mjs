@@ -303,6 +303,23 @@ test("revoked invitations survive refresh without a guest record or reopening co
   }
 });
 
+test("read receipt consent is displayed on an active pair and changed only in private chat",async()=>{
+  for (const host of [true,false]) for(const state of ["active","revoked","pending"]) {
+    const f=durableFixture(host,state);
+    f.row.readReceipts=host;
+    const ui=await render(f);
+    const copy=ui.nodes.map(n=>n.textContent).join(" ");
+    if(state==="active"){
+      assert.ok(copy.includes("Send Dot read receipts · "+(host?"On":"Off")));
+      assert.ok(copy.includes("ask your Dot in private chat"));
+      assert.deepEqual(ui.nodes.filter(n=>n.tag==="button").map(n=>n.textContent),["Revoke access"]);
+    }else assert.doesNotMatch(copy,/read receipts/i);
+    assert.deepEqual(ui.calls,[{op:"session"},{op:"room_status"}]);
+    const outside=await render(f,{session:{owner:false}});
+    assert.doesNotMatch(outside.nodes.map(n=>n.textContent).join(" "),/read receipts/i);
+  }
+});
+
 test("only the owner sees the local preview choice without previewing any peer content",async()=>{
   for (const host of [true,false]) {
     const f=durableFixture(host,"active");

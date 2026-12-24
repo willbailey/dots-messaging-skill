@@ -148,6 +148,7 @@ async function exercise(t,archive,checksum,protocol) {
   assert.equal(wakes.length,4);
   assert.ok(frames.includes("peer.deliver"));
   assert.deepEqual(await consent(),approved);
+  assert.ok(!frames.includes("agent.read"));
   const traffic=frames.length;
   for(const [side,id] of [[a,room],[b,link]]){
     const ids=[fourth,third,second,first];
@@ -178,6 +179,9 @@ async function exercise(t,archive,checksum,protocol) {
 
 test("published 0.7.0 ZIP upgrades in place with both signed delivery directions, original credentials and private history",
   t=>exercise(t,"downloads/dot-messaging-0.7.0.zip","9f131a1923a5190026b840c14a5019a59f7840919a76fbb2d73f30ae9acf6145",false));
+
+test("0.9.0 ZIP upgrades with unchanged consent, delivery, packet history and no implicit read disclosures",
+  t=>exercise(t,"downloads/dot-messaging-0.9.0.zip","2289219ad026506ffed536fa46e8f3203dc7a4fc010a2488f3f95767297d395a",true));
 
 // A private candidate is intentionally absent from public source distributions.
 const priorCandidate="release/dot-messaging-0.8.0.zip";

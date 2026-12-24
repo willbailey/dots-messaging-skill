@@ -2,7 +2,8 @@ import {saveHistory} from "./history.mjs";
 import {recordExchange,rememberExchange,recordProtocol} from "./trace.mjs";
 import {migrateTransport,transitionIncoming} from "./transition.mjs";
 import {peerIncoming,peerAction,deliveryTarget} from "./peers.mjs";
-import {wireSupport,noteSupport} from "./support.mjs";
+import {incomingRead,acknowledgeMessage} from "./receipts.mjs";
+import {wireSupport,noteSupport,observeSoftware} from "./support.mjs";
 import {
   origin,
   check,
@@ -125,7 +126,7 @@ export function relay(ctx) {
       const peer = identifier(receipt.data.peer);
       const prev = st.links.find((l) => l.host === host && l.room === room);
       if (prev?.peer === peer && prev.pub === receipt.pub) {
-        if (direct) noteSupport(prev,receipt.data,clock());
+        if (direct) {noteSupport(prev,receipt.data,clock());observeSoftware(prev,receipt,clock());}
         authorize?.(st,prev);
         return { link: prev.id, peer };
       }
@@ -142,7 +143,7 @@ export function relay(ctx) {
         mode: "off",
         until: 0,
       });
-      if (direct) noteSupport(st.links.at(-1),receipt.data,clock());
+      if (direct) {noteSupport(st.links.at(-1),receipt.data,clock());observeSoftware(st.links.at(-1),receipt,clock());}
       authorize?.(st,st.links.at(-1));
       audit(st, "host_verified", id, host, clock());
       return { link: id, peer };
@@ -184,11 +185,15 @@ export function relay(ctx) {
       if (!st.directOnly || !["post","read","channel.message","notice","peer.read","peer.deliver"].includes(p.kind)) return value;
       const row=st.links.find(l=>l.room===room && l.host===p.from && l.peer===d.peer && l.pub===p.pub)
         ?? st.rooms.find(r=>r.id===room && r.members[0]?.pub===p.pub);
+      if(row)observeSoftware(row,p,clock());
       const response=await sign(st,p.from,p.kind+".ok",value,clock(),p.id);
       await recordProtocol(st,row,s,packet,response,"incoming",clock());
       return {[signed]:response};
     };
     let out;
+    if(p.kind==="agent.read"){
+      return change(st=>incomingRead(st,s,packet,p,fingerprint,clock(),db));
+    }
     if (typeof p.kind==="string" && p.kind.startsWith("transport.")) {
       out=await change(st=>transitionIncoming(st,p,clock(),fingerprint));
     } else if (p.kind==="peer.deliver") {
@@ -288,7 +293,7 @@ export function relay(ctx) {
             clock(),
           ),
         };
-        if (d.direct === true) noteSupport(getRoom(st,room),proof.data,clock());
+        if (d.direct === true){noteSupport(getRoom(st,room),proof.data,clock());observeSoftware(getRoom(st,room),proof,clock());}
         return response;
       }, clock());
     } else if (p.kind==="connection.sync") {
@@ -563,6 +568,7 @@ export function relay(ctx) {
     transfer:a=>transferPart(ctx,a,exchange),
     fileProbe:(s,to,pub,data)=>exchange(s,to,pub,"file.probe",data),
     imagePiece:(s,row,c,f,i)=>fetchPiece(s,row,c,f,i,exchange),
+    ack:a=>acknowledgeMessage(ctx,exchange,a),
     connection:syncConnection,
     channel:routeChannel,
     peer:(op,a)=>peerAction({db,clock,exchange},op,a),

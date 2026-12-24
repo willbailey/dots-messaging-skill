@@ -28,6 +28,7 @@ for (const file of [
   "channels",
   "transition",
   "peers",
+  "receipts",
   "relay",
   "events",
   "activity",

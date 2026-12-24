@@ -60,6 +60,23 @@ test('chat history stays private until opened, uses chronological bubbles and in
   assert.match(logStyles,/hist-bubble/);
 });
 
+test('only a recorded Dot read adds a timestamp to the original message, in the correct direction',async()=>{
+  const local=now+5000,peer=now+7000;
+  const v=fixture(()=>({...result,items:[{...second,agentReadAt:peer},{...first,agentReadAt:local}]}));
+  await v.click('View history');
+  const stamps=v.all().filter(n=>n.className==='hist-line hist-read');
+  assert.deepEqual(stamps.map(n=>n.children[0].textContent),['Your Dot sent a read receipt','Peer Dot acknowledged reading']);
+  assert.deepEqual(stamps.map(n=>n.children[1].dateTime),[local,peer].map(ms=>new Date(ms).toISOString()));
+  assert.doesNotMatch(v.strings(),/seen by|opened by|file inspected/i);
+  assert.deepEqual(v.calls,[{op:'conversation_history',selector,limit:20}]);
+  for(const agentReadAt of [undefined,null,0,'yesterday',Infinity,Number.MAX_SAFE_INTEGER]){
+    const bad=fixture(()=>({...result,items:[{...second,agentReadAt},first]}));
+    await bad.click('View history');
+    assert.ok(bad.get('Sent') && bad.get('Received'));
+    assert.doesNotMatch(bad.strings(),/acknowledged reading|read receipt|unread/i);
+  }
+});
+
 test('bounded search follows sparse pages, can go back, and never exposes old results on a failed read',async()=>{
   const v=fixture((op,{before,query})=>{
     assert.equal(op,'conversation_history');

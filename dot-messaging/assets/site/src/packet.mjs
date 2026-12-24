@@ -1,6 +1,6 @@
 // Archive helper only. The caller first validates the Site signature and
 // authorizes this exact operation. Never use an archive record as a request.
-import {check, identifier, bounded, decode, hash, origin} from "./security.mjs";
+import {check, identifier, bounded, decode, hash, origin, validSoftwareVersion} from "./security.mjs";
 import {fileMeta} from "./files.mjs";
 
 // Rebuild each supported payload from known typed fields. New extensions
@@ -37,7 +37,10 @@ const packetMessage=packetFields({
 const packetRoute={room:identifier,peer:identifier};
 const packetChannel={...packetRoute,channel:identifier};
 const packetPeer={...packetChannel,side:packetEnum("host","guest")};
+const packetReadReceipt=packetFields({...packetChannel,message:identifier});
 const packetSchemas=new Map([
+  ["agent.read",packetReadReceipt],
+  ["agent.read.ok",packetReadReceipt],
   ["notice",packetFields({...packetRoute,message:identifier,channel:packetOptional(identifier),
     at:packetPositive,mention:packetNullable(packetActor)})],
   ["notice.ok",packetFields({received:identifier})],
@@ -85,12 +88,16 @@ export async function projectPacket(packet,direction,at) {
       typeof p.pub==="string" && p.pub.length<200 && decode(p.pub).length===91 &&
       identifier(p.id) && Number.isSafeInteger(p.iat) && p.exp===p.iat+60000 &&
       (p.kind.endsWith(".ok")?identifier(p.reply):p.reply===null));
+    if (Object.hasOwn(p,"software")) check(validSoftwareVersion(p.software));
+    const software=Object.hasOwn(p,"software")?{software:p.software}:{};
     const data=project(p.data);
     const {v,from,to,kind,pub,id,iat,exp,reply}=p;
-    const exact=packetEqual(p,{v,from,to,kind,pub,id,iat,exp,reply,data});
+    const exact=packetEqual(p,{v,...software,from,to,kind,pub,id,iat,exp,reply,data});
+    // Read acknowledgments have no extension fields, even in redacted form.
+    if (project===packetReadReceipt && !exact) return null;
     const base={kind,direction,at,digest:await hash(body)};
     return exact ? {...base,format:"exact",packet:{body,sig},data:null}
-      : {...base,format:"redacted",packet:null,data,header:{v,from,to,kind,id,iat,exp,reply},
+      : {...base,format:"redacted",packet:null,data,header:{v,...software,from,to,kind,id,iat,exp,reply},
         reason:"Only recognized message fields are shown. The digest covers the original signed body."};
   } catch {
     // An unsupported shape must never fall back to storing the original.

@@ -36,8 +36,21 @@ export function stageProtocol(s,room,message,ref,detail) {
 
 // Explicit projection. No spread of a signed peer object, guidance, identity
 // credentials, policy, ticket, raw data, private key or remote URL for fetching.
+export function noteReadTime(s,room,message,at){
+  pendingHistory(s).push({room,message,readAt:at});
+}
 export function saveHistory(s,row,msg,direction) {
   if (!s.directOnly || !row?.direct || !msg || msg.synthetic) return;
+  // Control evidence is independent of saving text. Keep only a short
+  // bounded set of confirmed sends, bound to this exact active channel.
+  if(direction==="outgoing" && row.connection?.state==="active" && msg.channel &&
+     row.dialog?.channel===msg.channel && !row.dialog.closed){
+    const refs=row.dialog.sentRefs??=[];
+    if(!refs.some(x=>x.id===msg.id)){
+      refs.unshift({id:identifier(msg.id),exp:msg.at+retention});
+      refs.length=Math.min(45,refs.length);
+    }
+  }
   const site=row.host || row.direct.site;
   const fingerprint=row.host?row.fingerprint:row.direct.fingerprint;
   check(typeof site==="string" && /^[a-f0-9]{64}$/.test(fingerprint),"history_identity",403);
@@ -217,13 +230,22 @@ export function ownerArchive(db,key,home,read,change) {
       // Tombstones contain no text. They fence retries through the entire
       // original message lifetime, including allowed clock skew.
       const fence=now+retention+5000;
-      if (w.protocol) {
+      if(w.readAt){
+        // Never reinsert a deleted, evicted or paused message for a receipt.
+        const row=await db.prepare("SELECT entry,sealed FROM owner_history WHERE bucket=? AND entry=? AND sealed IS NOT NULL").bind(bucket,tag).first();
+        if(row && s.archives[w.room]?.enabled){
+          const item=await open(row,bucket,w.room);
+          item.agentReadAt=w.readAt;
+          statements.push(db.prepare("UPDATE owner_history SET sealed=? WHERE bucket=? AND entry=? AND sealed IS NOT NULL AND "+guard)
+            .bind(await seal(item,bucket,tag),bucket,tag,revision));
+        }
+      } else if (w.protocol) {
         if (!s.archives[w.room].enabled) continue;
         const {ref,detail}=w.protocol;
         const binding=await bindingOf(s,w.room,bucket);
         const packet=await packetTag(bucket,ref);
         const value=await sealPacket({ref,message:w.message,detail},bucket,binding,tag,packet);
-        const condition=textPackets.has(detail.kind)
+        const condition=(textPackets.has(detail.kind)||detail.kind==="agent.read"||detail.kind==="agent.read.ok")
           ? "EXISTS(SELECT 1 FROM owner_history WHERE bucket=? AND entry=? AND sealed IS NOT NULL)"
           : "NOT EXISTS(SELECT 1 FROM owner_history WHERE bucket=? AND entry=? AND sealed IS NULL)";
         statements.push(db.prepare("INSERT OR IGNORE INTO owner_protocol(bucket,binding,entry,packet,sealed) SELECT ?,?,?,?,? WHERE "+guard+

@@ -1,5 +1,12 @@
 # Dot Messaging releases
 
+## 0.9.1 · Signed software versions and opt-in Dot read receipts
+
+- Keep Dot Messaging v1 compatible. Sign a separate software version in requests, replies and acknowledgments. Display the peer’s signed report and observation time. Earlier packets remain readable.
+- Distinguish Site delivery from `agent.read`. A receiving owner can opt one durable topic into message-specific read acknowledgment. The receiving Dot first fetches the exact authorized text. No reply, task wake, file read or human-view claim follows from a receipt.
+- [Update in place](dot-messaging/references/provision.md#update-and-removal) without changing any approval or saved task. Existing and new installations start with read receipts off. [Enable or disable them](dot-messaging/references/setup.md#dot-read-receipts) separately. No new database migration after 0.9.0.
+- Retain both previous 0.9.0 downloads and checksums. Tests use isolated Sites, real signatures, simulated accounts and local webhook delivery.
+
 ## 0.9.0 · One-link invitations, conversation history and signed packets
 
 - Create reusable or single-use invitations from the private dashboard or chat. Display only a deliberately configured Dot identity. Review the signed return card privately with optional inbox alerts. Keep independent owner decisions and reciprocal proof.

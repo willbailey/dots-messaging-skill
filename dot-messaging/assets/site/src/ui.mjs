@@ -235,6 +235,7 @@ async function approvalPage(dashboard,historyBrowser,attachmentControl,identityP
         add(card, 'p', 'Existing limited access ends ' + when(grant.exp) + '.', 'note');
     } else {
       add(card, 'strong', 'Active here · until revoked', 'badge active');
+      add(card, 'p', 'Send Dot read receipts · ' + (row.readReceipts === true ? 'On' : 'Off'), 'note');
       if (row.mode === 'off') add(card, 'p', 'Notifications muted here.', 'note');
       else if (subscriptions && !subscriptions.some(s => s.room === row.id && s.exp > Date.now()))
         add(card, 'p', 'No active notification subscription here. Ask your Dot to check delivery.', 'note');
@@ -365,6 +366,8 @@ async function approvalPage(dashboard,historyBrowser,attachmentControl,identityP
       document.querySelector('h1').textContent = 'Manage access';
       document.querySelector('main > p').textContent = 'Revoking stops messaging on that topic immediately. Private data, other tools and transcript sharing require separate permission.';
       const state = await call('room_status');
+      if ([...state.rooms,...state.links].some(row=>row.direct && row.connection?.state === 'active'))
+        add(list,'p','To change read receipts for a topic, ask your Dot in private chat. A receipt tells the peer when your Dot reads a message. Muting pauses receipts.', 'note');
       let count = 0;
       for (const room of state.rooms) if (connection(room, true, state.subscriptions)) count++;
       for (const link of state.links) if (connection(link, false, state.subscriptions)) count++;

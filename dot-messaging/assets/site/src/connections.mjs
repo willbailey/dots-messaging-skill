@@ -1,4 +1,4 @@
-import {wireSupport,noteSupport} from "./support.mjs";
+import {wireSupport,noteSupport,observeSoftware} from "./support.mjs";
 import {check,identifier,uid,bounded,consume,rate} from "./security.mjs";
 import {getLink,getRoom,grantBinding,discardDialog} from "./rooms.mjs";
 import {sendNotice} from "./notices.mjs";
@@ -123,6 +123,8 @@ function activate(s,row,data,now) {
 // and legacy APIs must never turn a withdrawal back into an approval.
 export function withdraw(s,row,now) {
   delete row.compatibility;
+  delete row.observedSoftware;
+  delete row.readReceipts;
   delete row.imageReceipt;
   if (row.invitation) {
     const {peer,title,site,fingerprint,key}=row.invitation;
@@ -172,6 +174,7 @@ export function connectionIncoming(s,p,pin,now) {
     }
   }
   noteSupport(row,d,now);
+  observeSoftware(row,p,now);
   return assertion(row);
 }
 export async function connectionAction({db,clock,exchange},op,a) {
@@ -216,6 +219,7 @@ export async function connectionAction({db,clock,exchange},op,a) {
     else if (receipt.data.state==="approved") activate(s,current,receipt.data,clock());
     else check(receipt.data.state==="waiting" && live.state==="pending","peer_not_ready",409);
     noteSupport(current,receipt.data,clock());
+    observeSoftware(current,receipt,clock());
     return {...connectionView(current.connection),confirmed:true};
   },clock());
 }

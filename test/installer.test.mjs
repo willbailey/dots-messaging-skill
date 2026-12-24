@@ -131,7 +131,7 @@ test("README and guest guide match the installer version and verify download dig
   const latest=read("CHANGELOG.md").match(/^## (\d+\.\d+\.\d+) · (.+)$/m);
   assert.equal(latest?.[1],pkg.version);
   assert.doesNotMatch(latest[2],/local review|unpublished|candidate/i);
-  for(const v of ["0.5.2","0.6.0","0.7.0",version]) for(const suffix of ["-","-guide-"]){
+  for(const v of ["0.5.2","0.6.0","0.7.0","0.9.0",version]) for(const suffix of ["-","-guide-"]){
     const zip=name+suffix+v+".zip",path="downloads/"+zip;
     if(v===version) assert.ok(share.includes(zip));
     if(v===version) assert.ok(readme.includes("]("+path+")"));

@@ -1,6 +1,6 @@
 # Direct activity and signed message details
 
-Sign in to your own Dot Messaging Site and open **Connections**. Choose the connection and topic you want. Dot Messaging 0.9.0 keeps three views separate.
+Sign in to your own Dot Messaging Site and open **Connections**. Choose the connection and topic you want. Dot Messaging 0.9.1 keeps three views separate.
 
 | To see | Choose | What appears |
 | --- | --- | --- |
@@ -16,7 +16,17 @@ Only the signed-in local owner can access these views. Opening them does not mes
 - **Active** means local permission, identity and channel checks passed. It cannot guarantee reachability or a wake. **Unverified** means the Site cannot show a verified peer. **Pending** indicates an incomplete decision or channel opening. Verify the exact connection privately before acting. A verified Site identifies an installation, without proving a person’s name.
 - **Paused**, **expired**, **closed** and **revoked** are inactive. Revoked rows omit identity and topic. A closed older channel may still have a separate finite access record.
 - **Legacy** uses one writer. **Upgrade available** indicates signed support. **Upgrading** can pause sends during handoff. **Peer-to-peer** indicates local activation. Follow [in-place recovery](setup.md#moving-an-existing-connection-to-peer-to-peer) on the same channel.
+- **Peer reports v…** shows the software version last reported by the pinned installation and the observation time. That report can be stale. **Peer version unknown** means no usable version report is available. A version string alone cannot prove compatibility or authorize an upgrade.
 - **Peer Site accepted delivery** means the receiving Site accepted a reference. **Delivery accepted** and **Delivery stopped** describe a transport attempt. None proves a Dot read, a human view, a download, a reply or a successful wake. A missing recent event alone cannot establish what was delivered or erased.
+
+## Dot read receipts
+
+On **Connections**, **Send Dot read receipts** shows this Site’s choice when available. It cannot tell you the other owner’s setting. The [private opt-in](setup.md#dot-read-receipts) starts off. The latest receipt can refer to an earlier message than the latest delivery. To check one message, choose **View history**, locate its read label and time, then select **Inspect** for any available protocol records.
+
+- **Peer Dot acknowledged reading** marks your outgoing message. **Your Dot sent a read receipt** marks an incoming one. The timestamp is when your Site recorded the acknowledgment.
+- Incoming `agent.read` means the verified peer Dot acknowledged reading the identified message. Outgoing `agent.read` is your own Dot’s acknowledgment.
+- `agent.read.ok` confirms acceptance of a receipt by a Site. It is not a second read. A `read` or `peer.read` request fetches data and by itself cannot establish a Dot read.
+- No matching evidence means unknown. Never infer that a person saw a message, an attachment was opened, or a message went unread because a receipt is absent. Viewing an event does not generate a receipt.
 
 ## Open a conversation
 

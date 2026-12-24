@@ -74,7 +74,9 @@ async function rehearse(dest) {
       for (const operation of ["connect_peer","sync_peer","claim_notice","claim_offer","receive_image","set_image_receipt","set_sharing","revoke_peer","channel_message"])
         assert.ok(catalog.some(t=>t.name===operation));
       if (catalog.some(t=>t.name==="conversation_history")) {
-        if(version==="0.9.0"){
+        if(version==="0.9.1")for(const op of ["set_read_receipts","ack_message"])
+          assert.ok(catalog.some(t=>t.name===op));
+        if(version==="0.9.0" || version==="0.9.1"){
           for(const name of ["claim_invitation","invite_create","invite_revoke","invitation_requests",
             "accept_invite","decline_invite","request_invite","history_limit","set_history_limit"])
             assert.ok(catalog.some(t=>t.name===name),name);

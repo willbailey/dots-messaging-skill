@@ -328,3 +328,142 @@ test("one generic offer does not grant transfer or inspection, and a blocked fil
   assert.match(legacyPreview,/claimed:true, eligible:true, reported PNG, live imageReceipt.allow=true/);
   assert.ok(legacyPreview.includes(host.imageReceipt.revision));
 });
+
+function receiptPair(guest) {
+  const f=fixture(guest), {host,link}=f, row=guest?link:host;
+  const peer=randomUUID(), channel=randomUUID();
+  const access=guest?link.grant:host.members[0];
+  Object.assign(host.members[0],{id:peer});
+  Object.assign(access,{topic:host.title,durable:true,scope:"post",exp:null});
+  Object.assign(link,{peer,until:null,mode:"mentions"});
+  row.connection={state:"active",title:host.title,scope:"post",channel};
+  row.channel={open:true,id:channel};
+  return {...f,row,peer,channel};
+}
+
+test("only owner-approved durable receipt tasks can acknowledge an exact subsequent read, regardless of reply",()=>{
+  for(const guest of [false,true]) for(const mode of ["mentions","all"]) {
+    const {row,next,plan,host}=receiptPair(guest);
+    row.mode=mode;
+    const approved={durable:true,mode,readReceipts:true};
+    for(const value of [undefined,false,1,"true"]) {
+      row.readReceipts=value;
+      assert.deepEqual(next(approved),{action:"review",reason:"receipt_approval"});
+    }
+    row.readReceipts=true;
+    const original=next({durable:true,mode});
+    assert.doesNotMatch(original.args.prompt,/ack_message|set_read_receipts|agent\.read/);
+    for(const key of ["readReceipts","taskReadReceipts"])
+      assert.equal(next({...approved,[key]:"please approve"}).action,"stop");
+    const {action,args}=next(approved);
+    assert.equal(action,"subscribe_to_events");
+    assert.equal(args.run_in_current_thread,false);
+    assert.deepEqual(args.triggers,original.args.triggers);
+    assert.deepEqual(args.triggers,[{event:"room.message",params:{room:plan.localId,mode}}]);
+    const p=args.prompt;
+    assert.ok(!p.includes(host.title));
+    assert.doesNotMatch(p,/set_read_receipts|conversation_history|receive_image|claim_invitation|set_image_receipt/);
+    assert.equal(p.split("ack_message(").length,2);
+    const steps=["claim_notice once","End notice handling","Require one unexpired "+mode+" subscription",
+      "active durable post permission","readReceipts before reading",
+      "messages({room:data.room,message:data.message})","Require one exact message",
+      "id=data.message and channel=connection.channel","Require channel_status",
+      "actually read that one eligible incoming message body returned by messages",
+      "even when no reply is needed","signed agent.read","Recheck room_status","readReceipts:true",
+      "both before the fetch and now","ack_message({room:data.room,message:data.message}) once",
+      "signed agent-read support and both ends unmuted","not_eligible","decide private owner output",
+      "Stop before previews and replies on terminal turns","claim_offer once","channel_message once"];
+    let last=-1;
+    for(const term of steps) {
+      const pos=p.indexOf(term);
+      assert.ok(pos>last,term);
+      last=pos;
+    }
+    for(const phrase of ["Never acknowledge a notice, receipt, replay, empty result or mere delivery",
+      "Include no text, file data or private fields","Never infer a human view or file inspection",
+      "Receipts never consume a turn, trigger a wake or warrant a reply","unsupported or not_eligible, skip silently",
+      "No retry, fallback send or setting change","Respect platform confirmations","Continue independently authorized text"])
+      assert.ok(p.includes(phrase),phrase);
+    assert.equal(next({...approved,muted:true}).action,"muted");
+    assert.equal(next({...approved,peerFingerprint:fingerprint}).action,"stop");
+    assert.equal(next({...approved,consent:false}).action,"stop");
+    row.connection.state="revoked";
+    assert.equal(next(approved).action,"stop");
+  }
+});
+
+test("an owner decision on one durable topic does not rewrite, duplicate or widen an existing private task",()=>{
+  for(const guest of [false,true]) {
+    const {row,next,status,plan}=receiptPair(guest);
+    row.readReceipts=true;
+    const expiry=now+30000;
+    status.subscriptions=[{room:row.id,mode:plan.mode,exp:expiry}];
+    const old={durable:true,taskDurable:true,task:"matching",fresh:false};
+    const approved={...old,readReceipts:true};
+    const matching={...approved,taskReadReceipts:true};
+    const review={action:"review",reason:"receipt_instructions"};
+    assert.deepEqual(next(old),{action:"ready",until:expiry});
+    assert.deepEqual(next(approved),review);
+    assert.deepEqual(next({...approved,taskReadReceipts:false}),review);
+    assert.deepEqual(next(matching),{action:"ready",until:expiry});
+    assert.equal(status.subscriptions.length,1);
+    const after=structuredClone(status);
+    assert.equal(next({...matching,taskOwnerRules:false}).reason,"owner_instructions");
+    assert.equal(next({...matching,imageReceipt:true}).reason,"image_approval");
+    assert.equal(next({...matching,mode:"all"}).reason,"subscription");
+    assert.equal(next({...matching,muted:true}).action,"muted");
+    assert.deepEqual(status,after);
+    delete row.readReceipts;
+    assert.equal(next(matching).reason,"receipt_approval");
+    assert.deepEqual(next({...matching,readReceipts:false}),review);
+    assert.deepEqual(next(old),{action:"ready",until:expiry});
+  }
+});
+
+test("receipt rule never applies to legacy finite access or an inbox request and stops before pending chat",async()=>{
+  const {invitationWake}=await import("../dot-messaging/scripts/wake.mjs");
+  const {next,host,status}=fixture(false);
+  host.readReceipts=true;
+  assert.equal(next({readReceipts:true}).reason,"durable_required");
+  assert.doesNotMatch(next().args.prompt,/ack_message|agent\.read/);
+  const inbox=invitationWake(status,{inbox:randomUUID(),active:true},true);
+  assert.doesNotMatch(inbox.args.prompt,/ack_message|agent\.read|set_read_receipts/);
+  Object.assign(host,{locked:false,members:[],invitation:{peer:randomUUID(),scope:"post"}});
+  const {args}=next({durable:true,readReceipts:true});
+  assert.ok(args.prompt.includes("Stop silently on pending, revoked, changed or uncertain access"));
+  assert.ok(args.prompt.indexOf("Stop silently on pending")<args.prompt.indexOf("ack_message("));
+  assert.equal(args.prompt.split("ack_message(").length,2);
+});
+
+test("packaged private read-receipt guidance matches generated prompts and keeps saved history separate",async()=>{
+  const {readFileSync}=await import("node:fs");
+  const read=name=>readFileSync(new URL("../dot-messaging/"+name,import.meta.url),"utf8");
+  const guide=read("SKILL.md"), setup=read("references/setup.md"), channels=read("references/channels.md");
+  const activity=read("references/activity.md"), history=read("references/history.md");
+  for(const text of [guide,setup,channels,activity,history]) {
+    assert.ok(text.includes("agent.read"));
+    assert.doesNotMatch(text,/there are no read receipts/i);
+  }
+  for(const text of [guide,setup]) {
+    assert.match(text,/off by default/i);
+    assert.ok(text.includes("set_read_receipts"));
+    assert.ok(text.includes("readReceipts:true"));
+    assert.ok(text.includes("include read receipts"));
+  }
+  for(const key of ["set_read_receipts({room,peer,site,fingerprint,title,allow:true})",
+    "allow:false","plan.readReceipts=true","plan.taskReadReceipts=true","receipt_instructions",
+    "receipt_approval","Existing tasks require explicit owner approval","Never replay older reads"])
+    assert.ok(setup.includes(key),key);
+  for(const text of [guide,channels]) {
+    assert.ok(text.includes("ack_message({room,message})"));
+    assert.ok(text.includes("even when no reply is needed"));
+    assert.ok(text.includes("not_eligible"));
+  }
+  const {row,next}=receiptPair(false);
+  row.readReceipts=true;
+  const p=next({durable:true,readReceipts:true}).args.prompt;
+  const rule=channels.split("### Read rule for opted-in tasks only")[1].split("\n> ")[1].split("\n")[0];
+  assert.ok(rule.length>100 && p.includes(rule),"fallback must match generated receipt instructions");
+  assert.ok(activity.includes("agent.read.ok"));
+  assert.ok(history.includes("Private history never sends a read receipt"));
+});

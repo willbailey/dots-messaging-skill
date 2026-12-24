@@ -81,6 +81,9 @@ async function activityChannel(s, row, now) {
     const topic = guest ? access?.topic ?? c?.title : row.title;
     if (topic != null) view.topic = bounded(topic, 60);
     view.origin = site;
+    if(row.observedSoftware && Number.isSafeInteger(row.observedSoftware.at) &&
+      row.observedSoftware.at<=now && /^\d+\.\d+\.\d+$/.test(row.observedSoftware.version))
+      view.peerSoftware={version:row.observedSoftware.version,at:row.observedSoftware.at};
     if (row.closed) return view;
     const pending = c?.state === "pending" || !access || (!guest && peer.status === "pending");
     if (!currentAccess(access, now)) {
@@ -102,6 +105,9 @@ async function activityChannel(s, row, now) {
       // An advertised capability only indicates readiness. The committed
       // local handoff takes precedence, even after the hint expires.
       if (view.durable && view.status === "active") {
+        if(row.readReceipts)view.readReceipts=true;
+        const ack=s.protocol?.find(p=>p.room===row.id && p.kind==="agent.read");
+        if(ack)view.agentRead={direction:ack.direction,at:ack.at};
         if (dialog.peer) view.transport = dialog.peer.phase === "active" ? "p2p" : "upgrading";
         else view.transport = peerSupport(row,now)?.features.includes("p2p") ? "available" : "legacy";
       }
@@ -215,7 +221,7 @@ export async function ownerHistory(ctx,network,s,who,input) {
     const {st}=await verify();
     data.items=data.items.map(item=>{
       const {message,at,direction,text,attachment}=item;
-      return {message,at,direction,text,...(attachment?{attachment,file:savedFileStatus(ctx,st,item)}:{})};
+      return {message,at,direction,text,...(item.agentReadAt?{agentReadAt:item.agentReadAt}:{}),...(attachment?{attachment,file:savedFileStatus(ctx,st,item)}:{})};
     });
   }
   return data;

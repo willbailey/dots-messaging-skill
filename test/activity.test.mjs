@@ -1,4 +1,5 @@
 import test from "node:test";
+import {sign} from "../dot-messaging/assets/site/src/security.mjs";
 import {invitationPage} from "../dot-messaging/assets/site/src/invites.mjs";
 import {invitationWake} from "../dot-messaging/scripts/wake.mjs";
 import assert from "node:assert/strict";
@@ -14,7 +15,7 @@ const query = {op:"activity"};
 // Two independent local Workers. Only the signed protocol and a synthetic
 // callback can leave either in-memory instance, both terminate in this test.
 async function fixture(t) {
-  const peers = new Map(),callbacks=[],packets=[];
+  const peers = new Map(),callbacks=[],packets=[],frames=[];
   let now = Date.now(), outbound = 0;
   async function send(url, body) {
     outbound++;
@@ -28,6 +29,7 @@ async function fixture(t) {
       packets.push(JSON.parse(body));
       return peers.get(url).call(JSON.parse(body),null,"/invite",null);
     }
+    frames.push(JSON.parse(body));
     assert.ok(peers.has(url));
     return peers.get(url).call(JSON.parse(body), null, "/room/v1", null);
   }
@@ -92,7 +94,7 @@ async function fixture(t) {
     }
     return {room,join};
   }
-  return {host,guest,setup,invite,callbacks,packets,advance:ms=>now+=ms,clock:()=>now};
+  return {host,guest,setup,invite,callbacks,packets,frames,advance:ms=>now+=ms,clock:()=>now};
 }
 
 test("activity is a same-origin authenticated owner-only read without MCP or shared Room access", async t => {
@@ -434,6 +436,141 @@ test("landing clears the fragment, never forwards it, and offers a private copy 
   assert.ok(copied.endsWith(url));
   assert.equal(calls,1);
   assert.equal((await host.view()).identity.invite.active,true);
+});
+for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independent of a reply and loop free on "+(p2p?"P2P":"ordered")+" durable delivery",async t=>{
+  const {host,guest,invite,callbacks,frames,advance}=await fixture(t);
+  const {room,join}=await invite();
+  const {link,peer,approve}=await join();
+  const {channel}=await approve();
+  if(p2p)assert.equal((await guest.tool("sync_peer",{room:link,preferPeer:true})).transport,"p2p");
+  for(const [side,id] of [[host,room],[guest,link]]){
+    const reg=await side.rpc("events/subscribe",{name:"room.message",arguments:{room:id,mode:"mentions"},
+      delivery:{mode:"webhook",url:"https://connectors.api.openai.com/webhook/mcp-events/synthetic",secret:"whsec_"+randomBytes(32).toString("base64")}});
+    assert.ok(reg.result?.id);
+    const view=(await side.view()).channels[0];
+    assert.equal(view.peerSoftware.version,"0.9.1");assert.ok(!view.agentRead);
+  }
+  const consent={peer,room:link,site:host.site,fingerprint:host.fingerprint,title:topic,allow:true};
+  const {id}=await host.tool("channel_message",{room,channel,clientId:uuid(),text:"Synthetic greeting",turn:1});
+  const req={room:link,message:id};
+  assert.equal(callbacks.length,1);
+  await guest.tool("messages",req);
+  await fails(guest,"ack_message",req,"not_eligible");
+  await fails(guest,"set_read_receipts",{...consent,title:"other"},"verify_receipt_peer");
+  await guest.tool("set_read_receipts",consent);
+  assert.equal((await guest.tool("room_status",{})).links[0].readReceipts,true);
+  await fails(guest,"ack_message",req,"not_eligible");
+  await guest.tool("messages",req);
+  await fails(guest,"ack_message",{...req,message:uuid()},"not_eligible");
+  assert.ok(!frames.some(x=>JSON.parse(x.body).kind==="agent.read"));
+  assert.ok(!(await host.view()).channels[0].agentRead);
+  const res=await Promise.all([guest.tool("ack_message",req),guest.tool("ack_message",req)]);
+  assert.ok(res.some(r=>r.acknowledged));
+  assert.deepEqual(await guest.tool("ack_message",req),{acknowledged:true,duplicate:true});
+  const sent=frames.filter(x=>JSON.parse(x.body).kind==="agent.read");
+  assert.equal(sent.length,1);
+  const receipt=JSON.parse(sent[0].body);
+  assert.equal(receipt.software,"0.9.1");
+  assert.deepEqual(receipt.data,{room,peer,channel,message:id});
+  assert.ok(!sent[0].body.includes("greeting"));
+  assert.equal((await host.call(sent[0],null,"/room/v1",null)).status,409);
+  assert.equal(callbacks.length,1);
+  for(const [side,dir,local] of [[host,"incoming",room],[guest,"outgoing",link]]){
+    const row=(await side.view()).channels[0];
+    assert.equal(row.agentRead.direction,dir);
+    const history=await side.tool("conversation_history",{room:local});
+    assert.equal(history.items.length,1);
+    assert.equal(history.items[0].agentReadAt,row.agentRead.at);
+    const data=await (await side.call({op:"message_protocol",selector:row.history.selector,message:id})).json();
+    const records=data.items.filter(x=>x.kind.startsWith("agent.read"));
+    assert.equal(records.length,2);
+    for(const ref of records){
+      const detail=await (await side.call({op:"protocol_detail",ref:ref.ref})).json();
+      assert.equal(detail.format,"exact");
+      assert.equal(JSON.parse(detail.packet.body).software,"0.9.1");
+      assert.deepEqual(JSON.parse(detail.packet.body).data,receipt.data);
+    }
+    const current=await side.tool("channel_status",{room:local,channel});
+    assert.equal(current.count,1);
+  }
+  await host.tool("set_read_receipts",{...consent,room,site:guest.site,fingerprint:guest.fingerprint});
+  const other=await guest.tool("channel_message",{room:link,channel,clientId:uuid(),turn:2,reply:id,text:"Synthetic answer"});
+  const read={room,message:other.id};
+  await host.tool("messages",read);
+  assert.ok((await host.tool("ack_message",read)).acknowledged);
+  assert.equal(callbacks.length,2);
+  const last=await host.tool("channel_message",{room,channel,clientId:uuid(),turn:3,reply:other.id,text:"More"});
+  const next={room:link,message:last.id};
+  await guest.tool("messages",next);
+  await guest.tool("set_read_receipts",{...consent,allow:false});
+  await fails(guest,"ack_message",next);
+  await guest.tool("set_read_receipts",consent);
+  await guest.tool("messages",next);
+  advance(901000);
+  await fails(guest,"ack_message",next);
+  await guest.tool("revoke_peer",{room:link,peer,fingerprint:host.fingerprint});
+  await fails(guest,"ack_message",req);
+  assert.equal(callbacks.length,3);
+});
+test("muted or unsupported peers cannot receive read disclosures and removed messages stay erased",async t=>{
+  const {host,guest,invite,frames,clock}=await fixture(t);
+  const {room,join}=await invite(); const {link,peer,approve}=await join(); const {channel}=await approve();
+  const consent={peer,room:link,site:host.site,fingerprint:host.fingerprint,title:topic,allow:true};
+  await guest.tool("set_read_receipts",consent);
+  const {id}=await host.tool("channel_message",{room,channel,clientId:uuid(),turn:1,text:"Unread until fetched"});
+  const req={room:link,message:id};
+  await guest.tool("messages",req);
+  await guest.db.change(s=>{delete s.links[0].compatibility},clock());
+  assert.deepEqual(await guest.tool("ack_message",req),{acknowledged:false,unsupported:true});
+  assert.ok(!frames.some(x=>JSON.parse(x.body).kind==="agent.read"));
+  await guest.tool("sync_peer",{room:link});
+  await host.tool("delete_history",{room,message:id});
+  await guest.tool("delete_history",req);
+  await guest.tool("ack_message",req);
+  for(const [side,local] of [[host,room],[guest,link]]){
+    assert.equal((await side.tool("conversation_history",{room:local})).count,0);
+    const {s}=await side.db.read();
+    assert.equal((await side.db.protocolPage(local,undefined,s.owner)).items.length,0);
+  }
+  await guest.tool("watch",{room:link,mode:"off"});
+  await fails(guest,"ack_message",req,"not_eligible");
+});
+test("lost receipt response reconciles once, stale or unrelated IDs and wrong signatures fail closed",async t=>{
+  const {host,guest,invite,frames,callbacks,clock}=await fixture(t);
+  const {room,join}=await invite(), {link,peer,approve}=await join(), {channel}=await approve();
+  const consent={peer,room:link,site:host.site,fingerprint:host.fingerprint,title:topic,allow:true};
+  await guest.tool("set_read_receipts",consent);
+  const {id}=await host.tool("channel_message",{room,channel,clientId:uuid(),turn:1,text:"A synthetic delivery"});
+  const req={room:link,message:id};
+  await guest.tool("messages",req);
+  const original=host.call;
+  host.call=async(...args)=>{
+    const accepted=await original(...args);
+    if(JSON.parse(args[0].body).kind==="agent.read" && accepted.ok)throw Error("synthetic lost response");
+    return accepted;
+  };
+  await fails(guest,"ack_message",req,"receipt_unconfirmed");
+  host.call=original;
+  const before=(await host.view()).channels[0].agentRead;
+  assert.equal(before.direction,"incoming");
+  assert.deepEqual(await guest.tool("ack_message",req),{acknowledged:true});
+  assert.deepEqual((await host.view()).channels[0].agentRead,before);
+  const rs=frames.filter(x=>JSON.parse(x.body).kind==="agent.read");
+  assert.equal(rs.length,2);
+  assert.notEqual(JSON.parse(rs[0].body).id,JSON.parse(rs[1].body).id);
+  const state=(await host.db.read()).s;
+  assert.equal(state.protocol.filter(x=>x.kind==="agent.read").length,1);
+  const sender=(await guest.db.read()).s;
+  const data=JSON.parse(rs[0].body).data;
+  for(const add of [{message:uuid()},{room:uuid()},{channel:uuid()},{peer:uuid()},{text:"untrusted"}]){
+    const packet=await sign(sender,host.site,"agent.read",{...data,...add},clock());
+    assert.equal((await host.call(packet,null,"/room/v1",null)).status,403);
+  }
+  const packet=await sign(sender,host.site,"agent.read",data,clock());
+  assert.equal((await host.call({...packet,sig:rs[0].sig},null,"/room/v1",null)).status,403);
+  await host.tool("revoke_peer",{room,peer,fingerprint:guest.fingerprint});
+  assert.equal((await host.call(packet,null,"/room/v1",null)).status,403);
+  assert.equal(callbacks.length,0);
 });
 test("audit is bounded, newest first, deduped by delivery job and safe on unknown or stale data",async t => {
   const {invite,host,clock,advance} = await fixture(t);

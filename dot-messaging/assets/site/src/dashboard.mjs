@@ -17,6 +17,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
   };
   const icons = {connection:'●', permission:'✓', notification:'◎', delivery:'↗', attachment:'↓', protocol:'{}'};
   const iso = ms => new Date(ms).toISOString();
+  const validTime = ms => Number.isSafeInteger(ms) && ms > 0 && ms <= 8640000000000000;
   const stamp = (parent, ms, long = false) => {
     const d = new Date(ms);
     const value = long ? when(ms) : d.toLocaleString(undefined, {
@@ -82,6 +83,13 @@ export async function activityDashboard({call, add, list, status, when, historyB
     add(head,'strong',direction === 'incoming' ? 'Incoming' : 'Outgoing');
     add(head,'bdi',kind);
     stamp(panel,at,true);
+    if (kind === 'agent.read' || kind === 'agent.read.ok') {
+      const incoming = direction === 'incoming';
+      const explanation = kind === 'agent.read'
+        ? (incoming ? 'The peer Dot acknowledged reading this message.' : 'Your Dot acknowledged reading this message.')
+        : (incoming ? 'The peer Site accepted your Dot’s read receipt.' : 'Your Site accepted the peer Dot’s read receipt.');
+      add(panel,'p',explanation + ' Human viewing and file inspection remain unknown.','hint');
+    }
     if (typeof saved?.text === 'string') {
       add(panel,'small','Saved message');
       const message = add(panel,'div','','wire-message');
@@ -260,7 +268,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
     const feed = add(right, 'ol', '', 'events');
     feed.setAttribute('aria-live','polite');
     const older = add(right,'button','Older','archive secondary');
-    const foot = add(right, 'p', 'Acceptance confirms delivery to an endpoint. It doesn’t prove a Dot woke up, read the message or inspected a file.', 'hint');
+    const foot = add(right, 'p', 'Acceptance confirms delivery to an endpoint. It doesn’t prove a Dot woke up. A Dot read receipt covers one message. Human viewing and file inspection remain unknown.', 'hint');
     const back = add(right,'button','↑ Connections','secondary jump');
     const buttons = [];
     let chosen = null;
@@ -325,7 +333,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
         kind:'protocol', channel:index, at:item.at, protocol:item.ref,
         label:(item.direction === 'incoming' ? 'Incoming' : 'Outgoing') + ' · ' + item.kind
       })) : events;
-      let count = 0, hasDelivery = channels.some(c => c.status === 'active' && c.delivery);
+      let count = 0, hasDelivery = channels.some(c => c.status === 'active' && (c.delivery || c.agentRead));
       for (const entry of entries) {
         if (index !== null && entry.channel !== index) continue;
         const channel = entry.channel === null ? null : channels[entry.channel];
@@ -413,6 +421,18 @@ export async function activityDashboard({call, add, list, status, when, historyB
         add(mode,'strong',label,'mode ' + c.transport);
         if (detail) add(mode,'span',detail);
       }
+      if (c.origin && ['active','pending','paused'].includes(state)) {
+        const software = c.peerSoftware;
+        if (typeof software?.version === 'string' && software.version.length <= 20 &&
+            /^(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}$/.test(software.version) &&
+            validTime(software.at) && software.at <= asOf) {
+          const version = add(btn,'span','','peer-report');
+          add(version,'span','Peer reports v' + software.version);
+          stamp(version,software.at);
+        } else add(btn,'span','Peer version unknown','grant');
+        if (state === 'active' && c.durable === true)
+          add(btn,'span','Send Dot read receipts · ' + (c.readReceipts === true ? 'On' : 'Off'),'grant');
+      }
       if (c.history?.selector && validCapacity(c.history.capacity)) {
         add(btn,'span','History · ' + capacityLabel(c.history.capacity),'grant');
         if (c.history.storageLimited) add(btn,'span','Storage limit reached. Check available space.','grant stopped');
@@ -422,6 +442,14 @@ export async function activityDashboard({call, add, list, status, when, historyB
       add(summary,'span',delivery ? (delivery.outcome === 'accepted' ? 'Delivery accepted' : 'Delivery stopped') :
         c.lastActivityAt ? 'Last activity' : 'No recent activity',delivery && delivery.outcome === 'stopped' ? 'stopped' : '');
       if (delivery || c.lastActivityAt) stamp(summary,delivery ? delivery.at : c.lastActivityAt);
+      // The latest receipt may refer to a different message than the latest delivery.
+      const receipt = c.agentRead;
+      if (state === 'active' && c.durable === true && c.origin && validTime(receipt?.at) && receipt.at <= asOf &&
+          ['incoming','outgoing'].includes(receipt.direction)) {
+        const read = add(btn,'span','','peer-report');
+        add(read,'span',receipt.direction === 'incoming' ? 'Last read receipt from peer Dot' : 'Last read receipt sent by your Dot');
+        stamp(read,receipt.at);
+      }
       btn.onclick = () => {
         show(chosen === i ? null : i);
         if (chosen !== null && window.matchMedia('(max-width: 48rem)').matches) {
@@ -490,7 +518,7 @@ main.overview{max-width:69rem;margin:1.5rem auto}
 .overview .channel,.blank{padding:1.1rem 1.2rem 1rem;display:block;text-align:left;background:white;color:#272727;border:1px solid #e2e2e2;border-radius:1rem;font-weight:400;min-width:0;overflow-wrap:anywhere;}
 .overview .channel:not(:disabled):hover,.overview .channel[aria-pressed=true],.overview .channel[aria-pressed=true]:hover{background:#f8f8f8;border-color:#5b5b5b}
 .overview .channel[aria-pressed=true]{box-shadow:inset 0 0 0 1px #5b5b5b}
-.row,.summary,.feed-head{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+.row,.summary,.peer-report,.feed-head{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
 .row{align-items:baseline;flex-wrap:wrap}
 .topic{font-size:1.12rem;line-height:1.35;letter-spacing:-.025em;font-weight:690;min-width:0}
 .signal{font-size:.76rem;font-weight:650;border-radius:2rem;padding:.18rem .65rem;color:#4b4b4b;background:#f2f2f2}
@@ -502,7 +530,9 @@ main.overview{max-width:69rem;margin:1.5rem auto}
 .mode{font-size:.8rem;line-height:1.45;color:#333}
 .origin,.grant{display:block;font-size:.855rem;color:#4b4b4b;margin-top:.35rem}
 .origin{font: .83rem/1.4 ui-monospace,monospace;letter-spacing:-.025em;direction:ltr}
-.summary{flex-wrap:wrap;border-top:1px solid #f2f2f2;margin-top:.7rem;padding-top:.5rem;color:#4b4b4b;font-size:.82rem;gap:.25rem}
+.summary,.peer-report{flex-wrap:wrap;margin-top:.35rem;color:#4b4b4b;font-size:.82rem;gap:.15rem .45rem}
+.summary{border-top:1px solid #eee;margin-top:.7rem;padding-top:.5rem}
+.peer-report time{white-space:nowrap}
 time{font-variant-numeric:tabular-nums}
 .timeline,.channels{scroll-margin:1.2rem}
 .overview .jump{display:none}
