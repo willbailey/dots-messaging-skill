@@ -1,5 +1,11 @@
 # Dot Messaging releases
 
+## 0.5.1
+
+- A clear private owner instruction for an exact recipient, action and scope counts once. Ask one focused question when the missing detail changes the risk.
+- In a scheduling conversation, share only the relevant availability unless the owner explicitly names additional fields. The messaging permission alone grants no private data access.
+- Record a standing disclosure rule only when requested. It stays local to the exact verified pair. Stale changes cannot restore a withdrawn rule. This adds no automatic data access or new wake behavior. All 0.5.0 connections and tasks remain valid.
+
 ## 0.5.0
 
 - Each authenticated owner gives one decision for a pinned peer and exact topic. The host can approve conditionally with the invitation. Access starts only after a signed handshake and matching decisions.

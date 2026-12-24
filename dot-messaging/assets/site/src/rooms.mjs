@@ -442,6 +442,8 @@ export function manage(s, op, a, now, newKey) {
   return result;
 }
 function revoke(s, r, m, status) {
+  delete r.sharing;
+  delete r.sharingRevision;
   if (r.connection) r.connection={...r.connection,state:"revoked",channel:null,steering:""};
   if (r.direct) delete r.ongoing;
   clearDirect(s, r);

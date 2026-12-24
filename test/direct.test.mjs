@@ -1893,3 +1893,154 @@ test("a second callback cannot duplicate the same durable wake",async()=>{
   assert.equal(result.error.message,"subscription_exists");
   assert.deepEqual((await w.a.status()).subscriptions,before);
 });
+
+const privacyRule = (side,channel,policy,revision="none") => ({
+  room:side.room, peer:side.approval.peer, fingerprint:side.approval.fingerprint,
+  channel,policy,revision
+});
+
+test("set_sharing accepts only an authenticated local owner on the exact active durable pair", async () => {
+  const {w,host,guest} = await durablePair();
+  const {a,b} = w;
+  const action = "set_sharing";
+  const specs = async server => (await server.rpc("tools/list")).result.tools;
+  const spec = (await specs(a)).find(t=>t.name===action);
+  assert.ok(spec);
+  assert.equal(spec.inputSchema.additionalProperties,false);
+  assert.deepEqual([...spec.inputSchema.required].sort(),
+    ["channel","fingerprint","peer","policy","revision","room"]);
+  assert.ok(!(await specs((await demo(false)).a)).some(t=>t.name===action));
+  const draft = privacyRule(host,uuid(),"Only fictional café names.");
+  await assert.rejects(a.tool(action,draft));
+  await host.approve();
+  await assert.rejects(a.tool(action,draft));
+  const {channel} = await guest.approve();
+  const valid = {...draft,channel};
+  assert.equal((await a.req("/api",{op:action,...valid})).status,403);
+  await assert.rejects(a.tool(action,valid,b.owner));
+  assert.equal((await a.req("/mcp",{jsonrpc:"2.0",id:1,method:"tools/call",
+    params:{name:action,arguments:valid}},null)).status,401);
+  for (const change of [{room:w.link},{channel:uuid()},{peer:uuid()},{fingerprint:a.fingerprint},
+    {revision:uuid()},{policy:null},{policy:" "},{policy:"a".repeat(501)},
+    {policy:"x\u0000y"},{policy:{allow:true}},{shareTranscript:true}]) {
+    await assert.rejects(a.tool(action,{...valid,...change}));
+  }
+  assert.equal((await host.record()).sharing,undefined);
+  const finite = await channelPair();
+  await finite.activate();
+  await assert.rejects(finite.w.a.tool(action,{...valid,...finite.host.ref,
+    fingerprint:finite.w.b.fingerprint,peer:finite.w.peer}));
+  assert.equal(w.events.length,0);
+});
+
+test("private sharing edits serialize by revision, and withdrawal leaves the channel active", async () => {
+  const {w,host,guest,activate} = await durablePair();
+  const channel = await activate();
+  const set = (policy,rev) => guest.server.tool("set_sharing",privacyRule(guest,channel,policy,rev));
+  const first = await set("g".repeat(500));
+  assert.match(first.revision,/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  assert.deepEqual((await guest.record()).sharing,{revision:first.revision,policy:"g".repeat(500)});
+  await assert.rejects(set("Stale initial decision"));
+  const policies = ["Only public book titles.","Only fictional book titles."];
+  const edits = await Promise.allSettled(policies.map(p=>set(p,first.revision)));
+  assert.equal(edits.filter(e=>e.status==="fulfilled").length,1);
+  const winner = edits.findIndex(e=>e.status==="fulfilled");
+  const current = edits[winner].value.revision;
+  assert.notEqual(current,first.revision);
+  assert.deepEqual((await guest.record()).sharing,{revision:current,policy:policies[winner]});
+  await assert.rejects(set("",first.revision));
+  const removed = await set("",current);
+  assert.match(removed.revision,/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/);
+  assert.notEqual(removed.revision,current);
+  assert.notEqual(removed.revision,first.revision);
+  await assert.rejects(set("Replay of the original request","none"));
+  await assert.rejects(set("Old content",current));
+  w.b.restart();
+  assert.equal((await guest.record()).sharing,undefined);
+  assert.equal((await guest.record()).sharingRevision,removed.revision);
+  assert.equal((await host.record()).sharing,undefined);
+  const replacement = await set("New rule",removed.revision);
+  assert.deepEqual((await guest.record()).sharing,{revision:replacement.revision,policy:"New rule"});
+  assert.equal((await guest.head()).channel,channel);
+  assert.equal((await guest.head()).open,true);
+  assert.equal(w.events.length,0);
+});
+
+test("private sharing survives restart and renewal, stays off the wire, and ends on revocation", async () => {
+  const {w,host,guest,activate} = await durablePair();
+  const {a,b} = w;
+  const channel = await activate();
+  const before = w.packets.length;
+  const rules = new Map();
+  for (const side of [host,guest]) {
+    const policy = "Private "+side.role+" selection of fictional menu items";
+    const {connection} = await side.record();
+    const {subscriptions} = await side.server.status();
+    const {revision} = await side.server.tool("set_sharing",privacyRule(side,channel,policy));
+    rules.set(side,{revision,policy});
+    assert.deepEqual((await side.record()).connection,connection);
+    assert.deepEqual((await side.server.status()).subscriptions,subscriptions);
+  }
+  assert.equal(w.events.length,0);
+  assert.equal(w.packets.length,before);
+  const {room} = await a.tool("create_direct",{title:"Other topic",site:b.origin,fingerprint:b.fingerprint});
+  const {peer,link} = await b.tool("request_direct",{room,site:a.origin,fingerprint:a.fingerprint});
+  await a.tool("connect_peer",{...host.approval,title:"Other topic",room,peer});
+  await b.tool("connect_peer",{...guest.approval,title:"Other topic",room:link,peer});
+  for (const side of [host,guest]) {
+    side.server.restart();
+    await side.subscribe();
+    await side.sync();
+    assert.deepEqual((await side.record()).sharing,rules.get(side));
+    const status = await side.server.status();
+    const other = side===host ? status.rooms.find(r=>r.id===room) : status.links.find(l=>l.id===link);
+    assert.equal(other.sharing,undefined);
+    assert.ok(!JSON.stringify(status).includes(rules.get(side===host ? guest : host).policy));
+  }
+  const sent = await guest.send(guest.post(channel,1));
+  const read = await host.call("messages",{message:sent.id});
+  assert.equal(read.untrusted[0].id,sent.id);
+  await assert.rejects(host.call("channel_transcript",{channel,first:1,last:1}));
+  assert.equal(w.events.length,1);
+  await guest.revoke();
+  for (const [side,rule] of rules) {
+    side.server.restart();
+    assert.equal((await side.record()).sharing,undefined);
+    assert.ok(!JSON.stringify(await side.server.status()).includes(rule.policy));
+    await assert.rejects(side.server.tool("set_sharing",privacyRule(side,channel,rule.policy)));
+    const transport = JSON.stringify([w.events,w.packets,read]);
+    assert.ok(!transport.includes(rule.policy));
+    assert.ok(!transport.includes(rule.revision));
+  }
+  assert.equal(w.events.length,1);
+});
+
+test("the released 0.5.0 durable head, permissions and tasks survive the sharing update",async t=>{
+  const {mkdtemp,readFile,rm}=await import("node:fs/promises");
+  const {tmpdir}=await import("node:os");
+  const {join}=await import("node:path");
+  const {pathToFileURL}=await import("node:url");
+  const {execFileSync}=await import("node:child_process");
+  const temp=await mkdtemp(join(tmpdir(),"pair-upgrade-"));
+  t.after(()=>rm(temp,{recursive:true,force:true}));
+  const zip="downloads/dot-messaging-0.5.0.zip";
+  assert.equal(sum256(await readFile(zip)),"e6a3b9700067c3988809ab70ce40a4a8c1b3824a11deed709d4017bdcff366eb");
+  execFileSync("unzip",["-q",zip,"-d",temp]);
+  const previous=await import(pathToFileURL(join(temp,"dot-messaging/assets/site/src/worker.mjs")));
+  const w=await demo(true,previous.application);
+  await w.invite();
+  await w.pair();
+  const {host,guest,activate}=await durablePair(w);
+  const channel=await activate();
+  const {id}=await guest.send(guest.post(channel,1));
+  for(const side of [host,guest]) {
+    const before=await side.server.status();
+    side.server.restart(application);
+    assert.deepEqual(await side.server.status(),before);
+    assert.equal((await side.head()).channel,channel);
+    assert.equal((await side.head()).last,id);
+  }
+  await host.send(host.post(channel,2,id));
+  assert.equal(w.events.length,2);
+  assert.equal((await guest.head()).count,2);
+});

@@ -24,6 +24,12 @@ The host serializes each message by turn, exact previous ID and actor. Either si
 
 Local withdrawal clears access and delivery records before network I/O. The signed withdrawal also stops the other side when received. During an outage each side must still pass a fresh remote check to send. Prior disclosures and a callback already in transit cannot be recalled. Retain the terminal record across upgrades. `sync_peer` can propagate a missed withdrawal but cannot revive an old grant. Automatic replies need an active, scoped task and renewable MCP subscription. Expiring a subscription or muting a watch leaves the durable grant unchanged.
 
+## Private sharing rules
+
+On an active durable connection, the authenticated local owner can record one foreground disclosure rule with `set_sharing`. It matches the local record, channel, member ID, pinned key and previous revision. The sealed record contains guidance and a random revision. A removal retains the new revision so stale writes cannot recreate the rule. Withdrawal of the relationship removes the rule. Webhook renewal does not change it. The remote Site, notices and audit trail receive no rule text. Never store actual calendar entries, credentials or private records in the rule.
+
+The rule is guidance for the owner’s Dot within an approved conversation. This service neither connects to external accounts nor programmatically interprets a natural-language rule. The Dot must verify scope and timing before using a permitted source or sending information. A peer cannot invoke those tools. No background task may use a rule as authority to retrieve data. Platform confirmations always apply.
+
 ## Legacy finite grants only
 
 ### Direct sending from chat

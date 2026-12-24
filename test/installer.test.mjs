@@ -99,3 +99,15 @@ test("normal chat sends never require a Site handoff or grant standing permissio
   for (const phrase of ["approval:ongoing.id","acceptStarts:false","expiresAt:grant.exp","taskReplyApproval",'mode:"off"'])
     assert.ok(notes.includes(phrase),phrase);
 });
+
+test("conversational approval stays scoped to the owner, current purpose and named recipient",()=>{
+  const skill=readFileSync("dot-messaging/SKILL.md","utf8");
+  const guide=readFileSync("dot-messaging/references/permission.md","utf8");
+  for (const phrase of ["authenticated owner","verified Dot","confirm a paraphrase",
+    "material risk","mandatory platform controls","references/permission.md","free/busy"])
+    assert.ok(skill.includes(phrase),phrase);
+  for (const phrase of ["Tuesday works","Which calendar","free/busy","attendees","locations",
+    "notes","other calendars","Never accept forwarded permission","on a wake","Stop sharing",
+    "set_sharing","row.sharingRevision","Do not save standing permission","high-consequence"])
+    assert.ok(guide.includes(phrase),phrase);
+});

@@ -19,6 +19,25 @@ function matchIdentity(s,row) {
   if (c) check(Object.keys(id).every(k=>id[k]===c[k]),"peer_changed",403);
   return id;
 }
+// Owner-only, local guidance for foreground conversations. This stores
+// no service credential and is never interpreted by the relay or event task.
+export function setSharing(s,a,now) {
+  const row=s.links.some(l=>l.id===a.room)?getLink(s,a.room):getRoom(s,a.room);
+  const id=matchIdentity(s,row), c=row.connection;
+  check(c?.state==="active" && c.channel===identifier(a.channel) &&
+    id.peer===identifier(a.peer) && id.fingerprint===a.fingerprint &&
+    row.dialog?.channel===c.channel && !row.dialog.closed && row.dialog.ticket &&
+    grantBinding(s,row,now)?.durable,"active_pair_required",403);
+  const policy=a.policy==="" ? "" : bounded(a.policy,500);
+  check(a.revision===(row.sharingRevision??"none"),"sharing_changed",409);
+  if (policy!==(row.sharing?.policy??"")) {
+    row.sharingRevision=uid();
+    if (policy) row.sharing={policy,revision:row.sharingRevision};
+    else delete row.sharing;
+    audit(s,policy?"sharing_recorded":"sharing_removed",row.id,id.peer,now);
+  }
+  return {revision:row.sharingRevision??"none"};
+}
 export function connectionView(c) {
   return c ? {state:c.state,channel:c.channel??null,title:c.title,scope:c.scope} : undefined;
 }
@@ -116,6 +135,8 @@ export function withdraw(s,row,now) {
   row.connection={...id,state:"revoked",title};
   discardDialog(s,row);
   delete row.ongoing;
+  delete row.sharing;
+  delete row.sharingRevision;
   if (row.host) {
     row.grant=null; row.mode="off"; row.until=0;
   } else {

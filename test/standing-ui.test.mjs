@@ -199,6 +199,28 @@ test("either owner sees durable status without extra permission prompts or expir
   }
 });
 
+test("only the owner sees an active connection’s private sharing rule as inert text", async () => {
+  const policy = "You may share book titles.\n<img src=x> https://example.invalid";
+  for (const host of [true,false]) {
+    for (const state of ["active","pending","revoked"]) {
+      const f = durableFixture(host,state);
+      f.row.sharing = {policy};
+      const ui = await render(f);
+      assert.deepEqual(ui.calls,[{op:"session"},{op:"room_status"}]);
+      const visible = ui.nodes.filter(n=>n.textContent===policy);
+      assert.equal(visible.length,state==="active"?1:0);
+      if (state !== "active") continue;
+      assert.equal(visible[0].tag,"p");
+      assert.equal(ui.find("a"),undefined);
+      assert.ok(ui.nodes.some(n=>n.textContent?.includes("private chat to change or revoke this rule")));
+      assert.deepEqual(ui.nodes.filter(n=>n.tag==="button").map(n=>n.textContent),["Revoke access"]);
+      const visitor = await render(f,{session:{owner:false}});
+      assert.deepEqual(visitor.calls,[{op:"session"}]);
+      assert.ok(!visitor.nodes.some(n=>n.textContent===policy));
+    }
+  }
+});
+
 test("a pending upgrade preserves the finite grant without showing another approval", async () => {
   const f = fixture();
   f.hosted.connection = {state:"pending", title, scope, channel:null};

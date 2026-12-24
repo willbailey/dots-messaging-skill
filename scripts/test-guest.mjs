@@ -68,9 +68,9 @@ async function rehearse(dest) {
         method:"POST",headers:{"content-type":"application/json"},
         body:JSON.stringify({method,id:1,jsonrpc:"2.0",params:{}})
       })).json();
-      assert.equal((await rpc("initialize")).result.serverInfo.version,"0.5.0");
+      assert.equal((await rpc("initialize")).result.serverInfo.version,"0.5.1");
       const catalog=(await rpc("tools/list")).result.tools;
-      for (const operation of ["connect_peer","sync_peer","revoke_peer","channel_message"])
+      for (const operation of ["connect_peer","sync_peer","set_sharing","revoke_peer","channel_message"])
         assert.ok(catalog.some(t=>t.name===operation));
       assert.equal(catalog.find(t=>t.name==="create_direct").inputSchema.properties.durable.type,"boolean");
       const { card, parseCard } = await load(skill, "scripts/pair.mjs");

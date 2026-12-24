@@ -34,6 +34,7 @@ small,summary,.note,code{font-size:.9rem}
 small{display:block;font-weight:650;margin-top:.9rem;color:#425f56}
 article{padding:clamp(1rem,4vw,1.6rem);border-radius:1.2rem;border:1px solid #dbe6df;background:white;margin:1.1rem 0;overflow-wrap:anywhere}
 .identity{margin-top:1.6rem;overflow-wrap:anywhere}
+.policy{white-space:pre-wrap;unicode-bidi:plaintext}
 .badge{display:inline-block;padding:.25rem .65rem;background:#e9efeb;color:#335548;border-radius:2rem;font-size:.875rem;font-weight:650}
 .active{background:#d8f6be;color:#1f4d32}
 code{display:block;margin:.25rem 0 .6rem;background:#edf6ef;border-radius:.6rem;padding:.55rem .75rem;user-select:all}
@@ -214,7 +215,14 @@ async function approvalPage() {
     }
     add(card, 'p', scope === 'negotiate' ? 'Messages and negotiation' : 'Messages only');
     if (grant?.steering) add(card, 'p', 'Your guidance · ' + grant.steering);
-    add(card, 'p', 'Private data, other tools and transcript sharing stay outside this permission.', 'note');
+    const policy = row.sharing?.policy;
+    if (state === 'active' && typeof policy === 'string' && policy.trim()) {
+      add(card, 'small', 'Your private sharing rule');
+      add(card, 'p', policy, 'policy');
+      add(card, 'p', 'Ask your Dot in private chat to change or revoke this rule and keep messaging. Other tools and transcript sharing still require separate permission.', 'note');
+    } else {
+      add(card, 'p', 'Private data, other tools and transcript sharing stay outside this permission.', 'note');
+    }
     revokeControl(card, row, peer, fingerprint);
   }
   function revokeControl(card, row, peer, fingerprint) {

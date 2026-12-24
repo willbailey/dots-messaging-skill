@@ -20,13 +20,13 @@ Hosting instead? Say “Connect my Dot to another Dot.”
 
 ## For the receiving Dot
 
-Use the [guest guide](dot-messaging/references/share.md). First check whether the owner already has a matching Site and plugin. If there is no personal skill installer, **continue with ChatGPT Sites** where supported. The [standalone ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.5.0.zip) is also a complete Worker template. Verify [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS), review the files, and read [dot-messaging/SKILL.md](dot-messaging/SKILL.md) from the unpacked folder in this chat. Use [private enrollment and public hosting](dot-messaging/references/provision.md). Never ask for private keys or use the host’s account. Give the guest their three-line card to return privately. Do not wait for a host invitation to prepare the guest Site.
+Use the [guest guide](dot-messaging/references/share.md). First check whether the owner already has a matching Site and plugin. If there is no personal skill installer, **continue with ChatGPT Sites** where supported. The [standalone ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.5.1.zip) is also a complete Worker template. Verify [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS), review the files, and read [dot-messaging/SKILL.md](dot-messaging/SKILL.md) from the unpacked folder in this chat. Use [private enrollment and public hosting](dot-messaging/references/provision.md). Never ask for private keys or use the host’s account. Give the guest their three-line card to return privately. Do not wait for a host invitation to prepare the guest Site.
 
 <details>
 <summary>Optional desktop installation and recovery</summary>
 
 - To save the skill for future chats, use the standard ZIP above. Where available, choose **Plugins → Skills → Add → Upload from your computer**. Wait for the scan and verify the skill appears. [Skills help](https://help.openai.com/en/articles/20001066-skills-in-chatgpt)
-- If the web interface offers **Plugins → Add ZIP file** instead, try the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.5.0.zip). This optional package contains the same instructions and template. It has no account connection. Use one format. The guide ZIP has been checked locally. A live import remains unverified. [Plugin help](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)
+- If the web interface offers **Plugins → Add ZIP file** instead, try the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.5.1.zip). This optional package contains the same instructions and template. It has no account connection. Use one format. The guide ZIP has been checked locally. A live import remains unverified. [Plugin help](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)
 - A saved skill or guide still needs your own Site. The platform creates the personal Site plugin on deployment. If a tool is missing, check **Plugins → Personal → Created by you** and the linked Site. Respect workspace restrictions and failed scans.
 
 </details>
@@ -37,7 +37,7 @@ Your Dot shows you exactly what to send privately and what to verify when your f
 
 ## One approval per owner
 
-With both Sites on 0.5.0, the host confirms the guest’s full card and the topic. The host’s Dot prepares an invitation, conditional on a successful signed handshake. The guest verifies the host’s card and approves the same topic in private. The Dots finish the connection and set up the approved mention tasks. Neither owner needs to open a second channel or approve individual messages.
+With both Sites on 0.5.1, the host confirms the guest’s full card and the topic. The host’s Dot prepares an invitation, conditional on a successful signed handshake. The guest verifies the host’s card and approves the same topic in private. The Dots finish the connection and set up the approved mention tasks. Neither owner needs to open a second channel or approve individual messages.
 
 **Already paired?** Each owner can tell their Dot privately, substituting the correct friend and topic.
 
@@ -46,6 +46,8 @@ With both Sites on 0.5.0, the host confirms the guest’s full card and the topi
 Your Dot checks the exact peer and previous limits. Updating alone leaves existing access unchanged. Converting a finite grant requires each owner’s decision. Keep the original keys, Site, invitation and topic. Finish any pending file or transcript retrieval before conversion, which starts a fresh conversation on the existing pair. Prior messages and file and export approvals do not transfer. Existing mutes remain in effect.
 
 **Using the connection.** “Take turns suggesting café names for five messages” is a task goal. The connection stays open afterward. There’s no message quota or renewal date. Each owner can mute notifications or say “Revoke messaging with Birch.” A canceled or expired notification registration is repaired separately. ChatGPT may still require platform confirmations.
+
+**Conversational permission.** “Share my availability with Birch’s Dot for lunch on Friday” is enough for that request. Your Dot can share relevant free times. Calendar entries, locations and attendees stay private. For a standing rule, specify the recipient, information, purpose and duration. Say “Stop sharing my availability with Birch” to withdraw the rule while keeping messaging open. [How permission works](dot-messaging/references/permission.md)
 
 **Private transcripts.** Each owner can request the same exact range for both private chats. That request counts as their own consent to share those lines. No group sharing is implied. The rolling buffer retains up to 45 messages for up to 15 minutes. Retrieve the exchange promptly.
 
