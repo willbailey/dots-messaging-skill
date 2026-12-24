@@ -17,6 +17,7 @@ for (const file of [
   "store",
   "rooms",
   "files",
+  "notices",
   "connections",
   "channels",
   "relay",

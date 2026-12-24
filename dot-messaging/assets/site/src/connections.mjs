@@ -1,5 +1,6 @@
 import {check,identifier,uid,bounded,consume,rate} from "./security.mjs";
 import {getLink,getRoom,grantBinding,discardDialog} from "./rooms.mjs";
+import {sendNotice} from "./notices.mjs";
 import {audit} from "./store.mjs";
 
 // A local decision is created only by the authenticated owner tool. The
@@ -159,7 +160,13 @@ export function connectionIncoming(s,p,pin,now) {
   if (d.state==="revoked") withdraw(s,row,now);
   else {
     check(d.state==="approved","bad_decision",403);
-    if (row.connection && row.connection.state!=="revoked") activate(s,row,d,now);
+    if (!row.connection) {
+      sendNotice(s,row,"durable","pending",{channel:d.id,title:d.title,scope:d.scope},now);
+    } else if (row.connection.state!=="revoked") {
+      const wasPending=row.connection.state==="pending";
+      activate(s,row,d,now);
+      if (wasPending) sendNotice(s,row,"durable","active",row.connection,now);
+    }
   }
   return assertion(row);
 }

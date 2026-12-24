@@ -51,7 +51,10 @@ async function pair(t) {
     if (event.type === "verification") return Response.json({ challenge: event.challenge });
     assert.equal(event.eventId, id);
     assert.equal(event.name, "room.message");
-    events.push(event.data);
+    const receiver=event.data.room===room?host:guest;
+    const status=await receiver.status();
+    const target=[...status.rooms,...status.links].find(x=>x.id===event.data.room);
+    if (target?.notice?.id!==event.data.message) events.push(event.data);
     return new Response(null, { status: 200 });
   });
 

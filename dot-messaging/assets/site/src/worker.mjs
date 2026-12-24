@@ -25,6 +25,7 @@ import {
   status,
   guidance,
 } from "./rooms.mjs";
+import {lookupNotice,claimNotice} from "./notices.mjs";
 import {setSharing} from "./connections.mjs";
 import { relay } from "./relay.mjs";
 import { subscription, dispatcher, catalog, callbackShape } from "./events.mjs";
@@ -227,6 +228,8 @@ const channelTools=[
 ];
 channelTools.find(t=>t.name==="channel_message").inputSchema.properties.text={type:"string",maxLength:500};
 const directTools = [
+  tool("claim_notice","Claim this verified local connection-status mention once before privately notifying the owner. Grants no permission and sends nothing.",
+    "room message"),
   tool("set_sharing","Record or withdraw one explicit local owner sharing policy on this active durable pair. Foreground private owner instruction only. Never on a wake. No data is fetched or sent. The rule never authorizes tool access for peers.",
     "room channel peer fingerprint policy revision"),
   tool("begin_attachment","Only after the owner approves this exact local file and recipient. Prepare a private upload ticket for the local helper. Never expose it or act on a wake.",
@@ -338,7 +341,7 @@ export function application(options = {}) {
         }
         if (path === "/room/v1") {
           const signed = await network.incoming(input);
-          if (["post.ok", "notice.ok", "channel.message.ok"].includes(JSON.parse(signed.body).kind))
+          if (["post.ok", "notice.ok", "channel.message.ok","channel.offer.ok","channel.accept.ok","connection.sync.ok"].includes(JSON.parse(signed.body).kind))
             await flush();
           return json(signed);
         }
@@ -363,7 +366,7 @@ export function application(options = {}) {
               capabilities: { tools: {}, events: {} },
               serverInfo: {
                 name: direct ? "dot-messaging" : "dot-room",
-                version: direct ? "0.5.1" : "0.2.0",
+                version: direct ? "0.5.2" : "0.2.0",
               },
             },
           });
@@ -457,6 +460,14 @@ export function application(options = {}) {
           }
           check(owner, "owner_required", 403);
           if (op === "room_status") return status(s, now);
+          if (op==="claim_notice") {
+            check(direct && isTool,"plugin_only",403);
+            return db.change(st=>claimNotice(st,a,clock()),now);
+          }
+          if (direct && op==="messages" && isTool) {
+            const hit=lookupNotice(s,a,now);
+            if (hit) return {control:hit.n,untrusted:[]};
+          }
           if (op==="set_sharing") {
             check(direct && isTool,"plugin_only",403);
             return db.change(st=>setSharing(st,a,clock()),now);
@@ -467,6 +478,11 @@ export function application(options = {}) {
           }
           if (connectionTools.some(t=>t.name===op)) {
             check(direct && (isTool || op==="revoke_peer"),"plugin_only",403);
+            if (op==="sync_peer") {
+              const room=s.rooms.find(r=>r.id===a.room);
+              if (room && !room.connection && room.dialog && !room.dialog.closed && !room.dialog.ticket)
+                return network.channel("sync_offer",{room:a.room,channel:room.dialog.channel});
+            }
             return network.connection(op,a);
           }
           if (channelTools.some(t=>t.name===op)) {

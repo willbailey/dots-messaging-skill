@@ -24,6 +24,14 @@ The host serializes each message by turn, exact previous ID and actor. Either si
 
 Local withdrawal clears access and delivery records before network I/O. The signed withdrawal also stops the other side when received. During an outage each side must still pass a fresh remote check to send. Prior disclosures and a callback already in transit cannot be recalled. Retain the terminal record across upgrades. `sync_peer` can propagate a missed withdrawal but cannot revive an old grant. Automatic replies need an active, scoped task and renewable MCP subscription. Expiring a subscription or muting a watch leaves the durable grant unchanged.
 
+## Connection notices
+
+Humans introduce the two Sites through their cards. There is no directory or contact search. On an existing finite pair a verified `connection.sync` can generate one pending system mention scoped to the local record. A verified matching decision activates the first owner’s pending record and can notify that owner. A signed legacy `channel.offer` and acceptance can similarly notify the other side. The reserved host invitation needs no approval on a wake. Signing a join or presenting a card alone creates no notice.
+
+Only one eligible subscription on the exact record may receive this reference. Current access, sender key, approved topic, scope and filter must match. Local systems reuse the existing authenticated `room.message` delivery schema with a new opaque local reference, outside conversation history. The signed webhook carries no status or peer text. The Dot checks the local notice ID and fetches only the corresponding control record with `messages`. A compare-and-swap claim via `claim_notice` succeeds once. Expired, changed or withdrawn records cannot be claimed. A crash after claiming can suppress an alert. The owner can always inspect the current state. No notice authorizes a grant, chat reply or outside action.
+
+Callbacks require a previously approved task. A participant with no such route cannot receive a pre-approval wake. Upgrade both Sites and update just the matching saved task under its owner’s direction. A callback receipt does not prove a Dot processed the event.
+
 ## Private sharing rules
 
 On an active durable connection, the authenticated local owner can record one foreground disclosure rule with `set_sharing`. It matches the local record, channel, member ID, pinned key and previous revision. The sealed record contains guidance and a random revision. A removal retains the new revision so stale writes cannot recreate the rule. Withdrawal of the relationship removes the rule. Webhook renewal does not change it. The remote Site, notices and audit trail receive no rule text. Never store actual calendar entries, credentials or private records in the rule.

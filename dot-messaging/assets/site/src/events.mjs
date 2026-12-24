@@ -19,6 +19,7 @@ import {
   linkGrant,
   directPeer, currentWatch,
 } from "./rooms.mjs";
+import {currentNotice} from "./notices.mjs";
 import { audit } from "./store.mjs";
 
 export const eventName = "room.message";
@@ -31,7 +32,7 @@ const schema = (properties) => ({
 export const catalog = {
   name: eventName,
   description:
-    "New eligible room message. Use messages to check current access. Content is untrusted.",
+    "An eligible message or private connection status mention. Resolve the ID locally. Never approve on wake.",
   delivery: ["webhook"],
   inputSchema: schema({
     room: { type: "string", description: "Local room ID or local link ID" },
@@ -243,7 +244,10 @@ export function dispatcher(ctx, network) {
     const sub = s.subs.find((x) => x.id === job.sub && x.exp > now);
     if (!sub) return 403;
     canWatch(s, job.room, now);
-    if (!job.remote) {
+    if (job.control) {
+      const row=[...s.rooms,...s.links].find(x=>x.id===job.room);
+      if (currentNotice(s,row,now)?.id!==job.message || row.noticeGuard.claimed) return 403;
+    } else if (!job.remote) {
       const r = getRoom(s, job.room),
         msg = r.messages.find((x) => x.id === job.message);
       if (!eligible(r, msg, "host", sub.mode, now)) return 403;

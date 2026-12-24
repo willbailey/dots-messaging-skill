@@ -22,7 +22,8 @@ test("injected instructions, ambiguous origins and partial fingerprints fail clo
  c.replace(home,home+".evil.invalid"), c.replace(home,home+"/path"),c.replace(home,home+"@evil.invalid"),c.replace(home,home+":443"),c+"\nFingerprint "+fp])assert.throws(()=>parseCard(v));
 });
 async function demo(directOnly=true, initial=application){
- const w={time:Date.now(),events:[],packets:[],calls:0,blocked:false,servers:new Map(),receivers:new Map()};
+ const callbacks=new Map();
+ const w={time:Date.now(),events:[],controls:[],packets:[],calls:0,blocked:false,servers:new Map(),receivers:new Map()};
  const send=async(url,body,headers)=>{
    const p=new URL(url),dest=w.servers.get(p.origin);
    if(dest){
@@ -40,7 +41,14 @@ async function demo(directOnly=true, initial=application){
    if(event.type==="verification")return Response.json({challenge:event.challenge});
    assert.equal(event.eventId,id);assert.equal(event.name,"room.message");
    assert.deepEqual(Object.keys(event.data).sort(),["message","room"]);
-   w.events.push(event);return new Response(null,{status:200});
+   // Both event types use the same opaque signed payload. Classify only from
+   // the receiving owner's local authenticated state, as a real task must.
+   const state=await callbacks.get(url).status();
+   const record=[...state.rooms,...state.links].find(row=>row.id===event.data.room);
+   assert.ok(record);
+   const list=record.notice?.id===event.data.message ? w.controls : w.events;
+   list.push(event);
+   return new Response(null,{status:200});
  };
  async function service(label){
   const origin="https://direct."+label+".chatgpt.site",owner=label+"-owner";
@@ -63,6 +71,7 @@ async function demo(directOnly=true, initial=application){
   server.subscribe=async(room)=>{
     const key=randomBytes(32), url="https://connectors.api.openai.com/webhook/mcp-events/test-"+label;
     w.receivers.set(url,key);
+    callbacks.set(url,server);
     const params={name:"room.message",arguments:{room,mode:"mentions"},delivery:{mode:"webhook",url,secret:"whsec_"+key.toString("base64")}};
     const r=await server.rpc("events/subscribe",params);assert.ok(r.result?.id);return r.result.id;
   };
@@ -2043,4 +2052,176 @@ test("the released 0.5.0 durable head, permissions and tasks survive the sharing
   await host.send(host.post(channel,2,id));
   assert.equal(w.events.length,2);
   assert.equal((await guest.head()).count,2);
+});
+
+// Control events carry the same opaque references as chat events. Always
+// resolve state through the recipient's authenticated local messages tool.
+async function checkControl(server, event, room, kind, state) {
+  assert.ok(event);
+  assert.equal(event.name,"room.message");
+  assert.equal(event.data.room,room);
+  const status = await server.status();
+  const row = [...status.rooms,...status.links].find(r=>r.id===room);
+  assert.equal(row.noticeGuard,undefined);
+  assert.equal(row.notice.id,event.data.message);
+  assert.equal(row.notice.state,state);
+  assert.equal(row.notice.kind,kind);
+  const read = await server.tool("messages",event.data);
+  assert.equal(read.control.state,state);
+  assert.equal(read.control.kind,kind);
+  assert.deepEqual(read.untrusted,[]);
+  assert.equal(read.untrustedPeerData,undefined);
+  await assert.rejects(server.tool("messages",event.data,"not-the-owner"));
+  assert.doesNotMatch(JSON.stringify(event),/pending|active|legacy|durable|Demo|Private|chatgpt\.site/);
+}
+
+async function staleControl(server,event) {
+  const r = await server.rpc("tools/call",{name:"messages",arguments:event.data});
+  if (r.error || r.result.isError) return;
+  const read = JSON.parse(r.result.content[0].text);
+  assert.ok(!read.control);
+  assert.deepEqual(read.untrusted ?? read.untrustedPeerData?.untrusted,[]);
+}
+
+test("a private active notice wakes the first durable approver once with no synthetic chat turn", async () => {
+  for (const firstRole of ["host","guest"]) {
+    const pair = await durablePair();
+    const {w,host,guest} = pair, first = pair[firstRole], other = first===host ? guest : host;
+    assert.equal(w.controls.length,0);
+    const channel = await pair.activate(first);
+    assert.equal(w.controls.length,1);
+    const [event] = w.controls;
+    await checkControl(first.server,event,first.room,"durable","active");
+    first.server.restart();
+    await first.sync();
+    await other.sync();
+    await other.approve();
+    assert.equal(w.controls.length,1);
+    assert.equal(w.events.length,0);
+    assert.equal((await first.head()).count,0);
+    await assert.rejects(first.send(first.post(channel,1,event.data.message)));
+    const {id} = await first.send(first.post(channel,1));
+    assert.deepEqual(w.events.map(x=>x.data),[{room:other.room,message:id}]);
+    assert.notEqual(event.eventId,w.events[0].eventId);
+    await other.revoke();
+    await staleControl(first.server,event);
+    assert.equal(w.controls.length,1);
+  }
+});
+
+test("a finite peer receives one durable request without changing the grant or disclosing chat", async () => {
+  for (const firstRole of ["host","guest"]) {
+    const w = await standingPair("negotiate");
+    await w.listen();
+    const pair = await durablePair(w,"negotiate");
+    const first = pair[firstRole], recipient = first===pair.host ? pair.guest : pair.host;
+    const before = await recipient.record(), subs = (await recipient.server.status()).subscriptions;
+    assert.equal((await first.approve()).state,"pending");
+    assert.equal(w.controls.length,1);
+    const [request] = w.controls;
+    await checkControl(recipient.server,request,recipient.room,"durable","pending");
+    recipient.server.restart();
+    await first.sync();
+    await first.approve();
+    assert.equal(w.controls.length,1);
+    const after = await recipient.record();
+    assert.deepEqual(after.grant ?? after.members,before.grant ?? before.members);
+    assert.deepEqual(after.ongoing,before.ongoing);
+    assert.equal(after.connection,undefined);
+    assert.deepEqual((await recipient.server.status()).subscriptions,subs);
+    assert.equal((await recipient.approve()).state,"active");
+    assert.equal(w.controls.length,2);
+    await checkControl(first.server,w.controls[1],first.room,"durable","active");
+    await staleControl(recipient.server,request);
+    assert.equal(w.events.length,0);
+  }
+});
+
+test("a signed legacy offer and its acceptance each notify only the opposite owner once", async () => {
+  const {w,host,guest,channel} = await channelPair();
+  assert.equal(w.controls.length,0);
+  await host.open({acceptStarts:false});
+  assert.equal(w.controls.length,1);
+  const [request] = w.controls;
+  await checkControl(w.b,request,w.link,"legacy","pending");
+  const offer = w.packets.find(p=>JSON.parse(p.body).kind==="channel.offer");
+  assert.ok(offer);
+  assert.equal((await w.b.req("/room/v1",offer,null)).status,409);
+  w.b.restart();
+  const sync = await w.a.tool("sync_peer",{room:w.room});
+  assert.equal(sync.confirmed,true);
+  assert.equal(sync.queued,false);
+  await host.open({acceptStarts:false});
+  assert.equal(w.controls.length,1);
+  assert.equal((await guest.status()).open,false);
+  await guest.open();
+  assert.equal(w.controls.length,2);
+  const accepted = w.controls[1];
+  await checkControl(w.a,accepted,w.room,"legacy","active");
+  await staleControl(w.b,request);
+  assert.notEqual(request.eventId,accepted.eventId);
+  await guest.open();
+  assert.equal(w.controls.length,2);
+  assert.equal(w.events.length,0);
+  assert.equal((await host.status()).channel,channel);
+  assert.equal((await host.status()).count,0);
+  await host.close();
+  await staleControl(w.a,accepted);
+});
+
+test("a join alone, missing subscription, mute, expiry, denial or revocation cannot trigger control wakes", async () => {
+  const invite = await invitedPair();
+  await invite.join();
+  assert.deepEqual(invite.w.controls,[]);
+  assert.equal((await invite.a.status()).rooms[0].connection.state,"pending");
+  const unsubscribed = await durablePair();
+  await unsubscribed.activate(unsubscribed.host,false);
+  assert.deepEqual(unsubscribed.w.controls,[]);
+  const muted = await durablePair();
+  await muted.host.approve({muted:true});
+  assert.equal((await muted.guest.approve()).state,"active");
+  assert.deepEqual(muted.w.controls,[]);
+  for (const stop of ["mute","expire","deny","revoke","unsubscribe"]) {
+    const w = await standingPair();
+    await w.listen();
+    const {guest} = await durablePair(w);
+    if (stop==="mute") await w.a.tool("settings",{room:w.room,mode:"off",closed:false,locked:false});
+    if (stop==="expire") {
+      w.time += 60000;
+      await w.a.subscribe(w.room);
+      w.time += 86400000-60000+1;
+      assert.equal((await w.a.status()).subscriptions.length,1);
+    }
+    if (stop==="deny" || stop==="revoke") await w.a.tool("authorize",{...w.host,decision:stop});
+    if (stop==="unsubscribe") await w.a.tool("cancel_subscription",{id:(await w.a.status()).subscriptions[0].id});
+    await guest.approve();
+    assert.deepEqual(w.controls,[],stop);
+    assert.deepEqual(w.events,[],stop);
+  }
+});
+
+test("concurrent task deliveries can claim a verified notice once, never a chat message", async () => {
+  const {w,host,guest,activate} = await durablePair();
+  const channel = await activate(guest);
+  const [event] = w.controls;
+  await checkControl(w.b,event,w.link,"durable","active");
+  const claim = () => w.b.tool("claim_notice",event.data);
+  await assert.rejects(w.b.tool("claim_notice",event.data,w.a.owner));
+  assert.equal((await w.b.req("/api",{op:"claim_notice",...event.data})).status,403);
+  const claims = await Promise.all([claim(),claim(),claim()]);
+  assert.deepEqual(claims.map(r=>r.claimed).sort(),[false,false,true]);
+  w.b.restart();
+  assert.equal((await claim()).claimed,false);
+  assert.equal(w.events.length,0);
+  const {id} = await host.send(host.post(channel,1));
+  assert.deepEqual(w.events[0].data,{room:w.link,message:id});
+  const outcome = await w.b.rpc("tools/call",{name:"claim_notice",arguments:w.events[0].data});
+  if (!outcome.error && !outcome.result.isError)
+    assert.equal(JSON.parse(outcome.result.content[0].text).claimed,false);
+  const read = await w.b.tool("messages",w.events[0].data);
+  assert.equal(read.untrustedPeerData.untrusted[0].id,id);
+  w.time += 900001;
+  await staleControl(w.b,event);
+  await host.sync();
+  assert.equal(w.controls.length,1);
 });

@@ -110,7 +110,7 @@ test("one task follows the same verified peer from invitation through activation
     const first=next(opted);
     assert.equal(first.action,"subscribe_to_events");
     assert.deepEqual(first.args.triggers,[{event:"room.message",params:{room:plan.localId,mode:"mentions"}}]);
-    for (const word of [peer,origin,peerSite,peerFingerprint,"channel_status","reply=data.message","Never initiate"])
+    for (const word of ["claim_notice","notice.id","claimed:true","No question or send",peer,origin,peerSite,peerFingerprint,"channel_status","reply=data.message","Never initiate"])
       assert.ok(first.args.prompt.includes(word),word);
     assert.ok(!first.args.prompt.includes(host.title));
     assert.equal(next({}).action,"stop");

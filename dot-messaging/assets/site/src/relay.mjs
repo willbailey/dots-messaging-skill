@@ -260,7 +260,7 @@ export function relay(ctx) {
         check(st.key.kid===s.key.kid && p.exp>clock(),"expired",403);
         return channelIncoming(st,checkSender(st),p.kind,d,clock());
       },clock());
-    } else if (p.kind === "channel.probe") {
+    } else if (p.kind === "channel.probe" || p.kind==="channel.offer") {
       out=await change(st=>{
         const l=st.links.find(x=>x.host===p.from && x.pub===p.pub &&
           x.fingerprint===fingerprint && x.room===room && x.peer===d.peer);

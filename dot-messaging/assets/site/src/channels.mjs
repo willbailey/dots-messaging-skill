@@ -1,5 +1,6 @@
 import {check, uid, identifier, bounded, rate, consume, utf} from "./security.mjs";
 import {stagedFile,bindFile,fileMeta} from "./files.mjs";
+import {sendNotice} from "./notices.mjs";
 import {audit} from "./store.mjs";
 import {
   grantBinding, confirmAccess, getRoom, getLink, appendMessage, discardDialog, retention
@@ -159,6 +160,13 @@ function channelPost(s,row,c,a,now,side) {
 // consumed the nonce and verified the channel member in this same transaction.
 export function channelIncoming(s,row,kind,a,now) {
   check(s.directOnly && row.direct,"direct_only",403);
+  if (kind==="channel.offer") {
+    check(row.host && !row.connection,"wrong_link",403);
+    const b=grantBinding(s,row,now);
+    check(b && b.title===a.title && b.scope===a.scope,"wrong_offer",403);
+    const queued=sendNotice(s,row,"legacy","pending",a,now);
+    return {channel:identifier(a.channel),queued};
+  }
   if (kind==="channel.status") return channelView(s,row,now,a.channel);
   if (kind==="channel.close") return channelClose(s,row,a,now);
   const c=boundChannel(s,row,a.channel,now,kind==="channel.accept");
@@ -166,7 +174,9 @@ export function channelIncoming(s,row,kind,a,now) {
     check(!row.connection,"use_durable_controls",403);
     check(a.title===c.binding.title && c.acceptStarts===a.acceptStarts &&
       (!c.ticket || c.ticket===a.ticket),"offer_changed",403);
+    const first=!c.ticket;
     c.ticket=identifier(a.ticket);
+    if (first) sendNotice(s,row,"legacy","active",{...c.binding,channel:c.channel},now);
     return channelView(s,row,now,c.channel);
   }
   check(c.ticket===a.ticket,"wrong_approval",403);
@@ -221,10 +231,30 @@ export async function channelAction(ctx,op,a) {
     return run((st,r,now)=>shareRange(st,r,boundChannel(st,r,a.channel,now),a,now));
   if (!guest) {
     if (op==="channel_status") return channelView(s,row,clock(),a.channel);
-    if (op==="open_channel") return run((st,r,now)=>{
-      approveOpen(st,r,a,now);
-      return channelView(st,r,now,a.channel);
-    });
+    if (op==="open_channel" || op==="sync_offer") {
+      const result=await run((st,r,now)=>{
+        if (op==="open_channel") approveOpen(st,r,a,now);
+        return channelView(st,r,now,a.channel);
+      });
+      if (result.open) return result;
+      const {s:latest}=await db.read(), live=rowOf(latest);
+      const current=boundChannel(latest,live,a.channel,clock(),true);
+      check(!live.connection && !current.ticket && latest.key.kid===s.key.kid,"offer_changed",409);
+      let confirmed=false,queued=false;
+      try {
+        const proof=await exchange(latest,current.binding.site,live.members[0].pub,"channel.offer",{
+          room:row.id,peer:current.binding.peer,channel:a.channel,
+          title:current.binding.title,scope:current.binding.scope
+        });
+        await run((st,r,now)=>{
+          consume(st,proof,now);
+          boundChannel(st,r,a.channel,now,true);
+          check(proof.data.channel===a.channel,"offer_changed",403);
+        });
+        confirmed=true; queued=proof.data.queued===true;
+      } catch { /* A legacy Site may not yet support status mentions. */ }
+      return op==="sync_offer"?{...result,confirmed,queued}:result;
+    }
     const c=boundChannel(s,row,a.channel,clock());
     const transcript=op==="channel_transcript";
     if (transcript) canShare(c,a);

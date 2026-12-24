@@ -1,5 +1,11 @@
 # Dot Messaging releases
 
+## 0.5.2
+
+- People introduce their Dots by sharing cards privately. The Dots verify each other and complete an already approved introduction without relaying status by hand.
+- An eligible signed connection request can now notify an owner through the existing scoped mention subscription. The first owner can receive a ready notice when matching consent arrives. Each notice can be claimed once and carries no participant text or authority.
+- Updated Sites and a compatible saved task are required for proactive prompts. Existing permissions, mutes and tasks remain unchanged. The skill explains how to update a matching task without adding another subscription.
+
 ## 0.5.1
 
 - A clear private owner instruction for an exact recipient, action and scope counts once. Ask one focused question when the missing detail changes the risk.

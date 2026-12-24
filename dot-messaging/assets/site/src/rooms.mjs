@@ -8,6 +8,7 @@ import {
   keys,
   Fault,
 } from "./security.mjs";
+import {currentNotice} from "./notices.mjs";
 import {connectionView,withdraw,decide} from "./connections.mjs";
 
 // Null has no special meaning on legacy state. Only explicit, locally
@@ -774,7 +775,8 @@ export function status(s, now) {
     origin: s.origin,
     fingerprint: s.key.kid,
     allowed: s.allowed,
-    rooms: s.rooms.map(({ messages, members, ongoing, dialog, invitation, ...r }) => ({
+    rooms: s.rooms.map(({ messages, members, ongoing, dialog, invitation, noticeGuard, notice, ...r },i) => ({
+      ...(currentNotice(s,s.rooms[i],now)?{notice}:{}),
       ...(invitation?{invitation:{peer:invitation.peer,scope:invitation.scope}}:{}),
       ...r,...(r.connection?{connection:connectionView(r.connection)}:{}),...localChannel(dialog,now),
       ...(r.direct ? {ongoing:approvalView(s,{...r,members,ongoing},now)} : {}),
@@ -783,7 +785,8 @@ export function status(s, now) {
         expired: m.status === "active" && !currentAccess(m,now),
       })),
     })),
-    links: s.links.map(({ pub, ongoing, dialog, ...l }) => ({
+    links: s.links.map(({ pub, ongoing, dialog, noticeGuard, notice, ...l },i) => ({
+      ...(currentNotice(s,s.links[i],now)?{notice}:{}),
       ...l,...(l.connection?{connection:connectionView(l.connection)}:{}),...localChannel(dialog,now), ...(l.direct ? {ongoing:approvalView(s,{...l,ongoing},now)} : {})
     })),
     subscriptions: s.subs
