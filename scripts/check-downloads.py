@@ -19,6 +19,16 @@ if set(checksums) != {path.name for path in downloads.glob('*.zip')}:
 for name, digest in checksums.items():
     if sha256((downloads / name).read_bytes()).hexdigest() != digest:
         raise SystemExit(f'Checksum mismatch for {name}')
+if not artifact.exists() and json.loads((root/'package.json').read_text()).get('publishedVersion',version) != version:
+    # The candidate stays outside the published download directory. Compare
+    # each packaged file to the reviewed skill tree in this checkout.
+    with ZipFile(root/'release'/filename) as build:
+        files = {str(p.relative_to(root)) for p in (root/skill).rglob('*') if p.is_file()}
+        names = [p.filename for p in build.infolist() if not p.is_dir()]
+        if len(names) != len(files) or set(names) != files or any(build.read(f) != (root/f).read_bytes() for f in files):
+            raise SystemExit('Candidate ZIP does not match the skill')
+        print(f'{filename} matches {len(files)} source files. Public downloads verified separately.')
+    raise SystemExit(0)
 with ZipFile(root / 'release' / filename) as build, ZipFile(artifact) as shipped:
     expected = set(build.namelist())
     if set(shipped.namelist()) != expected or len(shipped.infolist()) != len(expected):

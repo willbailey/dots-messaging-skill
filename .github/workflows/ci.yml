@@ -22,7 +22,16 @@ jobs:
       - run: python3 scripts/check-downloads.py
       - run: python3 scripts/package-guide.py --check
       - run: cd release && sha256sum --check SHA256SUMS
-      - name: Verify the standalone ZIP
+      - run: cd downloads && sha256sum --check SHA256SUMS
+      - name: Rehearse legacy and current installers offline
         run: |
+          version="$(node -p "require('./package.json').version")"
+          published="$(node -p "require('./package.json').publishedVersion")"
           unzip -q "downloads/dot-messaging-0.7.0.zip" -d "$RUNNER_TEMP/skills"
           node scripts/test-guest.mjs "$RUNNER_TEMP/skills/dot-messaging"
+          unzip -q "downloads/dot-messaging-$published.zip" -d "$RUNNER_TEMP/published"
+          node scripts/test-guest.mjs "$RUNNER_TEMP/published/dot-messaging"
+          unzip -q "downloads/dot-messaging-guide-$published.zip" -d "$RUNNER_TEMP/guide"
+          node scripts/test-guest.mjs "$RUNNER_TEMP/guide/skills/dot-messaging"
+          unzip -q "release/dot-messaging-$version.zip" -d "$RUNNER_TEMP/upgraded"
+          node scripts/test-guest.mjs "$RUNNER_TEMP/upgraded/dot-messaging"

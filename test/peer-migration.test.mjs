@@ -1063,3 +1063,134 @@ test("private history with a 0.6.0 counterpart skips expired legacy bodies and r
   assert.deepEqual(await savedIds(b),[second.id,first.id]);
   assert.equal(w.frames.length,traffic);
 });
+
+// Real Worker API, Site authentication and signed cross-Site exchanges. No
+// read of this dashboard should initiate a peer request or a message fetch.
+async function wireView(site,op="activity",args={}) {
+  const res=await site.api({op,...args});
+  assert.equal(res.status,200,op);
+  assert.equal(res.headers.get("cache-control"),"no-store");
+  return res.json();
+}
+test("wire viewer retains the exact signed notice and receipt, scoped to each owner, with local text on explicit inspection",async t=>{
+  const w=await pair(t), {a,b}=w;
+  await a.subscribe(); await b.subscribe();
+  const text="Synthetic walking route <b>3</b>";
+  const sent=await a.post({text});
+  const notice=w.frames.find(f=>f.kind==="notice");
+  assert.ok(notice);
+  const before=w.frames.length;
+  for (const side of [a,b]) {
+    const v=await wireView(side);
+    const archive=v.channels[0].archive;
+    const event=v.events.find(e=>e.kind==="delivery" && e.protocol);
+    assert.ok(event,"delivery did not link to exact packet");
+    assert.ok(!JSON.stringify(v).includes(text));
+    const detail=await wireView(side,"protocol_detail",{ref:event.protocol});
+    assert.equal(detail.format,"exact");
+    assert.equal(detail.kind,"notice");
+    assert.equal(detail.direction,side===a?"outgoing":"incoming");
+    assert.deepEqual(detail.packet,notice.packet);
+    assert.equal(detail.digest,digest(notice.packet.body));
+    assert.equal(detail.saved?.text,side===a?text:undefined);
+    const page=await wireView(side,"protocol_page",{archive});
+    assert.ok(page.items.some(i=>i.ref===event.protocol));
+    assert.ok(page.items.some(i=>i.kind==="notice.ok"));
+    assert.ok(!JSON.stringify(page).includes(text));
+    const input={op:"protocol_detail",ref:event.protocol};
+    assert.equal((await side.api(input,null)).status,401);
+    assert.equal((await side.api(input,side===a?ownerB:ownerA)).status,403);
+    assert.equal((await side.api(input,side.owner,"https://other.synthetic.chatgpt.site")).status,403);
+    assert.equal((await side.api({...input,room:side.id})).status,400);
+    assert.equal((await (side===a?b:a).api(input)).status,404);
+    assert.equal((await side.api({op:"protocol_page",archive},null)).status,401);
+    assert.equal((await side.api({op:"protocol_page",archive},side===a?ownerB:ownerA)).status,403);
+    await assert.rejects(side.tool(input.op,{ref:input.ref}));
+  }
+  assert.equal(w.frames.length,before);
+  await b.read(sent.id);
+  const seen=await wireView(b);
+  const response=seen.events.find(e=>e.label.endsWith("read.ok"));
+  assert.ok(response);
+  const actual=await wireView(b,"protocol_detail",{ref:response.protocol});
+  assert.equal(actual.saved.text,text);
+  assert.equal(actual.format,"exact");
+  assert.equal(JSON.parse(actual.packet.body).data.untrusted[0].text,text);
+  const receiptCount=seen.events.length;
+  assert.equal((await b.receive(notice.packet)).status,409);
+  assert.equal((await wireView(b)).events.length,receiptCount);
+  w.advance(20*60*1000); w.restart();
+  assert.equal((await wireView(b,"protocol_detail",{ref:response.protocol})).saved.text,text);
+  await b.erase(sent.id);
+  assert.equal((await b.api({op:"protocol_detail",ref:response.protocol})).status,404);
+  assert.equal((await wireView(b,"protocol_page",{archive:seen.channels[0].archive})).items.length,0);
+  assert.ok((await wireView(a)).events.some(e=>e.protocol));
+});
+
+test("wire viewer captures a guest channel message safely and ties it to delivery, then fails closed on revocation",async t=>{
+  const w=await pair(t), {a,b}=w;
+  await a.subscribe();await b.subscribe();
+  const text="Synthetic message body";
+  const sent=await b.post({text});
+  const req=w.frames.find(f=>f.kind==="channel.message").packet;
+  const ticket=JSON.parse(req.body).data.ticket;
+  assert.ok(ticket);
+  const detailRequest=[];
+  for (const side of [a,b]) {
+    const v=await wireView(side);
+    const e=v.events.find(e=>e.label.endsWith("channel.message"));
+    assert.ok(e);
+    if (side===a) assert.equal(v.events.find(e=>e.kind==="delivery").protocol,e.protocol);
+    const detail=await wireView(side,"protocol_detail",{ref:e.protocol});
+    assert.equal(detail.digest,digest(req.body));
+    assert.equal(detail.format,"redacted");
+    assert.equal(detail.packet,null);
+    assert.equal(detail.data.text,text);
+    assert.equal(detail.saved.text,text);
+    for (const x of [ticket,req.sig,"Private A","Private B"])
+      assert.ok(!JSON.stringify(detail).includes(x));
+    assert.ok(!JSON.stringify(await side.history()).includes(req.sig));
+    detailRequest.push([side,e.protocol,v.channels[0].archive]);
+  }
+  await a.revoke();
+  for(const [side,ref,archive] of detailRequest){
+    assert.equal((await side.api({op:"protocol_detail",ref})).status,404);
+    assert.equal((await side.api({op:"protocol_page",archive})).status,404);
+    assert.equal((await side.history()).items[0].message,sent.id);
+    assert.ok(!(await wireView(side)).events.some(e=>e.protocol));
+  }
+});
+
+test("wire viewer distinguishes signed P2P delivery from an approved body read, honors pause and never archives the channel ticket",async t=>{
+  const w=await directPair(t), {a,b}=w;
+  const text="Synthetic activity A";
+  const first=await a.post({text});
+  const input=w.frames.find(f=>f.kind==="peer.deliver").packet;
+  const ticket=JSON.parse(input.body).data.ticket;
+  for(const side of [a,b]){
+    const v=await wireView(side);
+    const e=v.events.find(e=>e.label.endsWith("peer.deliver"));
+    assert.ok(e);
+    const ref=e.protocol;
+    assert.ok(v.events.some(e=>e.kind==="delivery" && e.protocol===ref));
+    const detail=await wireView(side,"protocol_detail",{ref});
+    assert.equal(detail.digest,digest(input.body));
+    assert.equal(detail.data.ref.id,first.id);
+    assert.equal(detail.format,"redacted");
+    assert.equal(detail.saved?.text,side===a?text:undefined);
+    assert.ok(!JSON.stringify(detail).includes(ticket));
+  }
+  await b.read(first.id);
+  const response=(await wireView(b)).events.find(e=>e.label.endsWith("peer.read.ok"));
+  const detail=await wireView(b,"protocol_detail",{ref:response.protocol});
+  assert.equal(detail.data.body.text,text);
+  assert.ok(!JSON.stringify(detail).includes(ticket));
+  const n=b.sql.prepare("SELECT COUNT(*) AS n FROM owner_protocol").get().n;
+  await b.record(false);
+  await b.post({turn:2,reply:first.id,text:"not retained locally"});
+  assert.equal(b.sql.prepare("SELECT COUNT(*) AS n FROM owner_protocol").get().n,n);
+  await b.erase();
+  assert.equal(b.sql.prepare("SELECT COUNT(*) AS n FROM owner_protocol").get().n,0);
+  assert.equal((await b.api({op:"protocol_detail",ref:response.protocol})).status,404);
+  assert.ok(!JSON.stringify(w.events).includes(text));
+});

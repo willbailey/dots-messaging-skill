@@ -1,3 +1,5 @@
+import {inviteNotice} from "./invites.mjs";
+import {recordExchange} from "./trace.mjs";
 import {canPeerWake} from "./peers.mjs";
 import {
   check,
@@ -83,6 +85,7 @@ export async function webhook(ctx, sub, id, data) {
   });
 }
 function canWatch(s, id, now) {
+  if(s.directOnly && s.inviteRoute && s.inviteRoute===id)return;
   if (s.rooms.some((r) => r.id === id)) {
     const r = getRoom(s, id);
     if (r.direct && !r.invitation && r.connection?.state!=="pending") directPeer(r, now);
@@ -181,7 +184,8 @@ export async function subscription(ctx, p, owner, remove = false) {
     const target=[...s.rooms,...s.links].find(x=>x.id===room);
     // A retry may refresh its own URL/secret. Do not install a second
     // owner task for this relationship under a different callback.
-    if (target?.connection || target?.invitation)
+    if(s.inviteRoute===room)check(mode==="mentions","bad_event");
+    if (target?.connection || target?.invitation || s.inviteRoute===room)
       check(prev || !s.subs.some(x=>x.room===room),"subscription_exists",409);
     check(prev || s.subs.length < 12, "subscription_limit");
     const exp = clock() + Math.min(ttl, 7 * 86400000);
@@ -243,12 +247,14 @@ export function dispatcher(ctx, network) {
         at: msg.at,
         mention: msg.mention,
       });
-      return out.received === msg.id ? 200 : 403;
+      return out.received === msg.id ? {code:200,receipt:out} : 403;
     }
     const sub = s.subs.find((x) => x.id === job.sub && x.exp > now);
     if (!sub || sub.room!==job.room || !["all","mentions"].includes(sub.mode)) return 403;
     canWatch(s, job.room, now);
-    if (job.peerEpoch) {
+    if(job.invite){
+      if(inviteNotice(s,job.room,job.message,now)?.route!==sub.id)return 403;
+    }else if (job.peerEpoch) {
       const row=[...s.rooms,...s.links].find(x=>x.id===job.room);
       if (job.control || !canPeerWake(s,row,job,now)) return 403;
     } else if (job.control) {
@@ -287,21 +293,24 @@ export function dispatcher(ctx, network) {
         return { ...j };
       }, clock());
       if (!job) return;
-      let code;
+      let code,receipt;
       try {
-        code = await attempt(job);
+        const result=await attempt(job);
+        code=result?.code ?? result;
+        receipt=result?.receipt;
       } catch (e) {
         code = e instanceof Fault ? e.status : 503;
       }
       const retry =
         (code >= 500 || [408, 429].includes(code)) && job.attempt < 3;
-      await db.change((s) => {
+      await db.change(async (s) => {
         const j = s.jobs.find((x) => x.id === id && x.attempt === job.attempt);
         if (!j) return;
         if (retry) {
           j.lease = clock() + 250 * 2 ** job.attempt;
           return;
         }
+        if (receipt) await recordExchange(s,s.rooms.find(r=>r.id===job.room),receipt,clock());
         s.jobs = s.jobs.filter((x) => x !== j);
         if (code === 410 && j.sub)
           s.subs = s.subs.filter((x) => x.id !== j.sub);
@@ -317,10 +326,10 @@ export function dispatcher(ctx, network) {
       await ctx.sleep(250 * 2 ** job.attempt);
     }
   }
-  return async () => {
+  return async ({invitesOnly=false}={}) => {
     const { s } = await db.read();
     const ids = s.jobs
-      .filter((j) => j.exp > clock() && (!j.lease || j.lease <= clock()))
+      .filter((j) => (!invitesOnly || j.invite) && j.exp > clock() && (!j.lease || j.lease <= clock()))
       .map((j) => j.id);
     while (ids.length) await Promise.all(ids.splice(0, 2).map(run));
   };

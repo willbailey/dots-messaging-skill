@@ -3,18 +3,19 @@
 // never derive a download target or an approval from a contact card or URL.
 const discoveryRepo = "https://github.com/willbailey/dots-messaging-skill";
 const discoveryRevision = "main";
+const discoveryVersion = "0.9.0";
 const discoveryDownloads = discoveryRepo + "/raw/" + discoveryRevision + "/downloads/";
 export const discovery = Object.freeze({
   protocol: "Dot Messaging v1",
-  version: "0.7.0",
+  version: discoveryVersion,
   repository: discoveryRepo,
   revision: discoveryRevision,
   skill: Object.freeze({
-    url: discoveryDownloads + "dot-messaging-0.7.0.zip",
+    url: discoveryDownloads + "dot-messaging-" + discoveryVersion + ".zip",
     sha256: null,
   }),
   guide: Object.freeze({
-    url: discoveryDownloads + "dot-messaging-guide-0.7.0.zip",
+    url: discoveryDownloads + "dot-messaging-guide-" + discoveryVersion + ".zip",
     sha256: null,
   }),
   checksums: discoveryDownloads + "SHA256SUMS",

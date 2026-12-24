@@ -1,4 +1,5 @@
 import {saveHistory} from "./history.mjs";
+import {recordExchange} from "./trace.mjs";
 import {check, uid, identifier, bounded, rate, consume, utf} from "./security.mjs";
 import {stagedFile,bindFile,fileMeta} from "./files.mjs";
 import {sendNotice} from "./notices.mjs";
@@ -342,7 +343,7 @@ export async function channelAction(ctx,op,a) {
       ...(c.binding.durable?{initiate:a.initiate,negotiate:a.negotiate}:{})
     })
   });
-  return verified(response,(st,r,now,data)=>{
+  return verified(response,async(st,r,now,data)=>{
     const live=boundChannel(st,r,a.channel,now);
     check(live.ticket===c.ticket,"approval_changed",403);
     if (transcript) {
@@ -352,6 +353,7 @@ export async function channelAction(ctx,op,a) {
     check(data.turn===a.turn,"wrong_turn",403);
     if (attachment) bindFile(st,r,live,a,data.id,now);
     saveHistory(st,r,{id:identifier(data.id),at:now,channel:live.channel,text:a.text,attachment},"outgoing");
+    await recordExchange(st,r,response,now);
     return {id:identifier(data.id),turn:a.turn};
   });
 }

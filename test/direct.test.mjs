@@ -2879,3 +2879,100 @@ test("a real 0.6.0 file sender stays compatible with live transfers and never gr
   assert.equal(pullCount(w),1);
   assert.equal(w.events.length,1);
 });
+
+// Exercise the browser's same-origin route, not only the file helper.
+async function siteFile(side, message) {
+  const api=(op,args={},who)=>side.server.req("/api",{op,...args},who);
+  const overview=await (await api("activity")).json();
+  const selector=overview.channels[0].history.selector;
+  const list=await api("conversation_history",{selector,message});
+  assert.equal(list.status,200);
+  const [item]=(await list.json()).items;
+  const read=(mode="download",changes={},who)=>api("saved_file",{selector,message,mode,...changes},who);
+  return {selector,item,read};
+}
+async function siteBytes(response) {
+  assert.equal(response.status,200);
+  const result=await response.json();
+  assert.deepEqual(Object.keys(result).sort(),["data","sha256"]);
+  const bytes=Buffer.from(result.data,"base64");
+  assert.equal(result.sha256,sum256(bytes));
+  return bytes;
+}
+
+test("saved file Site routes require the exact owner, message and selector before reading any bytes",async()=>{
+  const {w,sender,recipient,bytes,args}=await historyFile({keep:true});
+  const local=await siteFile(sender,args.message), remote=await siteFile(recipient,args.message);
+  assert.deepEqual(local.item.file,{state:"retained",preview:false,download:true});
+  assert.deepEqual(remote.item.file,{state:"check",preview:false,download:true});
+  assert.notEqual(local.selector,remote.selector);
+  for(const invalid of [{message:uuid()},{selector:local.selector},{token:uuid()},{mode:"open"}])
+    assert.ok(!(await remote.read("download",invalid)).ok);
+  for(const other of [null,sender.server.owner])
+    assert.ok(!(await remote.read("download",{},other)).ok);
+  assert.equal((await remote.read("preview")).status,415);
+  assert.deepEqual(await siteBytes(await local.read()),bytes);
+  assert.equal(pullCount(w),0);
+  assert.deepEqual(await siteBytes(await remote.read()),bytes);
+  assert.equal(pullCount(w),2);
+  w.time+=86400000;
+  w.a.restart(); w.b.restart();
+  assert.deepEqual(await siteBytes(await remote.read()),bytes);
+  assert.equal(pullCount(w),4);
+  assert.equal(w.events.length,1);
+  await sender.revoke();
+  assert.ok(!(await remote.read()).ok);
+  assert.deepEqual(await siteBytes(await local.read()),bytes);
+  await sender.call("delete_original",args);
+  assert.ok(!(await local.read()).ok);
+});
+
+test("saved file Site thumbnail re-encodes passive PNGs, never renders invalid contents and leaves original bytes intact",async()=>{
+  for (const payload of [testPng(),Buffer.from("<svg onload='bad()'>".padEnd(90))]) {
+    const {w,host,guest,activate}=await durablePair();
+    const channel=await activate();
+    guest.server.env.BUCKET=fileBucket();
+    const message=await sendImage(host,channel,payload);
+    await guest.call("messages",{message});
+    for(const side of [host,guest]) {
+      const {read,item}=await siteFile(side,message);
+      assert.equal(item.file.preview,true);
+      if (side===host) assert.equal(pullCount(w),0);
+      const preview=await read("preview");
+      if (payload[0]===137) {
+        const thumb=await siteBytes(preview);
+        assert.notDeepEqual(thumb,payload);
+        assert.deepEqual(thumb.subarray(0,8),payload.subarray(0,8));
+      } else assert.equal(preview.status,415);
+      assert.deepEqual(await siteBytes(await read()),payload);
+    }
+    assert.equal(w.events.length,1);
+  }
+});
+
+test("saved file Site requests fail closed after expiry, corruption and deletion during a read",async()=>{
+  const {w,sender,recipient,args}=await historyFile({role:"guest"});
+  const local=await siteFile(sender,args.message), remote=await siteFile(recipient,args.message);
+  const [chunk]=sender.server.env.BUCKET.data.values();
+  chunk[5]^=1;
+  assert.ok(!(await local.read()).ok);
+  assert.ok(!(await remote.read()).ok);
+  chunk[5]^=1;
+  w.time+=16*60000;
+  assert.equal((await siteFile(sender,args.message)).item.file.state,"expired");
+  assert.ok(!(await remote.read()).ok);
+  const pair=await historyFile({keep:true});
+  const view=await siteFile(pair.sender,pair.args.message);
+  const store=pair.sender.server.env.BUCKET, get=store.get;
+  let removed=false;
+  store.get=async key=>{
+    if(!removed) {
+      removed=true;
+      await pair.sender.call("delete_history",{message:pair.args.message});
+    }
+    return get(key);
+  };
+  assert.ok(!(await view.read()).ok);
+  assert.equal(removed,true);
+  assert.equal((await pair.sender.call("retained_originals")).items.length,1);
+});

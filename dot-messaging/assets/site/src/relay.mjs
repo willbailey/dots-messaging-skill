@@ -1,4 +1,5 @@
 import {saveHistory} from "./history.mjs";
+import {recordExchange,rememberExchange,recordProtocol} from "./trace.mjs";
 import {migrateTransport,transitionIncoming} from "./transition.mjs";
 import {peerIncoming,peerAction,deliveryTarget} from "./peers.mjs";
 import {wireSupport,noteSupport} from "./support.mjs";
@@ -53,19 +54,23 @@ export function relay(ctx) {
     const resp = await send(to + "/room/v1", JSON.stringify(packet));
     if (kind==="file.read" && resp.status===429) throw new Fault("file_rate",429);
     check(resp.ok, "peer_rejected", resp.status >= 500 ? 503 : 403);
-    const result = await verify(await parseBody(resp,kind==="file.read"?270336:61440), home, clock(), {
+    const reply=await parseBody(resp,kind==="file.read"?270336:61440);
+    const result = await verify(reply, home, clock(), {
       from: to,
       pub,
       kind: kind + ".ok",
       reply: JSON.parse(packet.body).id,
     });
+    rememberExchange(s,packet,reply,result);
     return result;
   }
-  async function request(a, direct = false) {
+  async function request(a, direct = false, authorize) {
     const host = origin(a.site),
       room = identifier(a.room),
       nonce = uid();
     const s = await snapshot();
+    const requestId=authorize?.(s);
+    if(requestId && !s.allowed.includes(host))s.allowed.push(host); // only this in-memory exchange
     check(s.allowed.includes(host), "site_not_allowed", 403);
     check(
       typeof a.fingerprint === "string" && /^[a-f0-9]{64}$/.test(a.fingerprint),
@@ -81,11 +86,11 @@ export function relay(ctx) {
     await db.change((st) => {
       check(
         st.key.kid === s.key.kid &&
-          st.allowed.includes(host) &&
+          (requestId ? authorize(st)===requestId : st.allowed.includes(host)) &&
           st.intents.length < 8,
       );
       st.intents.push({
-        host,
+        ...(requestId?{requestId}:{}),host,
         room,
         nonce,
         exp: clock() + 60000,
@@ -112,7 +117,7 @@ export function relay(ctx) {
         i?.proved &&
           i.pub === receipt.pub &&
           st.key.kid === s.key.kid &&
-          st.allowed.includes(host),
+          (requestId ? i.requestId===requestId && authorize(st)===requestId : st.allowed.includes(host)),
         "incomplete_handshake",
         403,
       );
@@ -121,6 +126,7 @@ export function relay(ctx) {
       const prev = st.links.find((l) => l.host === host && l.room === room);
       if (prev?.peer === peer && prev.pub === receipt.pub) {
         if (direct) noteSupport(prev,receipt.data,clock());
+        authorize?.(st,prev);
         return { link: prev.id, peer };
       }
       check(!prev && st.links.length < 20, "remove_stale_link", 409);
@@ -137,6 +143,7 @@ export function relay(ctx) {
         until: 0,
       });
       if (direct) noteSupport(st.links.at(-1),receipt.data,clock());
+      authorize?.(st,st.links.at(-1));
       audit(st, "host_verified", id, host, clock());
       return { link: id, peer };
     }, clock());
@@ -144,14 +151,18 @@ export function relay(ctx) {
   async function incoming(packet) {
     const s = await snapshot(),
       p = await verify(packet, home, clock());
-    check(s.allowed.includes(p.from), "site_not_allowed", 403);
+    const admitted=st=>st.allowed.includes(p.from) || (st.directOnly && p.kind==="prove" &&
+      st.intents.some(i=>i.requestId && i.host===p.from && i.nonce===p.data?.nonce && i.room===p.data?.room &&
+        !i.proved && i.exp>clock() && st.inbox?.some(x=>x.request===i.requestId && !x.denied &&
+          x.exp>clock() && x.site===i.host && x.fingerprint===i.pin && x.room===i.room)));
+    check(admitted(s), "site_not_allowed", 403);
     const d = p.data,
       room = identifier(d.room),
       fingerprint = await hash(p.pub);
     const change = (fn) =>
       db.change((st) => {
         check(
-          st.key.kid === s.key.kid && st.allowed.includes(p.from),
+          st.key.kid === s.key.kid && admitted(st),
           "removed",
           403,
         );
@@ -166,6 +177,17 @@ export function relay(ctx) {
         } else rate(st, p.from, clock(), 65);
         return fn(st);
       }, clock());
+    // Sign once inside the final successful mutation. No outbound I/O occurs
+    // until commit. A rejected operation or optimistic retry saves no trace.
+    const signed=Symbol();
+    const finish=async(st,value)=>{
+      if (!st.directOnly || !["post","read","channel.message","notice","peer.read","peer.deliver"].includes(p.kind)) return value;
+      const row=st.links.find(l=>l.room===room && l.host===p.from && l.peer===d.peer && l.pub===p.pub)
+        ?? st.rooms.find(r=>r.id===room && r.members[0]?.pub===p.pub);
+      const response=await sign(st,p.from,p.kind+".ok",value,clock(),p.id);
+      await recordProtocol(st,row,s,packet,response,"incoming",clock());
+      return {[signed]:response};
+    };
     let out;
     if (typeof p.kind==="string" && p.kind.startsWith("transport.")) {
       out=await change(st=>transitionIncoming(st,p,clock(),fingerprint));
@@ -182,11 +204,11 @@ export function relay(ctx) {
         await peerAction({db,clock,exchange},"verify_delivery",probe.target);
         out=await db.change(st=>{
           check(st.key.kid===s.key.kid && st.allowed.includes(p.from),"removed",403);
-          return peerIncoming(st,p,clock(),fingerprint,fileBounds(ctx));
+          return finish(st,peerIncoming(st,p,clock(),fingerprint,fileBounds(ctx)));
         },clock());
       }
     } else if (typeof p.kind==="string" && p.kind.startsWith("peer.")) {
-      out=await change(st=>peerIncoming(st,p,clock(),fingerprint,fileBounds(ctx)));
+      out=await change(st=>finish(st,peerIncoming(st,p,clock(),fingerprint,fileBounds(ctx))));
     } else if (p.kind === "prove") {
       out = await change((st) => {
         const i = st.intents.find(
@@ -288,7 +310,7 @@ export function relay(ctx) {
       await channelAction({db,clock,exchange},"verify_peer",{room,channel:d.channel});
       out=await db.change(st=>{
         check(st.key.kid===s.key.kid && p.exp>clock(),"expired",403);
-        return channelIncoming(st,checkSender(st),p.kind,d,clock());
+        return finish(st,channelIncoming(st,checkSender(st),p.kind,d,clock()));
       },clock());
     } else if (p.kind === "channel.probe" || p.kind==="channel.offer") {
       out=await change(st=>{
@@ -333,7 +355,7 @@ export function relay(ctx) {
             true,
           );
         }
-        return { received: message };
+        return finish(st,{ received: message });
       });
     } else {
       out = await change((st) => {
@@ -343,7 +365,7 @@ export function relay(ctx) {
         if (["channel.status","channel.accept","channel.close","channel.message",
             "channel.transcript"].includes(p.kind)) {
           check(m.fingerprint===fingerprint,"pin_changed",403);
-          return channelIncoming(st,r,p.kind,d,clock());
+          return finish(st,channelIncoming(st,r,p.kind,d,clock()));
         }
         if (p.kind === "watch") {
           m.watch = watchMode(d.mode);
@@ -363,7 +385,7 @@ export function relay(ctx) {
               d.standingUntil > now && p.iat >= r.ongoing?.since,
               "expired_peer_start",403);
           }
-          return post(st, r, m.id, d, clock(),peerStart);
+          return finish(st,post(st, r, m.id, d, clock(),peerStart));
         }
         if (p.kind === "check" || p.kind === "read")
           channelRead(st,r,r.messages.find(x=>x.id===d.message),clock(),d.ticket);
@@ -375,13 +397,14 @@ export function relay(ctx) {
           };
         }
         check(p.kind === "read", "bad_action");
-        return {
+        return finish(st,{
           scope: m.scope,
           expires: m.exp,
           untrusted: visible(r, m, d, clock()),
-        };
+        });
       });
     }
+    if (out?.[signed]) return out[signed];
     if (p.kind==="channel.probe" || p.kind==="channel.status")
       out.fileTransfer=!!bucket;
     return sign(s, p.from, p.kind + ".ok", out, clock(), p.id);
@@ -430,7 +453,7 @@ export function relay(ctx) {
         start: a.start,
       });
     const response = await exchange(s, l.host, l.pub, kind, data);
-    return db.change((st) => {
+    return db.change(async(st) => {
       const link = getLink(st, l.id);
       check(
         st.key.kid === s.key.kid && link.pub === l.pub && link.peer === l.peer,
@@ -468,6 +491,7 @@ export function relay(ctx) {
         return { eligible: d.eligible === true, mention: d.mention };
       if (kind === "post") {
         if (grant) saveHistory(st,link,{id:identifier(d.id),at:clock(),text:a.text},"outgoing");
+        if (grant) await recordExchange(st,link,response,clock());
         return { id: identifier(d.id) };
       }
       if (grant) {
@@ -490,6 +514,7 @@ export function relay(ctx) {
           );
         channelRead(st,link,msg,clock());
         if (msg?.from==="host") saveHistory(st,link,msg,"incoming");
+        if (msg) await recordExchange(st,link,response,clock());
         const context =
           msg?.from === "host" &&
           msg.negotiate === true &&

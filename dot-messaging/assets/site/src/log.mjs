@@ -1,0 +1,357 @@
+// This function is serialized into the Site client. Do not close over any
+// server state. The overview alone never fetches private conversation text.
+export function historyPanel({parent,selector,call,add,when,refresh,valid,openPacket,attachmentControl,initialMessage,peerLabel}) {
+  if (typeof selector!=='string' || !selector) return;
+  const root=add(parent,'div','','hist-panel');
+  const toggle=add(root,'button','View history','secondary hist-toggle');
+  const content=add(root,'div','','hist-content');
+  const live=add(root,'p','','hint hist-live');
+  live.setAttribute('role','status');
+  toggle.setAttribute('aria-expanded','false');
+  content.hidden=true;
+  let epoch=0, disposed=false, writing=false;
+  const cleanups=[];
+  const isId=value=>typeof value==='string' &&
+    /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
+  function resetContent() {
+    content.replaceChildren();
+    for (const release of cleanups.splice(0)) {
+      try { release(); } catch { /* Continue clearing every private object URL. */ }
+    }
+  }
+  const ready=()=>!disposed && !writing && valid();
+  const current=key=>key===epoch && ready();
+  const number=n=>Number.isSafeInteger(n) && n>=0;
+  const qty=(n,name)=>n.toLocaleString()+' '+name+(n===1?'':'s');
+  function move(el) {
+    el.focus?.({preventScroll:true});
+    el.scrollIntoView?.({block:'nearest'});
+  }
+  function close(note='') {
+    epoch++;
+    toggle.disabled=false;
+    toggle.textContent='View history';
+    toggle.setAttribute('aria-expanded','false');
+    resetContent();
+    content.hidden=true;
+    live.textContent=note;
+  }
+  function action(target,label,handler,style='secondary') {
+    const el=add(target,'button',label,style);
+    el.type='button';
+    const key=epoch;
+    el.onclick=()=>{ if (current(key) && !el.disabled) return handler(el); };
+    return el;
+  }
+  function stamp(el,record) {
+    add(el,'strong',record.direction==='incoming'?'Received':'Sent');
+    const time=add(el,'time',when(record.at));
+    time.dateTime=new Date(record.at).toISOString();
+  }
+  function checkPage(page,before,field) {
+    if (!Array.isArray(page?.items) || page.items.length>20 ||
+        (page.next!==null && (!number(page.next) || !page.next || (before && page.next>=before))) ||
+        !page.items.every(r=>r && typeof r[field]==='string' && r[field] &&
+          ['incoming','outgoing'].includes(r.direction) && number(r.at) && r.at<=8640000000000000))
+      throw Error('Invalid history response');
+  }
+  async function browse(query='',cursors=[],target=null) {
+    if (!ready()) return;
+    const key=++epoch;
+    const before=cursors.at(-1);
+    toggle.textContent='Hide history';
+    toggle.setAttribute('aria-expanded','true');
+    live.textContent=query?'Searching saved messages…':'Loading saved messages…';
+    resetContent();
+    content.hidden=false;
+    try {
+      if(target!==null && !isId(target)) throw Error('Invalid target');
+      const page=await call('conversation_history',target?{selector,message:target}:
+        {selector,limit:20,...(before?{before}:{}),...(query?{query}:{})});
+      if (!current(key)) return;
+      checkPage(page,before,'message');
+      if (!number(page.count) || page.items.some(m=>typeof m.text!=='string' || !isId(m.message)) ||
+          (target && (page.items.length>1 || page.items.some(m=>m.message!==target))))
+        throw Error('Invalid message');
+      live.textContent='';
+      const head=add(content,'div','','hist-bar');
+      const title=add(head,'h3',target?'Saved message':'Saved messages');
+      title.setAttribute('tabindex','-1');
+      add(head,'span',page.count.toLocaleString()+' total'+(page.enabled?'':' · Saving paused'),'hint');
+      if (target) action(content,'Back to conversation',()=>browse());
+      const search=add(content,'div','','hist-search');
+      search.hidden=!!target;
+      const input=add(search,'input');
+      input.type='search';
+      input.value=query;
+      input.maxLength=120;
+      input.autocomplete='off';
+      input.spellcheck=false;
+      input.placeholder='Text or file name';
+      input.setAttribute('aria-label','Search saved messages and file names');
+      const submit=()=>browse(input.value.trim());
+      action(search,'Search',submit,'hist-submit');
+      input.onkeydown=e=>{
+        if (e.key==='Enter' && !e.isComposing && current(key)) {e.preventDefault(); return submit();}
+      };
+      if (query) {
+        const scope=add(content,'div','','hist-bar');
+        const desc=add(scope,'span','Matches for ','hint');
+        add(desc,'bdi',query);
+        action(scope,'Reset search',()=>browse());
+      }
+      const count=page.items.length;
+      const nav=add(content,'div','','hist-actions hist-nav');
+      const feed=add(content,'ol','','hist-feed');
+      feed.setAttribute('tabindex','0');
+      feed.setAttribute('aria-label',query?'Matching messages in this page':'Saved messages, oldest to newest');
+      const footer=add(content,'div','','hist-actions');
+      const confirmArea=add(content,'div','','hist-confirm');
+      let active=null;
+      function collapse() {
+        if (!active) return;
+        active.button.setAttribute('aria-expanded','false');
+        active.button.textContent=active.label;
+        active.panel.replaceChildren();
+        active.panel.hidden=true;
+        active=null;
+      }
+      function focusPanel(button,panel,label) {
+        const closing=active?.button===button;
+        collapse();
+        if (closing) return;
+        const context={button,panel,label:button.textContent};
+        active=context;
+        button.setAttribute('aria-expanded','true');
+        button.textContent=label;
+        panel.hidden=false;
+        return ()=>active===context && current(key);
+      }
+      async function purge(button,panel,message) {
+        const single=message!==undefined;
+        const still=focusPanel(button,panel,'Cancel');
+        if (!still) return;
+        panel.className='hist-purge';
+        panel.setAttribute('role','group');
+        const title=single?'Delete this saved message?':'Clear this connection’s history?';
+        panel.setAttribute('aria-label',title);
+        add(panel,'p','Checking what would be deleted…');
+        const args=single?{selector,message}:{selector};
+        try {
+          const plan=await call('history_purge',args);
+          if (!still()) return;
+          if (typeof plan?.revision!=='string' || !plan.revision || !number(plan.count) ||
+              !number(plan.packets) || (single && plan.count!==1)) throw Error('Unavailable');
+          panel.replaceChildren();
+          if (!plan.count && !plan.packets) {
+            add(panel,'p','No saved messages or packets to delete.');
+            return;
+          }
+          add(panel,'strong',title);
+          add(panel,'p','This permanently removes '+qty(plan.count,'message')+' and '+
+            qty(plan.packets,'protocol record')+(single?'':' across the entire connection, including other pages and search results')+
+            ' from your Site. Separately saved files and the other Site’s copies stay intact.');
+          const buttons=add(panel,'div','','hist-actions');
+          const cancel=action(buttons,'Keep',()=>{if (still()) {collapse();move(button);}});
+          action(buttons,single?'Delete message':'Clear all history',async()=>{
+            if (!still()) return;
+            // Invalidate this entire view before sending the irreversible
+            // request. Ignore detached controls and never retry on error.
+            writing=true;
+            toggle.disabled=true;
+            resetContent();
+            live.textContent='Deleting…';
+            try {
+              const result=await call('delete_history',{...args,revision:plan.revision,confirm:true});
+              if (result?.deleted!==true) throw Error('Unconfirmed');
+            } catch {
+              writing=false;
+              if (current(key)) close('Deletion unconfirmed. Refresh and check the saved history before trying again.');
+              return;
+            }
+            writing=false;
+            if (!current(key)) return;
+            close(single?'Saved message deleted.':'Saved history cleared.');
+            await refresh();
+          },'danger hist-erase');
+          move(cancel);
+        } catch {
+          if (still()) close('Couldn’t verify the deletion. Refresh before trying again.');
+        }
+      }
+      let day='';
+      for (const item of [...page.items].reverse()) {
+        const date=new Date(item.at), today=date.toDateString();
+        if(today!==day){
+          day=today;
+          add(feed,'li',date.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric',year:'numeric'}),'hist-day');
+        }
+        const sent=item.direction==='outgoing';
+        const li=add(feed,'li','','hist-entry '+(sent?'hist-out':'hist-in'));
+        const bubble=add(li,'div','','hist-bubble');
+        const from=add(bubble,'div','','hist-line');
+        add(from,'bdi',sent?'Your Dot':peerLabel||'Other Dot','hist-who');
+        add(from,'span',sent?'Sent':'Received');
+        const time=add(from,'time',date.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}));
+        time.dateTime=date.toISOString();
+        time.title=when(item.at);
+        time.setAttribute('aria-label',time.title);
+        add(bubble,'bdi',item.text,'hist-body');
+        const file=item.attachment;
+        const hasFile=typeof file?.name==='string' && number(file.size);
+        if (hasFile) {
+          const label=add(bubble,'div','','hist-file');
+          add(label,'bdi',file.name);
+          add(label,'span',' · '+file.size.toLocaleString()+' bytes');
+          if(typeof attachmentControl==='function') {
+            const slot=add(bubble,'div','','hist-attachment');
+            const release=attachmentControl({parent:slot,item,selector,call,add,valid:()=>current(key)});
+            if (typeof release==='function') cleanups.push(release);
+          }
+        }
+        const buttons=add(li,'div','','hist-actions');
+        const panel=add(li,'div');
+        panel.hidden=true;
+        const inspect=action(buttons,'Inspect',async button=>{
+          const still=focusPanel(button,panel,'Close details');
+          if (!still) return;
+          panel.className='hist-details';
+          panel.setAttribute('role','group');
+          panel.setAttribute('aria-label','Message details');
+          add(panel,'p',when(item.at),'hint');
+          add(panel,'small','Message ID');
+          add(panel,'code',item.message);
+          if (hasFile && typeof file.sha256==='string') {
+            add(panel,'small','File SHA-256');
+            add(panel,'code',file.sha256);
+          }
+          add(panel,'small','Related protocol records');
+          const records=add(panel,'div');
+          let packetView;
+          async function packets(before) {
+            if (!still()) return;
+            const pending={};
+            packetView=pending;
+            const validPage=()=>still() && packetView===pending;
+            records.replaceChildren();
+            add(records,'p','Checking saved records…','hint');
+            try {
+              const result=await call('message_protocol',{selector,message:item.message,...(before?{before}:{})});
+              if (!validPage()) return;
+              checkPage(result,before,'ref');
+              records.replaceChildren();
+              if (!result.items.length) add(records,'p','No saved packet for this message.','hint');
+              let selected;
+              for (const p of result.items) {
+                if (typeof p.kind!=='string') throw Error('Invalid protocol record');
+                const btn=action(records,p.kind,async el=>{
+                  if (!validPage()) return;
+                  const previous=selected;
+                  if (previous) {
+                    previous.button.setAttribute('aria-expanded','false');
+                    previous.box.replaceChildren();
+                    previous.box.hidden=true;
+                    selected=null;
+                    if (previous.button===el) return;
+                  }
+                  const entry={button:el,box};
+                  selected=entry;
+                  el.setAttribute('aria-expanded','true');
+                  box.hidden=false;
+                  add(box,'p','Checking access…');
+                  try {
+                    const record=await call('protocol_detail',{ref:p.ref});
+                    if (validPage() && selected===entry) openPacket(box,record);
+                  } catch {
+                    if (validPage() && selected===entry) close('Packet unavailable. Refresh to check access and saved records.');
+                  }
+                },'secondary hist-packet');
+                btn.setAttribute('aria-expanded','false');
+                stamp(add(btn,'span','','hist-line'),p);
+                const box=add(records,'div','','wire');
+                box.hidden=true;
+              }
+              if (result.next!==null) action(records,'Older packets',()=>{if(validPage())return packets(result.next);});
+            } catch {
+              if (validPage()) {
+                records.replaceChildren();
+                add(records,'p','Packet list unavailable. Refresh to check access.','hint');
+              }
+            }
+          }
+          return packets();
+        });
+        const erase=action(buttons,'Delete',btn=>purge(btn,panel,item.message),'danger');
+        for (const btn of [inspect,erase]) btn.setAttribute('aria-expanded','false');
+      }
+      if (!count) {
+        const label=target?'This message is no longer saved.':page.next?'No matches in this section. Continue to older messages.':
+          query?(before?'No more matches.':'No matching messages.'):'No messages saved here yet.';
+        add(feed,'li',label,'hist-empty');
+      }
+      if (before) action(footer,'Newer',()=>browse(query,cursors.slice(0,-1)));
+      if (!target && page.next!==null) action(nav,'Older messages',()=>browse(query,[...cursors,page.next]));
+      if (!target) {
+        const clear=action(footer,'Clear history',btn=>purge(btn,confirmArea),'danger hist-clear');
+        clear.setAttribute('aria-expanded','false');
+      }
+      confirmArea.hidden=true;
+      if(!query && !target) feed.scrollTop=feed.scrollHeight;
+      move(title);
+    } catch {
+      if (current(key)) close('Saved messages unavailable. Refresh to check access.');
+    }
+  }
+  toggle.onclick=()=>{if (ready()) return content.hidden?browse():close();};
+  if (initialMessage!==undefined && initialMessage!==null) browse('',[],initialMessage);
+  return ()=>{
+    disposed=true;
+    close();
+    toggle.onclick=null;
+    root.replaceChildren();
+  };
+}
+
+export const logStyles=`
+.hist-panel{min-width:0;overflow-wrap:anywhere;margin:.55rem 0}
+.overview .hist-panel button{min-height:2.75rem;font-size:.9rem;padding:.5rem .8rem}
+.hist-content{margin-top:.65rem;background:#fff;border:1px solid #dedede;border-radius:1rem;padding:clamp(.72rem,2vw,1rem)}
+.hist-bar,.hist-line,.hist-actions,.hist-search{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .65rem}
+.hist-line,.hist-bar{justify-content:space-between}
+.hist-line{font-size:.82rem;color:#595959;font-variant-numeric:tabular-nums}
+.hist-line strong{color:#282828;font-weight:650}
+.hist-bar h3{margin:0;font-size:1.08rem;letter-spacing:-.025em;scroll-margin-top:.65rem}
+.hist-search{margin:.8rem 0 .5rem;gap:.4rem}
+.hist-search input{flex:1 1 8rem;min-width:0;min-height:2.75rem;width:auto;margin:0;border:1px solid #adadad;background:white;color:#171717;border-radius:.8rem;padding:.55rem .75rem;font:inherit}
+.hist-nav:not(:empty){margin-top:.65rem;justify-content:center}
+.hist-feed{display:grid;gap:.48rem;list-style:none;margin:.8rem 0;padding:.15rem .25rem;grid-template-columns:minmax(0,1fr);max-height:42rem;max-height:min(66dvh,42rem);overflow:auto;scroll-padding:.7rem}
+.hist-day{justify-self:center;font-size:.8rem;font-weight:600;color:#5d5d5d;margin:.5rem 0}
+.hist-day:first-child{margin-top:0}
+.hist-entry{display:grid;grid-template-columns:minmax(0,1fr);min-width:0}
+.hist-bubble{padding:.7rem .82rem;border-radius:1.15rem 1.15rem 1.15rem .27rem;justify-self:start;min-width:0;max-width:93%;background:#f4f4f4}
+.hist-out .hist-bubble{justify-self:end;border-radius:1.15rem 1.15rem .27rem 1.15rem;background:#e5e5e5}
+.hist-bubble .hist-line{gap:.18rem .45rem;justify-content:start;font-size:.8rem}
+.hist-who{font-weight:675;color:#191919}
+.hist-bubble time{margin-left:auto}
+.hist-empty{padding:.85rem .9rem;background:#f6f6f6;border-radius:.95rem}
+.hist-body,.hist-file{display:block;white-space:pre-wrap;unicode-bidi:plaintext;margin-top:.55rem}
+.hist-file{font-size:.88rem;color:#4c4c4c}
+.hist-details{border-top:1px solid #dedede;margin-top:.75rem}
+.hist-details code{padding:0;user-select:all}
+.hist-actions{gap:.5rem}
+.hist-entry>.hist-actions{gap:0}
+.hist-out>.hist-actions{justify-content:flex-end}
+.overview .hist-entry>.hist-actions>button{background:transparent;border-color:transparent;font-size:.84rem;font-weight:530;padding:.25rem .65rem}
+.overview .hist-entry>.hist-actions>button:hover{text-decoration:underline}
+.hist-details{padding:.2rem .1rem .75rem}
+.hist-attachment{min-width:0;max-width:100%}
+.hist-panel .wire{margin:.55rem 0;overflow-wrap:anywhere}
+.hist-panel .hist-clear{margin-left:auto}
+.overview .hist-panel .hist-packet{display:block;width:100%;margin:.5rem 0;text-align:left;font:600 .86rem ui-monospace,monospace;overflow-wrap:anywhere}
+.hist-packet .hist-line{font:400 .8rem/1.5 system-ui,sans-serif;margin-top:.25rem}
+.hist-purge{border:1px solid #8b8b8b;background:#f5f5f5;color:#202020;padding:.85rem;border-radius:.85rem;margin-top:.7rem}
+.overview .hist-purge p{margin:.6rem 0;font-size:.91rem;color:#222}
+.hist-panel .hist-erase{background:#191919;color:white;border-color:transparent}
+.overview .hist-panel .hist-erase:not(:disabled):hover{background:#000}
+.hist-live:empty{display:none}
+`;

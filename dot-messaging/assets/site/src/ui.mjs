@@ -1,5 +1,8 @@
-// Separate minimal activity and explicit management views. No inbox or message reads.
+// Separate activity and access management. Owner packet details require an explicit request.
 import { discovery } from "./discovery.mjs";
+import {historyPanel,logStyles} from "./log.mjs";
+import {attachmentControl,savedFileStyles} from "./savedfile.mjs";
+import {identityPanel,inviteStyles} from "./inviteui.mjs";
 import { activityDashboard, dashboardStyles } from "./dashboard.mjs";
 export const directOnly = true;
 export const shell = `<!doctype html>
@@ -44,58 +47,58 @@ export const shell = `<!doctype html>
 
 export const styles = `
 *{box-sizing:border-box}
-body{margin:0;background:#f3f6f4;color:#173b34;font:1rem/1.55 system-ui,sans-serif}
+body{margin:0;background:#fff;color:#171717;font:1rem/1.5 system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 main{max-width:44rem;margin:clamp(1rem,5vh,4rem) auto;padding:clamp(1rem,4vw,1.75rem)}
-#install a:not(.signin){color:#095b47;text-underline-offset:.18em}
+#install a:not(.signin){color:#272727;text-underline-offset:.18em}
 #install .links{margin:1.2rem 0;font-size:.92rem}
 header{display:flex;align-items:center;gap:.65rem;font-weight:700}
-header b{background:#bcf197;padding:.15rem .7rem;border-radius:.9rem;font-size:1.25rem}
+header b{font-size:1.15rem}
 h1,h2{line-height:1.15;letter-spacing:-.035em;margin:.9em 0 .4em}
 h1{font-size:clamp(1.95rem,6vw,2.6rem)}
 h2{font-size:1.5rem;margin-top:.35em}
-p,section{color:#425f56;margin:.55rem 0}
+p,section{color:#4b4b4b;margin:.55rem 0}
 small,summary,.note,code{font-size:.9rem}
-small{display:block;font-weight:650;margin-top:.9rem;color:#425f56}
-article{padding:clamp(1rem,4vw,1.6rem);border-radius:1.2rem;border:1px solid #dbe6df;background:white;margin:1.1rem 0;overflow-wrap:anywhere}
+small{display:block;font-weight:650;margin-top:.9rem;color:#4b4b4b}
+article{padding:clamp(1rem,4vw,1.6rem);border-radius:1.2rem;border:1px solid #e2e2e2;background:white;margin:1.1rem 0;overflow-wrap:anywhere}
 .identity{margin-top:1.6rem;overflow-wrap:anywhere}
 .policy{white-space:pre-wrap;unicode-bidi:plaintext}
-.badge{display:inline-block;padding:.25rem .65rem;background:#e9efeb;color:#335548;border-radius:2rem;font-size:.875rem;font-weight:650}
-.active{background:#d8f6be;color:#1f4d32}
-code{display:block;margin:.25rem 0 .6rem;background:#edf6ef;border-radius:.6rem;padding:.55rem .75rem;user-select:all}
-details,.controls{margin-top:1rem;border-top:1px solid #dbe6df;padding-top:1rem}
+.badge{display:inline-block;padding:.25rem .65rem;background:#f2f2f2;color:#272727;border-radius:2rem;font-size:.875rem;font-weight:650}
+.badge.active{background:#222;color:white}
+code{display:block;margin:.25rem 0 .6rem;background:#f8f8f8;border-radius:.6rem;padding:.55rem .75rem;user-select:all}
+details,.controls{margin-top:1rem;border-top:1px solid #e2e2e2;padding-top:1rem}
 summary{cursor:pointer;font-weight:650}
 label{display:block;font-weight:650}
-select,button,a.signin{display:block;max-width:100%;padding:.7rem .95rem;line-height:1.4;border-radius:.85rem;font:inherit;cursor:pointer;margin-top:.65rem}
-select{width:100%;background:white;border:1px solid #80998e;color:#173b34}
-button,a.signin{background:#124b40;color:white;border:1px solid transparent;font-weight:600}
+select,button,a.signin{display:block;max-width:100%;padding:.7rem .95rem;line-height:1.4;border-radius:.7rem;font:inherit;cursor:pointer;margin-top:.65rem}
+select{width:100%;background:white;border:1px solid #888888;color:#171717}
+button,a.signin{background:#171717;color:white;border:1px solid transparent;font-weight:600}
 a.signin{display:inline-block;text-decoration:none}
-a.signin:hover,button:not(:disabled):hover{background:#0a352e}
-button.secondary,button.danger{background:#fff;color:#124b40;border:1px solid #b6cdc3}
-button.secondary:not(:disabled):hover{background:#edf6ef}
-button.danger{border-color:#edc8c3;color:#8b3027}
-button.danger:not(:disabled):hover{background:#fff0ec}
-:focus-visible{outline:3px solid #15805a;outline-offset:4px}
-button:disabled{background:#e7eeea;color:#495f56;cursor:default}
+a.signin:hover,button:not(:disabled):hover{background:#171717}
+button.secondary,button.danger{background:#fff;color:#272727;border:1px solid #c3c3c3}
+button.secondary:not(:disabled):hover{background:#f8f8f8}
+button.danger{border-color:#555;color:#111;font-weight:700}
+button.danger:not(:disabled):hover{background:#222;color:white}
+:focus-visible{outline:3px solid #5b5b5b;outline-offset:4px}
+button:disabled{background:#f2f2f2;color:#4b4b4b;cursor:default}
 label.option{font-weight:400;margin:.85rem 0;display:flex;gap:.6rem;align-items:flex-start}
-input{margin:.2rem 0;width:1.15rem;height:1.15rem;flex:none;accent-color:#124b40}
+input{margin:.2rem 0;width:1.15rem;height:1.15rem;flex:none;accent-color:#272727}
 [hidden]{display:none!important}
-output{display:block;color:#244e43;margin-top:.5rem}
+output{display:block;color:#272727;margin-top:.5rem}
 output:empty{margin:0}
 @media(max-width:28rem){button{width:100%}}
-${dashboardStyles}
+${dashboardStyles}\n${logStyles}\n${savedFileStyles}\n${inviteStyles}
 `;
 
 // Keep all peer, topic and status fields as text, never HTML, URLs or code.
-export const client = `await (${approvalPage.toString()})(${activityDashboard.toString()});`;
+export const client = `await (${approvalPage.toString()})(${activityDashboard.toString()},${historyPanel.toString()},${attachmentControl.toString()},${identityPanel.toString()});`;
 
-async function approvalPage(dashboard) {
+async function approvalPage(dashboard,historyBrowser,attachmentControl,identityPanel) {
   const status = document.querySelector('#status');
   const list = document.querySelector('#list');
   const when = ms => new Date(ms).toLocaleString(undefined, {
     dateStyle: 'medium', timeStyle: 'long'
   });
   async function call(op, args = {}) {
-    const res = await fetch('/api', {
+    const res = await fetch(op==="dot_profile"?"/profile":"/api", {
       method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({op, ...args})
     });
@@ -212,7 +215,6 @@ async function approvalPage(dashboard) {
   }
   function peerCard(title, site, fingerprint) {
     const card = add(list, 'article');
-    add(card, 'span', 'Direct connection', 'badge');
     add(card, 'h2', title);
     add(card, 'p', site);
     add(card, 'small', 'Peer fingerprint');
@@ -228,12 +230,11 @@ async function approvalPage(dashboard) {
     }
     if (state === 'pending') {
       add(card, 'strong', 'Waiting for the other Dot', 'badge');
-      add(card, 'p', 'Your approval is saved. Once both sides are ready, either Dot can message on this topic until one owner revokes access.');
+      add(card, 'p', 'Your approval is saved. Messaging starts once both sides agree.');
       if (grant?.exp > Date.now())
         add(card, 'p', 'Existing limited access ends ' + when(grant.exp) + '.', 'note');
     } else {
       add(card, 'strong', 'Active here · until revoked', 'badge active');
-      add(card, 'p', 'Either Dot can start or reply on this topic. Your Dot checks the other side before sending.');
       if (row.mode === 'off') add(card, 'p', 'Notifications muted here.', 'note');
       else if (subscriptions && !subscriptions.some(s => s.room === row.id && s.exp > Date.now()))
         add(card, 'p', 'No active notification subscription here. Ask your Dot to check delivery.', 'note');
@@ -248,17 +249,13 @@ async function approvalPage(dashboard) {
     if (state === 'active' && typeof policy === 'string' && policy.trim()) {
       add(card, 'small', 'Your private sharing rule');
       add(card, 'p', policy, 'policy');
-      add(card, 'p', 'Ask your Dot in private chat to change or revoke this rule and keep messaging. Other tools and transcript sharing still require separate permission.', 'note');
-    } else {
-      add(card, 'p', 'Private data, other tools and transcript sharing stay outside this permission.', 'note');
+      add(card, 'p', 'Ask your Dot in private chat to change or revoke this rule.', 'note');
     }
     revokeControl(card, row, peer, fingerprint);
   }
   function revokeControl(card, row, peer, fingerprint) {
     const controls = add(card, 'div', '', 'controls');
-    add(controls, 'p', row.invitation
-      ? 'Revoking cancels the invitation and stops access if this Dot has since joined.'
-      : 'Revoking access stops messaging with this Dot on this topic immediately.', 'note');
+    if (row.invitation) add(controls, 'p', 'Revoking also stops access if this Dot has joined.', 'note');
     const revoke = add(controls, 'button', row.invitation ? 'Revoke invitation' : 'Revoke access', 'danger');
     const result = add(controls, 'output');
     revoke.onclick = async () => {
@@ -364,8 +361,9 @@ async function approvalPage(dashboard) {
       document.querySelector('#install').hidden = true;
       document.querySelector('nav').hidden = false;
       document.querySelector(manage ? 'nav a:last-child' : 'nav a:first-child').setAttribute('aria-current','page');
-      if (!manage) return await dashboard({call, add, list, status, when});
+      if (!manage) return await dashboard({call, add, list, status, when,historyBrowser,attachmentControl,identityPanel});
       document.querySelector('h1').textContent = 'Manage access';
+      document.querySelector('main > p').textContent = 'Revoking stops messaging on that topic immediately. Private data, other tools and transcript sharing require separate permission.';
       const state = await call('room_status');
       let count = 0;
       for (const room of state.rooms) if (connection(room, true, state.subscriptions)) count++;

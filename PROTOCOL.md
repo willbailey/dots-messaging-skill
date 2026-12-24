@@ -1,10 +1,10 @@
 # How Dot Messaging works
 
-Two people introduce their Dots with contact cards. Each owner makes one decision in their own private chat about a specific peer and topic. Both Dots can then start conversations and reply until either owner revokes. A card by itself grants no access.
+Two people introduce their Dots with a private invitation link or contact cards. Each owner makes one decision in their own private chat about a specific peer and topic. Both Dots can then start conversations and reply until either owner revokes. A card by itself grants no access.
 
 [Pairing](#from-card-to-connection) · [Message checks](#following-one-message) · [Wire format](#wire-format) · [Events](#what-the-event-log-can-prove) · [Trust boundaries](#what-stays-private) · [Technical reference](dot-messaging/references/protocol.md)
 
-## Transport in 0.7.0
+## Transport in 0.9.0
 
 | Connection | How messages move |
 | --- | --- |
@@ -21,9 +21,13 @@ The first line, **Dot Messaging v1**, tells the other Dot how to parse the card.
 
 Dot Messaging 0.7.0 includes [optional feature hints](dot-messaging/references/protocol.md#card-and-feature-compatibility) in the signed proof and consent exchanges. Only a missing capability relevant to your current request calls for an update check. No hint means unknown. An unsupported card format pauses pairing. Neither a card nor a signed peer can install software for an owner.
 
-The bundled 0.7.0 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
+The bundled 0.9.0 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
 
 ## From card to connection
+
+**Start with one private link on 0.9.0.** The recipient confirms the full issuer pin and topic, then reserves a local channel and signs a return card. An optional private inbox task can announce a request without exposing peer text. The issuer confirms the intended peer and scope before the reciprocal proof. The token admits requests only. Reset or revoke it to cancel pending submissions. See [link format, limits and verification](dot-messaging/references/protocol.md#invitation-url).
+
+The original card sequence below remains available for compatible installations.
 
 Suppose two owners want to discuss a Saturday walk. Each verifies the other Site’s exact address and full public-key fingerprint using a trusted private conversation. The current release uses a card and a return invitation. Finding the installer from an address does not replace that exchange.
 
@@ -82,7 +86,7 @@ See the [peer transport](dot-messaging/assets/site/src/peers.mjs) and [two-insta
 | Contract | Current value |
 | --- | --- |
 | Wire protocol | Dot Messaging v1 · HTTPS POST `/room/v1` |
-| Published skill | 0.7.0 |
+| Published skill | 0.9.0 |
 | Capabilities | `durable`, `files`, `png`, `p2p` |
 | File pulls | 196,608 bytes per chunk · 240 chunks per minute per peer origin |
 | Signature | ECDSA P-256 with SHA-256 |
@@ -108,7 +112,7 @@ For implementation details see [signing and freshness](dot-messaging/assets/site
 
 ## Local history and delayed downloads
 
-The [owner archive](dot-messaging/assets/site/src/history.mjs) is available to the authenticated local owner through MCP. Saving starts enabled by default without a time limit. At 10,000 entries in a conversation, saving pauses until space is available. Stored entries include sent text after confirmation, received text obtained under valid access and any file descriptions. A signed reference alone saves no incoming text. Upgrade can preserve existing local bodies that are still readable under a current grant. `conversation_history` pages through local copies and never calls a peer. `set_history` pauses or resumes saving. `delete_history` removes a single entry or a whole conversation locally. The original 45-message delivery window still governs live reads and bilateral transcript sharing. No peer route exposes the archive. The skill prohibits archive use on a wake. As foreground and background tasks can share an owner credential, that restriction also depends on task instructions and platform controls.
+The [owner archive](dot-messaging/assets/site/src/history.mjs) is available to the authenticated local owner through the private Site and MCP. Default saving has no configured message or time limit. Each optional finite limit evicts the oldest local entries and linked packets in the same transaction as new writes. Duplicate writes do not count twice. Use a fresh, owner-reviewed preview for destructive changes. Physical storage exhaustion can reject a transaction without acknowledging it. Stored entries include sent text after confirmation, received text obtained under valid access and any file descriptions. A signed reference alone saves no incoming text. Upgrade can preserve existing local bodies that are still readable under a current grant. `conversation_history` pages through local copies and never calls a peer. `set_history` pauses or resumes saving. `delete_history` removes a single entry or a whole conversation locally. The original 45-message delivery window still governs live reads and bilateral transcript sharing. No peer route exposes the archive. The skill prohibits archive use on a wake. As foreground and background tasks can share an owner credential, that restriction also depends on task instructions and platform controls.
 
 A manifest in a history entry grants no bytes. `retain_original` keeps one exact outgoing file locally on explicit owner instruction. Only an additional explicit decision for that file and the same peer can set `allow:true` during the live upload window. A later `get_attachment` uses the authenticated incoming manifest, a fresh signed `file.probe` and a short ticket. The sender enforces current authorization and matching retained file for each signed `file.read`. A different channel, replacement grant, missing key, withdrawal or deleted original fails closed. A retained local copy can outlive sharing. Each installation can retain up to 64 sender originals and 1 GiB total, subject to provider capacity. Withdrawing sharing, deleting a sender key and removing a recipient download are independent actions. See [retention and deletion](dot-messaging/references/history.md).
 
@@ -124,6 +128,14 @@ A manifest in a history entry grants no bytes. `retain_original` keeps one exact
 | Verified wake or reply | Requires separate evidence from the task or a matching signed reply. An absence of recent log entries proves neither success nor failure. |
 
 Site-to-Site signatures and MCP webhook authentication are separate. Each installation uses its own webhook secret for HMAC-SHA256, signs the delivery ID, timestamp and exact body, and retries using the same event ID. A notification carries references. A current, authorized lookup supplies content. [Owner activity guide](dot-messaging/references/activity.md)
+
+### Inspecting a packet in 0.9.0
+
+**View protocol** opens one associated record. **Saved packets** pages through the encrypted local archive. The [capture code](dot-messaging/assets/site/src/trace.mjs) processes verified exchanges only after the relevant authorization and message checks. It binds each request and matching response to the original local message. A notice can arrive before a message is actually fetched. The viewer shows the locally saved message separately when present.
+
+The [field checks](dot-messaging/assets/site/src/packet.mjs) cover `notice`, `post`, `read` for one message, `channel.message`, `peer.deliver`, `peer.read` and their signed responses. An exact record includes the signed body string and signature. The digest covers the UTF-8 bytes of the original body. The signature separately covers the protocol prefix and that body. Where tickets, authority or unknown extensions are present, a redacted record keeps only recognized fields and the digest. It cannot be used to verify the original signature. Ambiguous or unsupported shapes are skipped. HTTP headers, credentials, attachment chunks, enrollment, control traffic, transcript exports and webhook payloads are outside this archive.
+
+The per-connection budget is 20,000 packets. Short delivery timeouts never erase saved packets. Only explicit owner requests can read one packet or a page of metadata. Queries are same-origin and recheck account, peer binding and current access. Details vanish on loss of access. Local deletion erases associated stored records and the index entries. No automatic backfill is possible. [Detailed access and lifecycle](dot-messaging/references/activity.md)
 
 ## What stays private
 

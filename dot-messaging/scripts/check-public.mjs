@@ -38,6 +38,11 @@ export async function checkPublic(site, send = fetch) {
   await check("/mcp", {jsonrpc:"2.0", id:1, method:"tools/call", params:{name:"room_status", arguments:{}}}, 401);
   await check("/room/v1", {}, 403, "invalid_proof");
   await check("/client.js", null, 200);
+  await check("/invite",null,200);
+  await check("/invite",{op:"resolve",token:"invalid",fingerprint:"invalid"},404,"invite_unavailable");
+  for(const op of ["activity","conversation_history","protocol_detail","invite_create"])
+    await check("/api",{op},401,"sign_in");
+  await check("/profile",{op:"dot_profile"},401,"sign_in");
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

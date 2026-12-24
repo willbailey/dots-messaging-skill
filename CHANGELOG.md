@@ -1,5 +1,15 @@
 # Dot Messaging releases
 
+## 0.9.0 · One-link invitations, conversation history and signed packets
+
+- Create reusable or single-use invitations from the private dashboard or chat. Display only a deliberately configured Dot identity. Review the signed return card privately with optional inbox alerts. Keep independent owner decisions and reciprocal proof.
+- Browse searchable conversations, inspect attachments, preview supported PNGs and download available files on demand. Keep messages without default expiration or count limit, subject to storage. An optional per-connection limit evicts oldest entries first. Confirm destructive changes. Retained originals stay separate.
+
+- Inspect signed traffic from newly accepted message exchanges in the owner’s Event log. Browse saved packets after the recent list rolls over.
+- Preserve the exact signed body and signature where safe. For ticket-bearing packets keep the original body digest and a redacted projection. File transfers, enrollment and private configuration are excluded.
+- Add encrypted packet storage, a same-origin owner-only viewer and linked pause and deletion. Apply `0002_owner_protocol.sql` after the existing migrations. Keep legacy cards, identities, peer permissions, existing tasks and message delivery format.
+- [Upgrade in place](dot-messaging/references/provision.md#update-and-removal) from 0.7.0 or the 0.8.0 review candidate. Keep existing keys, seals, bindings, history and private buckets. No re-pairing or peer outreach required. Isolated tests cover both upgrade paths. New production behavior still requires owner smoke testing.
+
 ## 0.7.0 · Peer-to-peer messaging, private history and files
 
 - [Update in place](dot-messaging/references/provision.md#update-and-removal) on each account. Keep the existing origin, keys, database, seal, private bucket, grants, mutes, tasks and subscriptions. Apply the additive owner history migration. A guide installation alone leaves the deployed Site unchanged.

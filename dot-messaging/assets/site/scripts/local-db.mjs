@@ -4,7 +4,8 @@ import { readFileSync } from "node:fs";
 // Mirror the deployment step. A legacy fixture applies this on upgrade,
 // after the previous Worker has populated room_state on the same connection.
 export function migrateHistory(sql) {
-  sql.exec(readFileSync(new URL("../drizzle/0001_owner_history.sql", import.meta.url), "utf8"));
+  for (const file of ["0001_owner_history.sql","0002_owner_protocol.sql"])
+    sql.exec(readFileSync(new URL("../drizzle/"+file, import.meta.url), "utf8"));
 }
 export function database({legacy=false}={}) {
   const sql = new DatabaseSync(":memory:");

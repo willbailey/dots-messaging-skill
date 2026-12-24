@@ -36,7 +36,8 @@ test("installer builds, updates and rejects the wrong profile",async t=>{
 });
 
 test("GitHub onboarding points to the published installer and offers a private invitation", () => {
-  const {name, version} = JSON.parse(readFileSync("package.json", "utf8"));
+  const pkg=JSON.parse(readFileSync("package.json", "utf8"));
+  const {name,publishedVersion:version=pkg.version}=pkg;
   const landing = "https://github.com/willbailey/dots-messaging-skill";
   const published=version;
   const folder=landing + "/raw/refs/heads/main/downloads/";
@@ -121,13 +122,16 @@ test("conversational approval stays scoped to the owner, current purpose and nam
 });
 
 test("README and guest guide match the installer version and verify download digests",()=>{
-  const {name,version}=JSON.parse(readFileSync("package.json"));
+  const pkg=JSON.parse(readFileSync("package.json"));
+  const {name,publishedVersion:version=pkg.version}=pkg;
   const read=path=>readFileSync(path,"utf8");
   const readme=read("README.md"),share=read(name+"/references/share.md");
   const list=read("downloads/SHA256SUMS").trim().split("\n");
   assert.ok(readme.includes("](downloads/SHA256SUMS)"));
-  assert.ok(read("CHANGELOG.md").includes("## "+version+" · Peer-to-peer messaging, private history and files"));
-  for(const v of ["0.5.2","0.6.0",version]) for(const suffix of ["-","-guide-"]){
+  const latest=read("CHANGELOG.md").match(/^## (\d+\.\d+\.\d+) · (.+)$/m);
+  assert.equal(latest?.[1],pkg.version);
+  assert.doesNotMatch(latest[2],/local review|unpublished|candidate/i);
+  for(const v of ["0.5.2","0.6.0","0.7.0",version]) for(const suffix of ["-","-guide-"]){
     const zip=name+suffix+v+".zip",path="downloads/"+zip;
     if(v===version) assert.ok(share.includes(zip));
     if(v===version) assert.ok(readme.includes("]("+path+")"));

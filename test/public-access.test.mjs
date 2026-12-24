@@ -132,11 +132,11 @@ test("readiness verifies only local public entry points without credentials", as
     return worker.fetch(req, env);
   };
   await checkPublic(home, send);
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 14);
   for (const url of ["http://127.0.0.1", home+"/room/v1", home+".invalid", home+":8443"]) {
     await assert.rejects(checkPublic(url, send));
   }
-  assert.equal(calls.length, 7);
+  assert.equal(calls.length, 14);
   await assert.rejects(checkPublic(home, async () => Response.redirect(home+"/login")));
   await assert.rejects(checkPublic(home, async () => Response.json({private:"demo"})));
   await assert.rejects(checkPublic(home, async (url,opts) => url.endsWith("/room/v1") ?

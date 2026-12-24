@@ -13,7 +13,8 @@ const path = "/.well-known/dot-messaging.json";
 const repository = "https://github.com/willbailey/dots-messaging-skill";
 const revision = "main";
 const prefix = repository + "/raw/" + revision + "/downloads/";
-const files = ["dot-messaging-0.7.0.zip", "dot-messaging-guide-0.7.0.zip"];
+const {publishedVersion:version} = JSON.parse(readFileSync("package.json", "utf8"));
+const files = ["dot-messaging-"+version+".zip", "dot-messaging-guide-"+version+".zip"];
 const sums = readFileSync("downloads/SHA256SUMS", "utf8").trim().split("\n");
 
 function download(file) {
@@ -23,7 +24,7 @@ function download(file) {
 }
 test("anonymous discovery uses official versioned URLs, matches the published ZIPs and never uses an account or database", async () => {
   const expected = {
-    protocol:"Dot Messaging v1", version:"0.7.0", repository, revision,
+    protocol:"Dot Messaging v1", version, repository, revision,
     skill:download(files[0]), guide:download(files[1]),
     checksums:prefix + "SHA256SUMS", consentRequired:true,
   };

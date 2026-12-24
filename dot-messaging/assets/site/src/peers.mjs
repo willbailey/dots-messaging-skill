@@ -2,6 +2,7 @@
 // A Site retains its own sent text. Its peer stores a reference and digest,
 // then asks for that exact body under fresh authorization when needed.
 import {saveHistory} from "./history.mjs";
+import {recordExchange} from "./trace.mjs";
 import { check, hash, bounded, identifier, uid, utf, consume, rate } from "./security.mjs";
 import { boundChannel } from "./channels.mjs";
 import { currentWatch, enqueueLocal, guidance, retention } from "./rooms.mjs";
@@ -206,12 +207,14 @@ export async function peerAction(ctx,op,a) {
     const from=current(st,clock());
     const reply=await exchange(st,from.c.binding.site,from.pub,"peer."+kind,
       {...peerEnvelope(from),...data});
-    return db.change(state=>{
+    return db.change(async state=>{
       const now=clock(), local=current(state,now);
       consume(state,reply,now);
       checkEnvelope(local,reply,now,pin);
       local.x.confirmed=true;
-      return fn(state,local,reply.data,now);
+      const result=await fn(state,local,reply.data,now);
+      if (kind==="deliver" || kind==="read") await recordExchange(state,local.row,reply,now);
+      return result;
     },clock());
   };
   const deliver=async ref=>request("deliver",{ref},(st,local,d,now)=>{

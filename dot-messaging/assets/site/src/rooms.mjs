@@ -320,11 +320,16 @@ export function manage(s, op, a, now, newKey) {
     const site = origin(a.site);
     check(site !== s.origin && typeof a.allow === "boolean");
     if (a.allow) {
+      if(s.declinedSites)s.declinedSites=s.declinedSites.filter(x=>x!==site);
       if (!s.allowed.includes(site)) {
         check(s.allowed.length < 20);
         s.allowed.push(site);
       }
     } else {
+      if(s.directOnly){
+        s.declinedSites=[...new Set([...(s.declinedSites??[]),site])].slice(-100);
+        if(s.inbox)s.inbox=s.inbox.filter(x=>x.site!==site);
+      }
       for (const r of s.rooms) if (r.invitation?.site===site) withdraw(s,r,now);
       s.allowed = s.allowed.filter((x) => x !== site);
       for (const r of s.rooms)
@@ -343,6 +348,7 @@ export function manage(s, op, a, now, newKey) {
   }
   if (op === "rotate_key") {
     check(a.fingerprint === s.key.kid && newKey, "confirm_fingerprint");
+    delete s.invite; delete s.inbox; delete s.inviteRoute;
     for (const r of s.rooms) if (r.invitation) withdraw(s,r,now);
     for (const r of s.rooms)
       for (const m of r.members)

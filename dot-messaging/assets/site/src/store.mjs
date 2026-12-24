@@ -50,6 +50,7 @@ export function storage(env, direct = false) {
       const doc = await read();
       if (doc.s) { prune(doc.s, now); seedHistory(doc.s,now); }
       const value = await mutator(doc.s, doc);
+      if(direct && doc.s && doc.revision) await archive.prepare(doc.s,now);
       const bytes = utf(JSON.stringify(doc.s));
       check(bytes.length < 1350000, "room_full", 507);
       const iv = crypto.getRandomValues(new Uint8Array(12));
@@ -74,7 +75,16 @@ export function storage(env, direct = false) {
               "INSERT OR IGNORE INTO room_state(id,revision,sealed) VALUES(1,1,?)",
             )
             .bind(sealed);
-      const result=direct && doc.s && doc.revision ? await archive.commit(doc.s,doc.revision,sql,now) : await sql.run();
+      let result;
+      try{
+        result=direct && doc.s && doc.revision ? await archive.commit(doc.s,doc.revision,sql,now) : await sql.run();
+      }catch(e){
+        // State and history use the same store. Never acknowledge a write that
+        // did not fit or guess which owner records it would be safe to erase.
+        if(/SQLITE_FULL|database or disk is full|exceeded.*storage|storage.*limit|database.*size limit/i.test(e?.message))
+          throw new Fault("storage_full",507);
+        throw e;
+      }
       if (result.meta.changes === 1) return value;
     }
     throw new Fault("busy", 503);
@@ -107,7 +117,8 @@ export function storage(env, direct = false) {
       return { fingerprint: keypair.kid };
     }, now);
   }
-  return { read, change, setup,historyAction:archive.historyAction,historyItem:archive.historyItem };
+  return { read, change, setup,historyAction:archive.historyAction,historyItem:archive.historyItem,
+    protocolItem:archive.protocolItem,protocolPage:archive.protocolPage };
 }
 export function audit(s, action, room, subject, at) {
   s.audit.unshift({ action, room, subject, at });

@@ -46,6 +46,26 @@ assert.equal(schema('retain_original').properties.allow.type,'boolean');
 assert.ok(!schema('retain_original').required.includes('allow'));
 assert.ok(read('README.md').includes('Saved conversation history has no default expiry'));
 assert.ok(read('dot-messaging/SKILL.md').includes('conversation_history'));
+for (const name of ["invitation_requests","request_invite","accept_invite","claim_invitation","decline_invite",
+    "invite_create","invite_revoke","dot_profile"]) {
+  assert.ok(schema(name),name);
+  assert.ok(read('dot-messaging/references/setup.md').includes(name),name+' missing from setup');
+}
+for(const name of ['history_limit','set_history_limit']){
+  assert.ok(schema(name)?.required.includes('capacity'));
+  assert.ok(ownerGuide.includes(name),name+' missing in history');
+}
+for(const f of ['dot-messaging/SKILL.md','README.md','dot-messaging/references/setup.md','PROTOCOL.md']){
+  assert.ok(read(f).includes(pkg.version),f+' version');
+  assert.doesNotMatch(read(f),/review build|stops at 10,000|stops adding entries at 10,000/i);
+}
+const packetDdl=read('dot-messaging/assets/site/drizzle/0002_owner_protocol.sql');
+assert.match(packetDdl,/CREATE TABLE IF NOT EXISTS owner_protocol\b/i);
+assert.ok(read('dot-messaging/assets/site/src/history.mjs').includes('const protocolLimit=20000;'));
+for(const path of ['README.md','dot-messaging/references/activity.md','PROTOCOL.md']){
+  const guide=read(path);
+  for(const phrase of ['View protocol','Saved packets','20,000','redacted']) assert.ok(guide.includes(phrase),path+' missing '+phrase);
+}
 const ddl=read('dot-messaging/assets/site/drizzle/0001_owner_history.sql');
 assert.match(ddl,/CREATE TABLE IF NOT EXISTS owner_history\b/i);
 assert.match(ddl,/CREATE INDEX IF NOT EXISTS owner_history_page ON owner_history\b/i);
@@ -57,7 +77,7 @@ const packet=await sign({origin:home,key},to,'join',{direct:true},now);
 const p=await verify(packet,to,now,{from:home,pub:key.pub,kind:'join'});
 const protocol='Dot Messaging v'+p.v;
 assert.equal(discovery.protocol,protocol);
-assert.equal(discovery.version,pkg.version,'Review and update the pinned release after publishing a new installer');
+assert.equal(discovery.version,pkg.publishedVersion??pkg.version,'Review and update the pinned release after publishing a new installer');
 assert.equal(read('CHANGELOG.md').match(/^## (\d+\.\d+\.\d+)/m)?.[1],pkg.version);
 const pub=await crypto.subtle.importKey('spki',Buffer.from(p.pub,'base64'),
   {name:'ECDSA',namedCurve:'P-256'},false,['verify']);

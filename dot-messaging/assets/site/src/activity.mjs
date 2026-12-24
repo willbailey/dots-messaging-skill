@@ -1,4 +1,5 @@
-import { check, origin, bounded, hash, Fault } from "./security.mjs";
+import {savedFile,savedFileStatus} from "./files.mjs";
+import { check, origin, bounded, hash, Fault,identifier } from "./security.mjs";
 import { currentAccess, grantBinding } from "./rooms.mjs";
 import { boundChannel } from "./channels.mjs";
 import { peerSupport } from "./support.mjs";
@@ -112,11 +113,127 @@ async function activityChannel(s, row, now) {
   return view;
 }
 
+// Event links are selectors scoped to the signed-in owner and the exact
+// installation identities. They are not a grant or a public download URL.
+async function protocolArchive(s,row,view) {
+  if (view.status!=="active" || !s.archives?.[row.id]?.hasProtocol) return null;
+  return hash(JSON.stringify(["owner-packet-list/1",s.origin,s.owner,s.key.kid,row.id,
+    view.origin,row.host?row.fingerprint:row.direct.fingerprint]));
+}
+export async function ownerPackets(db,s,who,input,clock) {
+  check(who && s?.directOnly && s.owner===who,"owner_required",403);
+  const list=input.op==="protocol_page";
+  const allowed=list?["op","archive","before"]:["op","ref"];
+  check(Object.keys(input).every(k=>allowed.includes(k)),"unexpected_arguments");
+  check(list ? typeof input.archive==="string" :
+    typeof input.ref==="string" && input.ref.length===101 && input.ref[64]===".","invalid_reference");
+  const archive=list?input.archive:input.ref.slice(0,64);
+  check(/^[a-f0-9]{64}$/.test(archive),"invalid_reference");
+  const search=async state=>{
+    check(state?.directOnly && state.owner===who,"owner_required",403);
+    for(const row of [...state.rooms,...state.links].filter(row=>row.direct).slice(0,26)){
+      if (!state.archives?.[row.id]?.hasProtocol) continue;
+      const view=await activityChannel(state,row,clock());
+      if (await protocolArchive(state,row,view)===archive) return row;
+    }
+    check(false,"protocol_unavailable",404);
+  };
+  const row=await search(s), room=row.id;
+  let result;
+  if (list) {
+    const page=await db.protocolPage(room,input.before,who);
+    result={items:page.items.map(item=>({...item,ref:archive+"."+item.ref})),next:page.next};
+  } else {
+    const packet=await db.protocolItem(room,input.ref.slice(65),who,true);
+    check(packet,"protocol_unavailable",404);
+    result=packet.detail;
+    const local=await db.historyItem(room,packet.message);
+    if (local && local.peerSite===(row.host||row.direct.site) &&
+      local.fingerprint===(row.host?row.fingerprint:row.direct.fingerprint)) {
+      const file=local.attachment;
+      result={...result,saved:{message:packet.message,text:local.text,...(file?{attachment:{
+        name:file.name,size:file.size,sha256:file.sha256}}:{})}};
+    }
+  }
+  const latest=(await db.read()).s;
+  check((await search(latest)).id===room &&
+    s.archives[room].erasures===latest.archives[room].erasures && s.archives[room].roll===latest.archives[room].roll,"history_changed",409);
+  return result;
+}
+
+async function historySelector(s,row){
+  return hash(JSON.stringify(["private-conversation/1",s.owner,s.origin,s.key.kid,row.id,
+    row.host || row.direct.site,row.host?row.fingerprint:row.direct.fingerprint]));
+}
+const ownerHistoryFields={
+  conversation_history:["before","limit","query","message"],
+  message_protocol:["message","before"],saved_file:["message","mode"],
+  history_limit:["capacity"],set_history_limit:["capacity","revision","confirmEviction"],
+  history_purge:["message"],delete_history:["message","revision","confirm"]
+};
+export function historyEndpoint(op) {
+  return typeof op==="string" && Object.hasOwn(ownerHistoryFields,op);
+}
+export async function ownerHistory(ctx,network,s,who,input) {
+  const {db,clock}=ctx, {op,selector,...args}=input;
+  check(who && s?.directOnly && s.owner===who,"owner_required",403);
+  check(typeof selector==="string" && /^[a-f0-9]{64}$/.test(selector) &&
+    Object.keys(args).every(k=>ownerHistoryFields[op].includes(k)),"unexpected_arguments");
+  const rows=[...s.rooms,...s.links].filter(r=>r.direct).slice(0,26);
+  const row=rows[(await Promise.all(rows.map(r=>historySelector(s,r)))).indexOf(selector)];
+  check(row,"history_unavailable",404);
+  const room=row.id;
+  if(op==="delete_history") check(args.confirm===true && typeof args.revision==="string","confirmation_required",409);
+  if(op==="set_history_limit") check(typeof args.revision==="string","confirmation_required",409);
+  const verify=async()=>{
+    const st=(await db.read()).s;
+    const live=[...st.rooms,...st.links].find(r=>r.id===room);
+    check(who===st.owner && live?.direct && await historySelector(st,live)===selector,"history_changed",409);
+    for(const key of ["erasures","roll"])
+      check((st.archives?.[room]?.[key]??0)===(s.archives?.[room]?.[key]??0),"history_changed",409);
+    return {st,live};
+  };
+  if(op==="message_protocol"){
+    const message=identifier(args.message);
+    const archive=await protocolArchive(s,row,await activityChannel(s,row,clock()));
+    if(!archive) return {items:[],next:null};
+    check(await db.historyItem(room,message),"message_unavailable",404);
+    const page=await db.protocolPage(room,args.before,who,message);
+    const {st,live}=await verify();
+    check(await protocolArchive(st,live,await activityChannel(st,live,clock()))===archive,"history_changed",409);
+    return {...page,items:page.items.map(item=>({...item,ref:archive+"."+item.ref}))};
+  }
+  if(op==="saved_file"){
+    identifier(args.message);
+    check(["download","preview"].includes(args.mode),"invalid_mode");
+    const file=await savedFile(ctx,network,room,who,input);
+    await verify();
+    return file;
+  }
+  const data=await db.historyAction(op,{room,...args},who,clock());
+  if(op==="conversation_history") {
+    const {st}=await verify();
+    data.items=data.items.map(item=>{
+      const {message,at,direction,text,attachment}=item;
+      return {message,at,direction,text,...(attachment?{attachment,file:savedFileStatus(ctx,st,item)}:{})};
+    });
+  }
+  return data;
+}
+
 export async function ownerActivity(s, who, now) {
   check(who && s?.directOnly && s.owner === who, "owner_required", 403);
   const rows = [...s.rooms, ...s.links].filter(row => row.direct).slice(0, 26);
   const indices = new Map(rows.map((row, i) => [row.id, i]));
   const channels = await Promise.all(rows.map(row => activityChannel(s, row, now)));
+  await Promise.all(rows.map(async(row,i)=>{
+    const archive=await protocolArchive(s,row,channels[i]);
+    if (archive) channels[i].archive=archive;
+    const policy=s.archives?.[row.id];
+    if (channels[i].status==="active" || policy)
+      channels[i].history={selector:await historySelector(s,row),capacity:policy?.capacity??null,
+        ...(policy?.storageLimited?{storageLimited:true}:{})};
+  }));
   const events = [], seen = new Set(), earlier = new Set();
   // The existing ring is newest first. Keep that order for equal timestamps.
   const recent = s.audit.slice(0,120).filter(a =>
@@ -139,7 +256,11 @@ export async function ownerActivity(s, who, now) {
       ? channel + category + subject : channel + "/" + at + "/" + action;
     if (seen.has(key)) continue;
     seen.add(key);
-    if (events.length < 40) events.push({at, ...entry, channel});
+    if (events.length < 40) {
+      const packet=outcome && row?.archive && s.protocol?.find(p=>p.room===room &&
+        (peerReceipt ? p.kind==="peer.deliver" && p.message===subject : p.jobs?.includes(subject)));
+      events.push({at,...entry,channel,...(packet?{protocol:row.archive+"."+packet.ref}:{})});
+    }
     if (!row) continue;
     row.lastActivityAt ??= at;
     if (["peer_connected","channel_approved","peer_revoked","channel_closed","transport_active","reset"].includes(action))
@@ -147,5 +268,13 @@ export async function ownerActivity(s, who, now) {
     if (outcome && !earlier.has(channel) && row.status === "active")
       row.delivery ??= {outcome, at};
   }
-  return {asOf:now, channels, events};
+  for (const p of s.protocol??[]) {
+    const channel=indices.get(p.room), row=channels[channel];
+    if (!row?.archive || p.at>now) continue;
+    events.push({at:p.at,kind:"protocol",channel,protocol:row.archive+"."+p.ref,
+      label:(p.direction==="incoming"?"Received · ":"Sent · ")+p.kind});
+    row.lastActivityAt=Math.max(row.lastActivityAt??0,p.at);
+  }
+  events.sort((a,b)=>b.at-a.at);
+  return {asOf:now, channels, events:events.slice(0,40)};
 }

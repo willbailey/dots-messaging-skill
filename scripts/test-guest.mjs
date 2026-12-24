@@ -68,11 +68,27 @@ async function rehearse(dest) {
         method:"POST",headers:{"content-type":"application/json"},
         body:JSON.stringify({method,id:1,jsonrpc:"2.0",params:{}})
       })).json();
-      assert.equal((await rpc("initialize")).result.serverInfo.version,"0.7.0");
+      const version=JSON.parse(read(dest,"package.json")).version;
+      assert.equal((await rpc("initialize")).result.serverInfo.version,version);
       const catalog=(await rpc("tools/list")).result.tools;
       for (const operation of ["connect_peer","sync_peer","claim_notice","claim_offer","receive_image","set_image_receipt","set_sharing","revoke_peer","channel_message"])
         assert.ok(catalog.some(t=>t.name===operation));
       if (catalog.some(t=>t.name==="conversation_history")) {
+        if(version==="0.9.0"){
+          for(const name of ["claim_invitation","invite_create","invite_revoke","invitation_requests",
+            "accept_invite","decline_invite","request_invite","history_limit","set_history_limit"])
+            assert.ok(catalog.some(t=>t.name===name),name);
+          for(const op of ["activity","conversation_history","history_limit","history_purge","delete_history","invite_create"])
+            assert.equal((await api(op,"synthetic-visitor")).status,403);
+        }
+        if(version!=="0.7.0"){
+          const packets="drizzle/0002_owner_protocol.sql";
+          assert.equal(read(dest,"dist/"+packets),read(dest,packets));
+          env.DB.sql.exec(read(dest,packets));
+          env.DB.sql.exec(read(dest,packets));
+          for(const op of ["protocol_detail","protocol_page"])
+            assert.equal((await api(op,"synthetic-visitor")).status,403);
+        }
         const migration="drizzle/0001_owner_history.sql";
         assert.equal(read(dest,"dist/"+migration),read(dest,migration));
         for(const op of ["set_history","delete_history","retain_original","get_original","delete_original","retained_originals"])

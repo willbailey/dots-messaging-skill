@@ -62,7 +62,8 @@ if __name__ == "__main__":
     data = build(skill, version)
     filename = f"{skill}-guide-{version}.zip"
     if args.check:
-        if (ROOT / "downloads" / filename).read_bytes() != data:
+        target = "release" if package.get("publishedVersion",version) != version else "downloads"
+        if (ROOT / target / filename).read_bytes() != data:
             raise SystemExit(f"Guide mismatch for {filename}")
     else:
         (ROOT / "release" / filename).write_bytes(data)

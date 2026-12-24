@@ -1,4 +1,5 @@
 import { check, uid, identifier, bounded, utf, decode, encode, rate, consume, hash } from "./security.mjs";
+import { safePng } from "./png.mjs";
 import { audit } from "./store.mjs";
 import { getRoom, getLink, visible, retention } from "./rooms.mjs";
 import { boundChannel } from "./channels.mjs";
@@ -289,10 +290,11 @@ async function delayedTicket(ctx,network,s,row,c,message,limits) {
   },clock());
 }
 
-export async function fileTicket(ctx,network,op,a) {
+export async function fileTicket(ctx,network,op,a,guard) {
   const {db,bucket,clock}=ctx;
   check(bucket,"attachment_storage_unavailable",503);
   const {s}=await db.read();
+  guard?.(s);
   const row=localFileRow(s,a.room);
   const prior=boundChannel(s,row,a.channel,clock());
   check(!prior.peer || prior.peer.phase==="active","transport_not_ready",409);
@@ -320,6 +322,7 @@ export async function fileTicket(ctx,network,op,a) {
   }
   return db.change(st=>{
     const now=clock(), local=localFileRow(st,a.room);
+    guard?.(st);
     check(st.key.kid===s.key.kid && st.owner===s.owner,"changed_identity",403);
     const c=boundChannel(st,local,a.channel,now);
     check(prior.ticket===c.ticket && prior.peer?.epoch===c.peer?.epoch,"transport_changed",409);
@@ -371,12 +374,13 @@ async function partCipher(f,index,bytes,writing) {
   out.set(iv); out.set(encrypted,iv.length);
   return out;
 }
-async function readStored(bucket,f,index) {
+async function readStored(bucket,f,index,raw=false) {
   const length=expectedPart(f,index);
   const item=await bucket.get(partKey(f,index));
   check(item,"chunk_unavailable",404);
   const bytes=await partCipher(f,index,new Uint8Array(await item.arrayBuffer()),false);
   check(bytes.length===length,"wrong_length");
+  if (raw) return bytes;
   return {index,sha256:await rawHash(bytes),data:encode(bytes)};
 }
 async function uploadPart(ctx,a,file) {
@@ -555,4 +559,133 @@ export async function sweepFiles(bucket,now,db) {
     if (after) st.fileSweepAfter=after;
     else delete st.fileSweepAfter;
   },now);
+}
+
+// The browser handles a single bounded download in memory. Larger files still
+// use the normal resumable helper. This is never a peer protocol size limit.
+const browserFileLimit=5*1024*1024;
+function savedSource(ctx,s,item,now) {
+  const meta=fileMeta(item.attachment), room=identifier(item.room);
+  const request={room,channel:identifier(item.channel),message:identifier(item.message),...meta};
+  check(s.directOnly && s.owner && Number.isSafeInteger(item.at) && item.at<=now+5000,"file_unavailable",403);
+  const row=[...s.rooms,...s.links].find(r=>r.id===room);
+  check(row?.direct && item.peerSite===(row.host || row.direct.site) &&
+    item.fingerprint===(row.host?row.fingerprint:row.direct.fingerprint),"pin_changed",403);
+  const sent=item.direction==="outgoing", kept=sent && keptOriginal(s,request);
+  check(sent || item.direction==="incoming","file_unavailable",403);
+  const original=sent && (kept || sentOriginal(s,request,now));
+  if(sent) {
+    check(original,"original_expired",404);
+    check(JSON.stringify(fileMeta(original))===JSON.stringify(meta),"wrong_attachment",403);
+  }
+  // A separately saved *local* original remains the sender's own copy even
+  // after revocation. No channel or remote access is conferred by that copy.
+  let grant=kept?.grant, epoch;
+  if (!kept) {
+    const c=boundChannel(s,localFileRow(s,room),request.channel,now);
+    check(!c.peer || (c.peer.phase==="active" && c.peer.pending?.id!==item.message),
+      "transport_not_ready",409);
+    grant=fileGrant(s,c);
+    epoch=c.peer?.epoch;
+  }
+  check(grant && grant.channel===request.channel && grant.localKey===s.key.kid &&
+    grant.peerSite===item.peerSite && grant.fingerprint===item.fingerprint,"changed_grant",403);
+  enforceFileBounds(meta.size,fileBounds(ctx));
+  const preview=meta.mime==="image/png" && /\.png$/i.test(meta.name) && meta.size>=57;
+  const policy=s.archives?.[room];
+  const binding=JSON.stringify([s.owner,s.origin,s.key.kid,policy?.erasures??0,policy?.roll??0,
+    grant,epoch,original?.prefix,original?.key,!!kept,request]);
+  return {request,original,preview,binding,state:kept?"retained":sent?"available":"check"};
+}
+
+// A saved incoming offer says nothing about the sender's current retention
+// policy. Never probe the sender, read bytes, or issue a ticket on page load.
+export function savedFileStatus(ctx,s,item) {
+  try {
+    const source=savedSource(ctx,s,item,ctx.clock());
+    if (source.request.size>browserFileLimit) return {state:"large",preview:false,download:false};
+    return {state:source.state,preview:source.preview,download:true};
+  } catch(error) {
+    return {state:error.message==="original_expired"?"expired":"unavailable",preview:false,download:false};
+  }
+}
+
+export async function savedFile(ctx,network,room,who,{message,mode}) {
+  const {db,bucket,clock}=ctx;
+  const {s}=await db.read();
+  check(who && s?.directOnly && s.owner===who,"owner_required",403);
+  check(mode==="preview" || mode==="download","invalid_mode");
+  const item=await db.historyItem(room,identifier(message));
+  check(item?.room===room && item.message===message && item.attachment,"file_unavailable",404);
+  const {request,original,binding,preview}=savedSource(ctx,s,item,clock());
+  check(request.size<=browserFileLimit,"use_transfer_helper",413);
+  check(mode!=="preview" || preview,"unsupported_png",415);
+  const guard=st=>{
+    check(st?.directOnly && st.owner===who && savedSource(ctx,st,item,clock()).binding===binding,
+      "file_changed",409);
+  };
+  await db.change(st=>{
+    guard(st);
+    rate(st,"browser_file",clock(),6);
+  },clock());
+  const bytes=new Uint8Array(request.size), proofs=[];
+  let ticket;
+  const transfer=st=>{
+    guard(st);
+    const now=clock(), {row,f}=currentTransfer(st,ticket,now);
+    check(!f.upload && sameOriginal(f,request) &&
+      JSON.stringify(fileMeta(f))===JSON.stringify(fileMeta(request)),"wrong_attachment",403);
+    verifyReference(row,f,now);
+    return {row,f,c:boundChannel(st,row,f.channel,now)};
+  };
+  const release=st=>{
+    st.files=st.files.filter(f=>f.upload || f.token!==ticket.token);
+  };
+  try {
+    if (!original) {
+      // This explicit foreground click uses the very same signed probe,
+      // pin, live grant, delayed-original consent and expiry as the helper.
+      ticket=await fileTicket(ctx,network,"get_attachment",{room,message,channel:request.channel},guard);
+    }
+    const parts=fileParts(request);
+    for (let i=0;i<parts;i+=4) {
+      const {s:live}=await db.read();
+      if (original) guard(live);
+      const remote=original?null:transfer(live);
+      await Promise.all(Array.from({length:Math.min(4,parts-i)},async(_,offset)=>{
+        const index=i+offset;
+        if (original) {
+          bytes.set(await readStored(bucket,original,index,true),index*chunkBytes);
+        } else {
+          const {reply,bytes:piece}=await network.imagePiece(live,remote.row,remote.c,remote.f,index);
+          proofs.push({id:reply.id,exp:reply.exp});
+          bytes.set(piece,index*chunkBytes);
+        }
+      }));
+    }
+    check(await rawHash(bytes)===request.sha256,"digest_mismatch",403);
+    let output=bytes;
+    if (mode==="preview") {
+      try { output=(await safePng(bytes)).preview; }
+      catch { check(false,"unsupported_png",415); }
+    }
+    const sha256=mode==="preview"?await rawHash(output):request.sha256;
+    check(JSON.stringify(await db.historyItem(room,message))===JSON.stringify(item),"history_changed",409);
+    await db.change(st=>{
+      if (ticket) {
+        transfer(st);
+        for (const proof of proofs) consume(st,proof,clock());
+        release(st);
+      } else guard(st);
+      audit(st,mode==="preview"?"saved_file_preview":"saved_file_download",room,message,clock());
+    },clock());
+    ticket=null;
+    return {data:encode(output),sha256};
+  } finally {
+    // Retire this private ticket even on malformed images, expiry or failure.
+    // If storage is down, the unreachable token expires on its normal clock.
+    if (ticket) await db.change(st=>{
+      if(st?.owner===who && st.key.kid===s.key.kid && st.files) release(st);
+    },clock()).catch(()=>{});
+  }
 }

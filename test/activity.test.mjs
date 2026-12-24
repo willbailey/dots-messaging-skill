@@ -1,4 +1,6 @@
 import test from "node:test";
+import {invitationPage} from "../dot-messaging/assets/site/src/invites.mjs";
+import {invitationWake} from "../dot-messaging/scripts/wake.mjs";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID as uuid } from "node:crypto";
 import { application } from "../dot-messaging/assets/site/src/worker.mjs";
@@ -12,14 +14,19 @@ const query = {op:"activity"};
 // Two independent local Workers. Only the signed protocol and a synthetic
 // callback can leave either in-memory instance, both terminate in this test.
 async function fixture(t) {
-  const peers = new Map();
+  const peers = new Map(),callbacks=[],packets=[];
   let now = Date.now(), outbound = 0;
   async function send(url, body) {
     outbound++;
     if (url === "https://connectors.api.openai.com/webhook/mcp-events/synthetic") {
       const event = JSON.parse(body);
+      if(event.type!=="verification")callbacks.push(event);
       return event.type === "verification" ? Response.json({challenge:event.challenge}) :
         new Response(null, {status:202});
+    }
+    if(url.endsWith("/invite")){
+      packets.push(JSON.parse(body));
+      return peers.get(url).call(JSON.parse(body),null,"/invite",null);
     }
     assert.ok(peers.has(url));
     return peers.get(url).call(JSON.parse(body), null, "/room/v1", null);
@@ -62,7 +69,8 @@ async function fixture(t) {
       assert.equal((await db.read()).revision, before);
       return data;
     }
-    const worker = {site, owner, call, tool, fingerprint, rpc, db, view};
+    const worker = {site, owner, call, tool, fingerprint, rpc, db, view,get:path=>app.fetch(new Request(site+path),env)};
+    peers.set(site + "/invite",worker);
     peers.set(site + "/room/v1", worker);
     return worker;
   }
@@ -84,7 +92,7 @@ async function fixture(t) {
     }
     return {room,join};
   }
-  return {host,guest,setup,invite,advance:ms=>now+=ms,clock:()=>now};
+  return {host,guest,setup,invite,callbacks,packets,advance:ms=>now+=ms,clock:()=>now};
 }
 
 test("activity is a same-origin authenticated owner-only read without MCP or shared Room access", async t => {
@@ -105,7 +113,7 @@ test("activity is a same-origin authenticated owner-only read without MCP or sha
   const group = await setup("group",false);
   assert.equal((await group.call()).status,403);
   await host.db.change(s => { s.audit = []; });
-  assert.deepEqual(await host.view(),{asOf:clock(),channels:[],events:[]});
+  assert.deepEqual(await host.view(),{asOf:clock(),channels:[],events:[],identity:{name:null,avatar:null,pending:0,invite:{active:false,singleUse:false,revision:null,pending:false}}});
 });
 
 test("a signed pair progresses from card to active to revoked with no body, secret, policy or ID leakage", async t => {
@@ -163,12 +171,270 @@ test("a signed pair progresses from card to active to revoked with no body, secr
   await host.tool("revoke_peer",{room,peer,fingerprint:guest.fingerprint});
   for (const side of [host,guest]) {
     const data = await side.view();
-    assert.deepEqual(data.channels[0],{status:"revoked",topic:null,origin:null,
+    const {history,...safe}=data.channels[0];
+    assert.match(history.selector,/^[a-f0-9]{64}$/);
+    assert.equal(history.capacity,null);
+    assert.deepEqual(safe,{status:"revoked",topic:null,origin:null,
       durable:false,scope:null,expiresAt:null,lastActivityAt:clock(),delivery:null});
     assert.ok(data.events.some(e => e.label === "Connection revoked"));
   }
 });
 
+
+const inviteTitle="Weekend books";
+async function newLink(side,singleUse=false){
+  const profile=await side.call({op:"dot_profile",name:"Synthetic Dot"},side.owner,"/profile");
+  assert.equal(profile.status,200);
+  const made=await side.call({op:"invite_create",singleUse,replace:false});
+  assert.equal(made.status,200);
+  const {url}=await made.json();
+  assert.ok(url.startsWith(side.site+"/invite#") && url.endsWith("."+side.fingerprint));
+  const token=url.split("#")[1].split(".")[0];
+  assert.match(token,/^[a-zA-Z0-9_-]{43}$/);
+  return {url,token,resolve:{op:"resolve",token,fingerprint:side.fingerprint}};
+}
+async function localApproval(requester,issuer){
+  const pin={site:issuer.site,fingerprint:issuer.fingerprint};
+  await requester.tool("allow_site",{site:issuer.site,allow:true});
+  return requester.tool("create_direct",{...pin,title:inviteTitle,durable:true,scope:"post"});
+}
+async function fails(side,name,args,reason){
+  const r=await side.rpc("tools/call",{name,arguments:args});
+  assert.equal(r.result?.isError,true);
+  if(reason)assert.equal(r.result.content[0].text,reason);
+}
+function review(c){const {exp,...a}=c;return a;}
+test("invitation page isolates its public profile and protects edits, tokens, rotation and reset",async t=>{
+  const {host,guest}=await fixture(t);
+  const args={op:"dot_profile",name:"Synthetic Dot"};
+  assert.equal((await host.call(args,guest.owner,"/profile")).status,403);
+  assert.equal((await host.call(args,null,"/profile")).status,401);
+  assert.equal((await host.call(args,host.owner,"/profile",guest.site)).status,403);
+  assert.equal((await host.call({...args,email:"forbidden"},host.owner,"/profile")).status,400);
+  assert.equal((await host.call({...args,avatar:btoa("bad")},host.owner,"/profile")).status,400);
+  const {token,resolve}=await newLink(host);
+  const page=await host.get("/invite");
+  assert.equal(page.headers.get("referrer-policy"),"no-referrer");
+  assert.match(page.headers.get("content-security-policy"),/default-src 'none'/);
+  assert.doesNotMatch(await page.text(),new RegExp(token+"|Synthetic Dot|"+host.owner+"|"+host.fingerprint));
+  assert.equal((await host.get("/invite?token=invalid")).status,400);
+  for(const state of [(await host.db.read()).s,await host.view(),await host.tool("room_status",{})])
+    assert.ok(!JSON.stringify(state).includes(token));
+  const publicCall=d=>host.call(d,null,"/invite");
+  assert.deepEqual(await (await publicCall(resolve)).json(),{name:"Synthetic Dot",avatar:null});
+  assert.equal((await host.call(resolve,null,"/invite",guest.site)).status,403);
+  assert.equal((await publicCall({...resolve,token:"a".repeat(43)})).status,404);
+  assert.equal((await publicCall({...resolve,fingerprint:guest.fingerprint})).status,404);
+  assert.equal((await publicCall({...resolve,log:true})).status,400);
+  for(const op of ["invite_create","invite_revoke","activity","conversation_history","invitation_requests"]){
+    assert.equal((await host.call({op},guest.owner)).status,403);
+    assert.equal((await host.call({op},null)).status,401);
+  }
+  const revision=(await host.view()).identity.invite.revision;
+  const fresh=await host.tool("invite_create",{replace:true,singleUse:true,revision});
+  assert.equal((await publicCall(resolve)).status,404);
+  const next={...resolve,token:fresh.url.split("#")[1].split(".")[0]};
+  assert.equal((await publicCall(next)).status,200);
+  await host.tool("invite_revoke",{revision:(await host.view()).identity.invite.revision});
+  assert.equal((await publicCall(next)).status,404);
+  await newLink(host);
+  await host.tool("rotate_key",{fingerprint:host.fingerprint});
+  assert.equal((await host.view()).identity.invite.active,false);
+});
+test("one human link, separate signed inbox wake, bilateral approval, active message and linked owner history",async t=>{
+  const {host,guest,callbacks,packets,advance}=await fixture(t);
+  const {url,resolve}=await newLink(guest);
+  const {inbox}=await guest.tool("invitation_requests",{});
+  const register=(room,mode="mentions")=>guest.rpc("events/subscribe",{name:"room.message",
+    arguments:{room,mode},delivery:{mode:"webhook",secret:"whsec_"+randomBytes(32).toString("base64"),
+      url:"https://connectors.api.openai.com/webhook/mcp-events/synthetic"}});
+  const before=await guest.tool("room_status",{});
+  const initial=await guest.tool("invitation_requests",{});
+  assert.throws(()=>invitationWake(before,initial,false));
+  const task=invitationWake(before,initial,true);
+  assert.equal(task.args.run_in_current_thread,false);
+  assert.deepEqual(task.args.triggers,[{event:"room.message",params:{room:inbox,mode:"mentions"}}]);
+  assert.match(task.args.prompt,/claim_invitation/);
+  assert.match(task.args.prompt,/privately once/);
+  assert.ok(!task.args.prompt.includes(url));
+  assert.ok((await register(inbox)).result.id);
+  assert.throws(()=>invitationWake(before,{...initial,subscribed:true},true));
+  const {room}=await localApproval(host,guest);
+  for(const bad of [url+"?",url.replace(guest.fingerprint,host.fingerprint),url.replace(guest.site,host.site),
+      url.replace(guest.site,"https://127.0.0.1"),url.replace("/invite","/invite/../invite")]){
+    await fails(host,"request_invite",{room,url:bad},"invalid_invite");
+  }
+  assert.equal(packets.length,0);
+  const {request}=await host.tool("request_invite",{room,url});
+  assert.equal((await guest.call(packets[0],null,"/invite",null)).status,409);
+  assert.equal((await guest.call({...packets[0],body:packets[0].body+" "},null,"/invite",null)).status,403);
+  const retry=await host.tool("request_invite",{room,url});
+  assert.equal(retry.request,request);
+  assert.deepEqual(callbacks.map(x=>x.data),[{room:inbox,message:request}]);
+  const wake=callbacks[0].data;
+  assert.deepEqual(await guest.tool("claim_invitation",wake),{claimed:true});
+  assert.deepEqual(await guest.tool("claim_invitation",wake),{claimed:false});
+  assert.deepEqual((await guest.db.read()).s.allowed,[]);
+  assert.equal((await guest.view()).channels.length,0);
+  await fails(host,"channel_message",{room,channel:uuid(),text:"premature",turn:1,clientId:uuid()});
+  const card=review((await guest.tool("invitation_requests",{})).requests[0]);
+  assert.deepEqual(card,{request,site:host.site,fingerprint:host.fingerprint,room,title:inviteTitle,scope:"post"});
+  for(const bad of [{title:"another"},{fingerprint:guest.fingerprint},{scope:"negotiate"},{room:uuid()}])
+    await fails(guest,"accept_invite",{...card,...bad},"check_invitation");
+  const {link,channel,state}=await guest.tool("accept_invite",card);
+  assert.equal(state,"active");
+  await fails(guest,"accept_invite",card,"invite_unavailable");
+  await guest.tool("invite_revoke",{revision:(await guest.view()).identity.invite.revision});
+  assert.equal((await guest.call(resolve,null,"/invite")).status,404);
+  assert.equal((await guest.view()).channels[0].status,"active");
+  assert.ok((await register(link)).result.id);
+  const msg=await host.tool("channel_message",{room,channel,turn:1,clientId:uuid(),text:"Weekend books"});
+  assert.deepEqual(callbacks.at(-1).data,{room:link,message:msg.id});
+  await guest.tool("messages",{room:link,message:msg.id});
+  advance(100);
+  const reply=await guest.tool("channel_message",{room:link,channel,turn:2,reply:msg.id,clientId:uuid(),text:"Two books"});
+  await host.tool("messages",{room,message:reply.id});
+  advance(1000000);
+  for(const [side,id] of [[host,room],[guest,link]]){
+    const {selector}=(await side.view()).channels[0].history;
+    const get=async(op,a={})=>{
+      const res=await side.call({op,selector,...a});
+      const v=await res.json();
+      assert.equal(res.status,200,JSON.stringify(v).slice(0,120));return v;
+    };
+    const page=await get("conversation_history",{limit:1,query:"BoOkS"});
+    assert.equal(page.count,2);
+    assert.equal(page.items[0].message,reply.id);
+    assert.equal((await get("conversation_history",{before:page.next})).items[0].message,msg.id);
+    const saved=(await get("conversation_history",{message:msg.id})).items[0];
+    assert.equal(saved.text,"Weekend books");
+    const packets=await get("message_protocol",{message:msg.id});
+    assert.ok(packets.items.length);
+    const ref=packets.items[0].ref;
+    const detail=await (await side.call({op:"protocol_detail",ref})).json();
+    assert.equal(detail.saved?.message,msg.id);
+    assert.equal(detail.saved?.text,saved.text);
+    const a={op:"conversation_history",selector};
+    assert.equal((await side.call(a,null)).status,401);
+    assert.equal((await side.call(a,"other")).status,403);
+    assert.equal((await (side===host?guest:host).call(a)).status,404);
+    const pre=await get("history_limit",{capacity:1});
+    assert.equal(pre.evict,1);
+    const edit={capacity:1,revision:pre.revision};
+    assert.ok(!(await side.call({op:"set_history_limit",selector,...edit})).ok);
+    assert.equal((await get("set_history_limit",{...edit,confirmEviction:true})).evicted,1);
+    assert.equal((await side.call({op:"protocol_detail",ref})).status,404);
+    const reset=await side.tool("history_limit",{room:id,capacity:null});
+    await side.tool("set_history_limit",{room:id,capacity:null,revision:reset.revision});
+    assert.equal((await get("conversation_history")).capacity,null);
+    const select=side===host?{message:reply.id}:{};
+    const purge=await get("history_purge",select);
+    const erase={selector,op:"delete_history",...select,revision:purge.revision};
+    assert.equal((await side.call(erase)).status,409);
+    assert.equal((await side.call({...erase,confirm:true})).status,200);
+    assert.equal((await get("conversation_history")).count,0);
+  }
+});
+test("single-use invitation admits exactly one signed return card under concurrent requests and blocks stale approvals",async t=>{
+  const {host,guest,setup,advance}=await fixture(t);
+  const second=await setup("cedar");
+  const {url,resolve}=await newLink(host,true);
+  assert.equal((await host.call(resolve,null,"/invite")).status,200);
+  const results=await Promise.all([guest,second].map(async side=>{
+    const {room}=await localApproval(side,host);
+    return side.rpc("tools/call",{name:"request_invite",arguments:{room,url}});
+  }));
+  assert.equal(results.filter(r=>!r.result.isError).length,1);
+  assert.equal((await host.call(resolve,null,"/invite")).status,404);
+  const data=await host.tool("invitation_requests",{});
+  assert.equal(data.requests.length,1);
+  assert.equal(data.active,false);
+  const a=review(data.requests[0]);
+  assert.equal((await host.view()).identity.pending,1);
+  await host.tool("invite_revoke",{revision:(await host.view()).identity.invite.revision});
+  await fails(host,"accept_invite",a,"invite_unavailable");
+  const after=await newLink(host);
+  const third=await setup("river");
+  const reservation=await localApproval(third,host);
+  await third.tool("request_invite",{room:reservation.room,url:after.url});
+  const b=review((await host.tool("invitation_requests",{})).requests[0]);
+  advance(86400001);
+  await fails(host,"accept_invite",b,"invite_unavailable");
+  assert.equal((await host.view()).identity.pending,0);
+});
+
+test("failed proof or reset during acceptance leaves no durable trust, grants, link or private callback target",async t=>{
+  const {host,guest,packets}=await fixture(t);
+  const {url}=await newLink(host);
+  const {room}=await localApproval(guest,host);
+  await guest.tool("request_invite",{room,url});
+  const {requests:[card],revision}=await host.tool("invitation_requests",{});
+  const c=review(card);
+  const original=guest.call;
+  guest.call=async()=>new Response(null,{status:403});
+  await fails(host,"accept_invite",c);
+  const unchanged=async()=>{
+    const {s}=await host.db.read();
+    assert.deepEqual(s.allowed,[]);assert.deepEqual(s.links,[]);
+    assert.deepEqual(s.rooms,[]);
+    assert.ok(!JSON.stringify(s).includes(JSON.parse(packets[0].body).data.token));
+  };
+  await unchanged();
+  guest.call=async(...args)=>{
+    const result=await original(...args);
+    await host.tool("invite_revoke",{revision});
+    return result;
+  };
+  await fails(host,"accept_invite",c);
+  await unchanged();
+});
+test("reset, refusal, mute, admission limits and forged origin never confer a capability or produce an invitation wake",async t=>{
+  const {host,guest,packets,callbacks,advance}=await fixture(t);
+  const {url}=await newLink(host);
+  const {room}=await localApproval(guest,host);
+  await guest.tool("request_invite",{room,url});
+  const {requests:[card],revision}=await host.tool("invitation_requests",{});
+  await host.tool("decline_invite",{request:card.request});
+  await fails(host,"accept_invite",review(card));
+  await guest.tool("request_invite",{room,url});
+  assert.equal((await host.view()).identity.pending,0);
+  await guest.tool("request_invite",{room,url});
+  await fails(guest,"request_invite",{room,url});
+  const next=await host.tool("invite_create",{singleUse:false,replace:true,revision});
+  await fails(host,"invite_revoke",{revision},"invite_changed");
+  await fails(host,"invite_create",{revision,singleUse:false,replace:true},"invite_changed");
+  await fails(guest,"request_invite",{room,url});
+  advance(61000);
+  assert.equal((await host.call(packets[0],null,"/invite",null)).status,403);
+  await host.tool("allow_site",{site:guest.site,allow:false});
+  await guest.tool("request_invite",{room,url:next.url});
+  assert.equal((await host.view()).identity.pending,0);
+  assert.equal(callbacks.length,0);
+});
+
+test("landing clears the fragment, never forwards it, and offers a private copy action without auto-contact",async t=>{
+  const {host}=await fixture(t);
+  const {url}=await newLink(host,true);
+  const elements={card:{hidden:true},name:{},avatar:{},copy:{},notice:{},prompt:{}};
+  let cleared=false,copied,calls=0;
+  const run=Function("document","location","history","navigator","fetch","return ("+invitationPage.toString()+")()") ;
+  await run({getElementById:id=>elements[id]},new URL(url),{
+    replaceState:(a,b,c)=>{assert.equal(c,"/invite");cleared=true;}
+  },{clipboard:{writeText:text=>{copied=text;}}},async(path,options)=>{
+    assert.ok(cleared);
+    assert.equal(path,"/invite");
+    assert.equal(options.credentials,"omit");assert.equal(options.redirect,"error");
+    assert.equal(options.referrerPolicy,"no-referrer");
+    calls++;return host.call(JSON.parse(options.body),null,path);
+  });
+  assert.equal(elements.card.hidden,false);
+  assert.equal(elements.name.textContent,"Synthetic Dot");
+  assert.ok(!copied);
+  await elements.copy.onclick();
+  assert.ok(copied.endsWith(url));
+  assert.equal(calls,1);
+  assert.equal((await host.view()).identity.invite.active,true);
+});
 test("audit is bounded, newest first, deduped by delivery job and safe on unknown or stale data",async t => {
   const {invite,host,clock,advance} = await fixture(t);
   const {room,join} = await invite();
