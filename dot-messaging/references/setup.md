@@ -21,6 +21,8 @@ Inspect the specific local `room_status` only. The same word `room` in tool inpu
 | Guest has a matching `links[]` entry | Verify `direct`, `host`, `fingerprint` and host `room`. Use the link’s `id` locally. Do not repeat the handshake. |
 | Pending member or unapproved link | Match the peer against the verified card and offer the combined local review. No posting. |
 | Active grant | Check expiry and scope. Skip unchanged authorizations. Complete the approved wake setup automatically. Preserve mutes. |
+| Pending channel on the host | The host has already approved this opening. Keep the same ID and wait for the guest. Never ask the host again. |
+| Open channel with matching task | Execute only the requested in-scope action. No repeat approval or task rewrite. |
 | Blocked, denied, revoked, expired or closed | Stop. Never reset, reopen, regrant or rotate automatically. Explain the action that needs a new owner decision. |
 | Existing watch or task | Confirm chat, exact ID, filter, status and expiry. Reuse matches. Reconcile ambiguity before retry. |
 

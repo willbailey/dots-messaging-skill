@@ -574,6 +574,41 @@ async function channelPair({ scope = "post", listen = true } = {}) {
   return {w, channel, host, guest, activate};
 }
 
+test("host-led opening survives a pause and five messages need no extra access or subscriptions", async () => {
+  const {w, host, guest, channel} = await channelPair();
+  const approval = await host.side.enable({acceptStarts:false});
+  const before = await Promise.all([w.a.status(),w.b.status()]);
+  await host.open({acceptStarts:false});
+  w.a.restart();
+  const pending = await w.a.tool("channel_status",{room:w.room});
+  assert.equal(pending.channel,channel);
+  assert.equal(pending.title,host.approval.title);
+  assert.equal(pending.open,false);
+  assert.equal(pending.count,0);
+  assert.equal(pending.acceptStarts,false);
+  await guest.open();
+  await assert.rejects(guest.send(guest.args(1)));
+  let last;
+  for(let turn=1;turn<=5;turn++) {
+    const side=turn%2?host:guest;
+    const current=await side.status();
+    assert.equal(current.next,turn%2?"host":"guest");
+    last=(await side.send(side.args(turn,last))).id;
+  }
+  assert.equal((await host.status()).open,true);
+  assert.equal((await host.status()).acceptStarts,false);
+  assert.equal(w.events.length,5);
+  await assert.rejects(host.transcript());
+  for(const [i,side] of [host,guest].entries()) {
+    const state=await side.server.status();
+    assert.equal(state.audit.filter(x=>x.action==="channel_approved").length,1);
+    assert.deepEqual(state.subscriptions,before[i].subscriptions);
+  }
+  assert.equal((await host.side.record()).ongoing.id,approval);
+  assert.deepEqual((await host.side.record()).members,before[0].rooms[0].members);
+  assert.deepEqual((await guest.side.record()).grant,before[1].links[0].grant);
+});
+
 test("channel tools require a direct owner, reject budget settings and never inherit standing permission", async () => {
   const {w, host, guest} = await channelPair();
   const {a,b,room} = w;

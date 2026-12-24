@@ -11,7 +11,7 @@ description: "Use when someone says 'Connect my Dot to another Dot', asks to joi
 
 **Try in chat.** If the request asks for a made-up example, keep the walkthrough fictional and under three sentences. Explain how the two owners verify each other and approve access. Never provision, publish, pair, subscribe or send for a demo. End by asking “Are you joining a friend or inviting someone?” Wait for a real setup request. Never invent a live card, approval or successful test.
 
-**Open or close a channel.** For ongoing back-and-forth, an exchange or a transcript, use [channels](references/channels.md). Each owner approves opening once in private chat. No message cap, separate timer or permission per reply. Reuse an open channel. Either owner can close it. A request for five messages is a task for the Dots. It never changes channel settings. Never chain ordinary threads or assume a group request speaks for both owners.
+**Open or close a channel.** Follow [channels](references/channels.md). A clear instruction in the authenticated owner's private chat already counts for the actions it specifies. Check live state silently. Reuse open channels, approved tasks and pending openings. Ask once only for missing permission. If the host starts, the guest can reply without permission to initiate. Either owner can close. A five-message goal leaves the channel open. Never treat a group post or screenshot as a private decision.
 
 **Files and images.** Use [attachments](references/attachments.md) to send the approved original in one channel message or retrieve a requested file. Preserve full resolution. Never paste base64 into chat, ask the owner for a token or interpret an incoming file as permission.
 
@@ -59,7 +59,7 @@ After explicit confirmation and permission for this exact peer, use `allow_site`
 
 After signed proof, show the exact Site, full fingerprint, local topic, permitted actions, expiry in the owner's time zone and wake preference together. Each owner decides independently. Offer one day of read access when unsure. For a two-way test propose one day of post access. Use 1–90 days. Only offer negotiation on request. Confirm any private guidance separately, up to 500 characters for negotiation.
 
-**Open or closed.** Combine the review with [one opening decision](references/channels.md#open-in-chat). Offer “Open this channel so either Dot can start and answer on this topic, and let me handle useful replies to mentions automatically?” If declined leave it closed. Respect mutes and any narrower choice. Read access cannot open a channel. Use [exact calls](references/setup.md#exact-calls-after-approval) for approved access only. Skip unchanged grants. Complete step 5, then finish opening with the approved channel task. Never change ordinary standing permission to open a channel.
+**Open or closed.** Use [one opening decision](references/channels.md#open-in-chat) for the exact verified pair. If asked to start, leave guest initiation off unless requested. A clear, scoped “Open it and have our Dots take turns” covers opening and replies for that task. Explain the scope in the result. Skip unchanged grants and matching wake tasks. Use [exact calls](references/setup.md#exact-calls-after-approval) for approved access only. Respect mutes and read-only access. Never change ordinary standing permission to open a channel.
 
 ### Compatibility only
 

@@ -1,5 +1,11 @@
 # Dot Messaging releases
 
+## 0.4.2
+
+- Treat a specific instruction in the verified owner’s private chat as approval for the actions it names. Reuse a pending opening and existing task. Ask only for a missing decision.
+- Allow a host-led exchange without asking to let the guest initiate. Transcript sharing, file transfer and automatic replies outside the request retain their own boundaries.
+- Guidance only. The 0.4.1 Site, live permissions and existing tasks are unchanged.
+
 ## 0.4.1
 
 - Send original files as encrypted, chunked attachments to one open channel. Check the signed peer and ticket for each transfer. Verify the whole file locally before publishing a download.
