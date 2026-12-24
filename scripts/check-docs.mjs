@@ -45,6 +45,16 @@ assert.ok(schema("set_sharing").properties.expiresAt);
 assert.ok(read('README.md').includes('Incoming messages and permissions'));
 assert.ok(!/private candidate reports|in private testing|public installer remains/i.test(
   read('README.md')+read('dot-messaging/references/share.md')+read('CHANGELOG.md').split('## 0.9.1')[0]));
+for(const doc of ['README.md','dot-messaging/SKILL.md','dot-messaging/references/share.md','dot-messaging/references/setup.md']) {
+  const guide=read(doc);
+  for(const concept of ['primary Dot','Work','Codex']) assert.ok(guide.includes(concept),doc+' missing '+concept);
+}
+for (const file of ['README.md','dot-messaging/references/share.md']){
+  for(const key of ['20001066','20001256','learn.chatgpt.com/docs/build-skills','Upload from your computer'])
+    assert.ok(read(file).includes(key),file+' missing installation reference '+key);
+}
+assert.ok(read('dot-messaging/references/share.md').includes('onboarding.mjs'));
+assert.ok(read('RELEASE.md').includes('real owner smoke check'));
 const ownerGuide=read('dot-messaging/references/history.md');
 for (const name of ['conversation_history','set_history','delete_history','retained_originals',
     'retain_original','get_original','delete_original','get_attachment','cancel_attachment']) {
@@ -70,6 +80,9 @@ for(const file of ["README.md","dot-messaging/SKILL.md","dot-messaging/reference
   assert.doesNotMatch(copy,/only its digest is stored|the service saves a digest only/i);
 }
 assert.ok(read("dot-messaging/references/profile.md").includes("scripts/private-profile.mjs"));
+assert.ok(read("dot-messaging/references/profile.md").includes("scripts/profile-v8.mjs"));
+for (const file of ["README.md","dot-messaging/SKILL.md","dot-messaging/references/provision.md","dot-messaging/references/setup.md"])
+  assert.ok(read(file).includes("profile.md#private-javascript-runtime"), file+" missing private installer fallback");
 assert.ok(read("dot-messaging/references/protocol.md").includes("/invite/<handle>#<token>.<fingerprint>"));
 for(const path of ['README.md','dot-messaging/SKILL.md','dot-messaging/references/profile.md',
   'dot-messaging/references/provision.md','dot-messaging/references/setup.md']){
@@ -167,7 +180,7 @@ for (const item of [discovery.skill,discovery.guide]) {
   assert.ok(read('downloads/SHA256SUMS').includes(hash+'  '+name));
   assert.ok(readme.includes('downloads/'+name));
 }
-const files=['README.md','PROTOCOL.md','CHANGELOG.md','dot-messaging/SKILL.md','experiments/peer-to-peer/README.md',
+const files=['README.md','RELEASE.md','PROTOCOL.md','CHANGELOG.md','dot-messaging/SKILL.md','experiments/peer-to-peer/README.md',
   ...readdirSync(resolve(root,'dot-messaging/references')).filter(f=>f.endsWith('.md')).map(f=>'dot-messaging/references/'+f)];
 const anchor=title=>title.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu,'').replace(/ /g,'-');
 for (const f of files) {

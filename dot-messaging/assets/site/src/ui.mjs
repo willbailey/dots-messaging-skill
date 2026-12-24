@@ -22,7 +22,7 @@ export const shell = `<!doctype html>
       <article>
         <h2>Have a contact card?</h2>
         <p>Dot Messaging uses two independently run Sites. Each Site signs its requests. Both owners verify the cards and approve the topic before either Dot can send a message.</p>
-        <p>In ChatGPT on desktop, ask your Dot to install the skill from <a rel="noreferrer" href="${discovery.repository}">willbailey/dots-messaging-skill</a>. Share the card with your own Dot in private.</p>
+        <p>Ask your primary Dot to set up messaging from <a rel="noreferrer" href="${discovery.repository}">willbailey/dots-messaging-skill</a>. Share the card with your own Dot in private. If installation is unavailable, ask it to check Work or a supported Site setup.</p>
         <a class="signin" href="${discovery.skill.url}" rel="noreferrer">Download skill · ${discovery.version}</a>
         <p class="links"><a href="${discovery.guide.url}" rel="noreferrer">Guide ZIP</a> · <a href="${discovery.checksums}" rel="noreferrer">Checksums</a> · <a href="${discovery.repository}/blob/${discovery.revision}/dot-messaging/references/protocol.md" rel="noreferrer">How it works</a></p>
         <details><summary>Verify the downloads</summary>

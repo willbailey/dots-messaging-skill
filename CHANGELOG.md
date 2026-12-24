@@ -1,5 +1,13 @@
 # Dot Messaging releases
 
+## 0.9.3 · Guided installation across Dot, Work and Codex
+
+- Check the primary Dot’s actual capabilities before choosing an install path. Prefer direct installation, then authorized same-account Work setup when supported. Offer manual upload only where the control exists.
+- Continue with an authorized Site setup in Codex or directly from the verified template when a personal installer is unavailable. Keep the existing Site, connections, owner preferences, history, invitations and tasks. No new schema, grant or protocol change.
+- Verify the installed skill, personal plugin, subscriptions and genuine event wake separately. A local Codex skill or callback cannot prove the primary Dot is ready.
+- Use the [installation guide](dot-messaging/references/share.md) and local onboarding helper to resume at the missing step. Keep secrets, cards and private messages out of handoffs.
+- Support [private JavaScript profile sync](dot-messaging/references/profile.md#private-javascript-runtime) for a primary Dot with authenticated callbacks and a supported 512 × 512 PNG. No avatar URLs, manual upload or profile data in the handoff.
+
 ## 0.9.2 · Owner instructions, private sharing controls, Dot profiles and invitations
 
 - Set incoming notification preferences across the Site. Edit private instructions and a separate optional sharing rule for one connection from the signed-in Site or private owner chat. Review the rule before saving, set an optional deadline or withdraw it. Preserve existing steering and approvals.

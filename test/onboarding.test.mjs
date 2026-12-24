@@ -1,0 +1,160 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {spawnSync} from "node:child_process";
+import {fileURLToPath} from "node:url";
+import {nextSetup} from "../dot-messaging/scripts/onboarding.mjs";
+
+const owner={context:"private-owner",intent:"setup"};
+const fresh={...owner,skill:"missing",site:"missing",plugin:"missing"};
+const siteOnly={...fresh,direct:"unavailable",work:"unavailable"};
+const active={...owner,skill:"current",site:"current",plugin:"verified",events:"verified"};
+const allYes={installApproved:true,siteApproved:true,eventsApproved:true};
+function step(input,state,action) {
+  const advice=nextSetup(Object.freeze(input));
+  assert.equal(advice.state,state);
+  assert.equal(advice.step,action);
+  return advice;
+}
+
+test("rejects untrusted context, arbitrary fields and non-boolean approval without echoing input",()=>{
+  for (const value of [null,42,"data",[],{},
+    {...fresh,context:"event"},{...fresh,context:"codex"},{...fresh,intent:"demo"},
+    {...fresh,skill:"codex-local"},{...fresh,events:"sent"},
+    {...fresh,installApproved:"yes"},{...fresh,eventsApproved:1},{...fresh,siteApproved:null},
+    {...fresh,site:undefined},{...fresh,plugin:[]},{...fresh,secret:"private mock"},
+    {...fresh,direct:"private mock"},{...fresh,[Symbol("x")]:1},
+    Object.assign(Object.create(allYes),fresh),
+    Object.defineProperty({...fresh},"installApproved",{get(){throw Error("getter ran");}})]) {
+    assert.deepEqual(nextSetup(value),{state:"invalid",step:"check_input",
+      skillVerified:false,siteVerified:false,pluginVerified:false,wakeVerified:false});
+  }
+});
+
+test("discovery is read-only and never treats a local checkout or a remote event as confirmation",()=>{
+  const result=step({...fresh,...allYes,intent:"check",events:"verified",codex:"delegate"},
+    "check","report_observations");
+  assert.equal(result.skillVerified,false);
+  assert.equal(result.wakeVerified,false);
+  step({...owner,...allYes},"check","check_primary_skill");
+  step({...fresh,...allYes},"check","check_direct_installer");
+  step({...fresh,direct:"unavailable",...allYes},"check","check_work");
+  step({...fresh,skill:"unconfirmed",direct:"available",...allYes},"verify","verify_primary_skill");
+});
+
+test("one clear direct install instruction ends at skill verification without a Site or task",()=>{
+  const input={...fresh,intent:"install",direct:"available",work:"delegate",sites:"available"};
+  step({...input,siteApproved:true,eventsApproved:true},"approval","install_skill");
+  step({...input,installApproved:true},"ready","install_direct");
+  step({...input,skill:"current",...allYes},"complete","skill_installed");
+  step({...siteOnly,intent:"install",codex:"delegate",...allYes},"unavailable","personal_installer");
+});
+
+test("prefer a supported same-account Work handoff, then check availability in the primary Dot",()=>{
+  const input={...siteOnly,work:"delegate",codex:"delegate",sites:"available"};
+  step(input,"approval","install_skill");
+  step({...input,installApproved:true},"ready","install_via_work");
+  step({...input,installApproved:true,work:"manual"},"handoff","install_in_work");
+  step({...input,installApproved:true,skill:"unconfirmed"},"verify","verify_primary_skill");
+  step({...input,installApproved:true,skill:"current"},"approval","provision_site");
+  step({...input,skill:"current",siteApproved:true},"ready","provision_site");
+});
+
+test("Codex can prepare the Site when permitted but must never signal personal installation",()=>{
+  const input={...siteOnly,sites:"unavailable",codex:"delegate"};
+  step({...siteOnly},"check","check_sites");
+  step({...input,codex:"unknown"},"check","check_codex");
+  step({...input,codex:"unavailable"},"unavailable","site_provisioning");
+  step({...input,installApproved:true,eventsApproved:true},"approval","provision_site");
+  const advice=step({...input,siteApproved:true},"ready","provision_site_via_codex");
+  assert.equal(advice.skillVerified,false);
+  assert.equal(advice.siteVerified,false);
+  step({...input,siteApproved:true,codex:"manual"},"handoff","provision_site_in_codex");
+  step({...input,siteApproved:true,sites:"available"},"ready","provision_site");
+  step({...input,site:"current",plugin:"verified",events:"verified"},"partial","site_only");
+});
+
+test("resume an existing Site without rebinding its owner, provisioning a second one or upgrading scope",()=>{
+  const input={...owner,intent:"site-only",...allYes};
+  step(input,"check","find_existing_site");
+  step({...input,site:"missing",sites:"available"},"check","check_personal_plugin");
+  step({...input,site:"unbound"},"verify","verify_existing_owner");
+  step({...input,site:"current",plugin:"missing"},"verify","connect_existing_plugin");
+  step({...input,site:"current",plugin:"unavailable"},"unavailable","personal_plugin");
+  for (const patch of [{site:"mismatch"},{plugin:"mismatch"},{site:"missing",plugin:"verified"},
+    {site:"missing",events:"registered"},{site:"missing",events:"verified"}])
+    step({...input,...patch},"blocked","reconcile_owner_site");
+});
+
+test("blocked scans, restrictions and failed tools cannot trigger a different install route",()=>{
+  const input={...siteOnly,...allYes,sites:"unavailable",codex:"delegate"};
+  for (const reason of ["failed","blocked"]) {
+    for (const key of ["skill","direct","work","site","sites","codex","plugin"])
+      step({...input,[key]:reason},reason,key);
+    for (const key of ["skill","direct","work"])
+      step({...input,intent:"site-only",[key]:reason},reason,key);
+    step({...active,events:reason,...allYes},reason,"events");
+  }
+});
+
+test("a blocked or failed alternate path cannot be retried through direct tools or an in-place upgrade",()=>{
+  for(const reason of ["blocked","failed"]){
+    const base={...fresh,...allYes,direct:"available",sites:"available"};
+    step({...base,work:reason},reason,"work");
+    step({...base,intent:"install",work:reason},reason,"work");
+    step({...base,intent:"upgrade",skill:"older",site:"older",work:reason},reason,"work");
+    step({...base,skill:"current",codex:reason},reason,"codex");
+    step({...base,skill:"current",site:"older",intent:"upgrade",codex:reason},reason,"codex");
+    for(const key of ["direct","work"])
+      step({...base,intent:"upgrade",site:"older",[key]:reason},reason,key);
+  }
+});
+
+test("updates retain the same installation and never create a new Site, missing skill or missing route",()=>{
+  const upgrade={...active,intent:"upgrade",site:"older",sites:"available",direct:"available",work:"delegate"};
+  step({...upgrade,skill:"older"},"approval","update_skill");
+  step({...upgrade,skill:"older",...allYes},"ready","update_direct");
+  step({...upgrade,skill:"older",direct:"unavailable",...allYes},"ready","update_via_work");
+  step({...upgrade,installApproved:true},"approval","update_site_in_place");
+  step({...upgrade,skill:"missing",siteApproved:true},"ready","update_site_in_place");
+  step({...upgrade,siteApproved:true,sites:"unavailable",codex:"delegate"},"ready","update_site_in_place_via_codex");
+  step({...fresh,intent:"upgrade",...allYes},"blocked","locate_existing_site");
+  step({...active,intent:"upgrade",events:"missing",...allYes},"partial","no_saved_route");
+  step({...active,intent:"upgrade",events:"muted",...allYes},"partial","preserve_mute");
+  step({...active,intent:"upgrade",...allYes},"complete","verified");
+});
+
+test("task setup requires separate scope, honors mute and never treats callback acceptance as a wake",()=>{
+  step({...active,events:"unknown"},"check","check_event_route");
+  step({...active,events:"unavailable"},"unavailable","event_route");
+  step({...active,events:"muted",...allYes},"partial","preserve_mute");
+  step({...active,events:"missing",installApproved:true,siteApproved:true},"approval","scoped_events");
+  step({...active,events:"missing",eventsApproved:true},"ready","review_wake_plan");
+  for(const events of ["registered","callback"]) {
+    const noWake=step({...active,events,...allYes},"verify","await_genuine_wake");
+    assert.equal(noWake.wakeVerified,false);
+  }
+  assert.equal(step(active,"complete","verified").wakeVerified,true);
+  const only={...active,intent:"site-only",skill:"missing"};
+  assert.deepEqual(nextSetup({...only,events:"registered"}),{state:"verify",step:"await_genuine_wake",
+    skillVerified:false,siteVerified:true,pluginVerified:true,wakeVerified:false});
+  const answer=step(only,"partial","site_only");
+  assert.equal(answer.skillVerified,false);
+  assert.equal(answer.wakeVerified,true);
+});
+
+test("stdin CLI matches the module, rejects malformed, duplicate or oversized data and emits no secrets",()=>{
+  const script=fileURLToPath(new URL("../dot-messaging/scripts/onboarding.mjs",import.meta.url));
+  function cli(input,...args) {
+    const result=spawnSync(process.execPath,[script,...args],{input,encoding:"utf8",timeout:5000});
+    assert.equal(result.stderr,"");
+    assert.doesNotMatch(result.stdout,/private mock/);
+    return [result.status,JSON.parse(result.stdout)];
+  }
+  assert.deepEqual(cli(JSON.stringify(active)),[0,nextSetup(active)]);
+  const rejected=[2,nextSetup(null)];
+  for(const input of ["","null","[1]","{private mock",JSON.stringify({...active,secret:"private mock"}),
+    '{"context":"private-owner","intent":"install","installApproved":false,"installApproved":true}',
+    JSON.stringify(active)+" ".repeat(4096),Buffer.from([255])])
+    assert.deepEqual(cli(input),rejected);
+  assert.deepEqual(cli(JSON.stringify(active),"private mock"),rejected);
+});

@@ -1,6 +1,6 @@
 # Direct activity and signed message details
 
-Sign in to your own Dot Messaging Site. In 0.9.2, open a topic under **Connections** to see its details, permissions, conversation and event log in one place. Tap the topic again to close it or another row to switch.
+Sign in to your own Dot Messaging Site. In 0.9.3, open a topic under **Connections** to see its details, permissions, conversation and event log in one place. Tap the topic again to close it or another row to switch.
 
 | To see | Choose | What appears |
 | --- | --- | --- |

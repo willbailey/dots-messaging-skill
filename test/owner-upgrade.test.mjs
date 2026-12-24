@@ -14,6 +14,9 @@ const hash=value=>createHash("sha256").update(value).digest("hex");
 const digest=value=>hash(JSON.stringify(value));
 const installer="dot-messaging/scripts/bootstrap.mjs";
 const topic="Synthetic garden exchange";
+const targetVersion=JSON.parse(readFileSync(new URL("../package.json",import.meta.url))).version;
+// One synthetic 1 x 1 RGB pixel shared by the two isolated profile fixtures.
+const avatar="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgZGIGAAAOAAfXb+R4AAAAAElFTkSuQmCC";
 
 async function exercise(t,archive,checksum,protocol,scenario=null) {
   assert.equal(hash(readFileSync(archive)),checksum);
@@ -72,16 +75,15 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
       const {s}=await storage(env,true).read();
       const {owner,key,allowed,subs,rooms,links}=s;
       const grants=[...rooms,...links].map(({id,direct,host,pub,peer,fingerprint,mode,until,members,
-        connection,grant,sharing,imageReceipt,dialog})=>({id,direct,host,pub,peer,fingerprint,mode,until,
-          members,connection,grant,sharing,imageReceipt,epoch:dialog?.peer?.epoch}));
+        connection,grant,sharing,sharingEdit,sharingRevision,instructionEdit,imageReceipt,readReceipts,dialog})=>
+        ({id,direct,host,pub,peer,fingerprint,mode,until,members,connection,grant,sharing,sharingEdit,
+          sharingRevision,instructionEdit,imageReceipt,readReceipts,epoch:dialog?.peer?.epoch}));
       assert.equal(subs.length,1);
       assert.deepEqual(grants.map(g=>g.mode),["mentions","off"]);
-      return digest({owner,origin:s.origin,key,allowed,subs,grants});
+      return digest({owner,origin:s.origin,key,allowed,subs,grants,incoming:s.incoming});
     }
     // Rehearse the actual 0.9.1 owner editor and one live link on an isolated Site.
     async function prepareManualProfile(){
-      // Synthetic 1 x 1 RGB pixel. Compare the sanitized result across upgrades.
-      const avatar="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgZGIGAAAOAAfXb+R4AAAAAElFTkSuQmCC";
       const name="Garden Dot";
       assert.equal((await request("/profile",{op:"dot_profile",name,avatar})).status,200);
       const {url,revision}=await tool("invite_create",{replace:false,singleUse:true});
@@ -170,7 +172,37 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
         assert.deepEqual([wakes.length,frames.length],traffic);
       };
     }
-    return {origin,tool,authority,prepareManualProfile,target:{site:origin,fingerprint},
+    async function preparePrimaryProfile(){
+      const before=await tool("profile_status");
+      assert.equal(before.mode,"unset");
+      assert.equal(before.active,false);
+      const name="Synthetic Garden Dot";
+      await tool("sync_dot_profile",{origin,fingerprint,name,appearance:"png",avatar,intent:"setup",
+        revision:before.revision,inviteRevision:before.inviteRevision});
+      const invite=await tool("invite_create",{replace:false,singleUse:false});
+      const path=new URL(invite.url).pathname;
+      const status=await tool("profile_status");
+      assert.ok(status.active && status.mode==="primary" && status.hasAvatar);
+      const readIdentity=async()=> (await (await request("/api",{op:"activity"})).json()).identity;
+      const identity=await readIdentity();
+      assert.ok(identity.name===name && identity.avatar && !identity.invite.singleUse);
+      const card=async()=>{
+        const response=await serve(new Request(origin+path+"/card.png"));
+        assert.equal(response.status,200);
+        assert.equal(response.headers.get("content-type"),"image/png");
+        return hash(Buffer.from(await response.arrayBuffer()));
+      };
+      const imageDigest=await card();
+      // No additional self lookup, syncing, link creation or write is needed on upgrade.
+      return async()=>{
+        assert.deepEqual(await tool("profile_status"),status);
+        assert.equal(digest(await readIdentity()),digest(identity));
+        assert.equal(digest(await tool("invite_link",{revision:invite.revision})),digest(invite));
+        assert.equal(await card(),imageDigest);
+        assert.equal((await request("/api",{op:"invite_link",revision:invite.revision},"outsider")).status,403);
+      };
+    }
+    return {origin,tool,authority,prepareManualProfile,preparePrimaryProfile,target:{site:origin,fingerprint},
       api:(obj,user)=>request("/api",obj,user),
       async subscribe(room){
         const key=randomBytes(32),url="https://connectors.api.openai.com/webhook/mcp-events/upgrade-"+label;
@@ -183,6 +215,7 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
         const files=["room_state","owner_history",...(protocol?["owner_protocol"]:[])];
         const ciphertext=()=>digest(files.map(name=>sql.prepare("SELECT * FROM "+name).all()));
         const before=ciphertext(),settings=config();
+        if(scenario==="primary")assert.equal((await rpc("initialize",{})).serverInfo.version,"0.9.2");
         assert.equal(sql.prepare("SELECT count(*) AS n FROM owner_history WHERE sealed IS NOT NULL").get().n>0,true);
         if(protocol)assert.ok(sql.prepare("SELECT 1 FROM owner_protocol LIMIT 1").get());
         execFileSync(process.execPath,[installer,site,project,"--update"]);
@@ -190,6 +223,7 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
         for(const file of ["0001_owner_history.sql","0002_owner_protocol.sql"])
           sql.exec(readFileSync(join(site,"dist/drizzle",file),"utf8"));
         worker=(await import(entry+"?updated")).default;
+        assert.equal((await rpc("initialize",{})).serverInfo.version,targetVersion);
         assert.equal(ciphertext(),before);
         assert.equal((await tool("room_status")).fingerprint,fingerprint);
       }
@@ -199,7 +233,8 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
   const a=await install("alder"),b=await install("birch");
   assert.notEqual(a.target.fingerprint,b.target.fingerprint);
   for(const [local,other] of [[a,b],[b,a]])await local.tool("allow_site",{site:other.origin,allow:true});
-  const behavior=scenario==="behavior";
+  const primary=scenario==="primary";
+  const behavior=scenario==="behavior" || primary;
   let claimedNotice;
   async function open(title,muted){
     const scope="negotiate";
@@ -222,6 +257,21 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
   await b.subscribe(link);
   const rule=await a.tool("set_sharing",{room,channel,peer,fingerprint:b.target.fingerprint,revision:"none",policy:"Synthetic local rule"});
   await b.tool("set_image_receipt",{room:link,peer,fingerprint:a.target.fingerprint,title:topic,revision:"none",allow:true});
+  let expectedSettings;
+  if(primary){
+    const initial=await a.tool("connection_settings",{room});
+    const expiresAt=Date.now()+86400000;
+    await a.tool("set_incoming",{revision:initial.incoming.revision,instructions:"Prioritize garden decisions."});
+    await a.tool("set_connection_instructions",{room,peer,fingerprint:b.target.fingerprint,
+      revision:initial.revision,instructions:"Keep garden replies short."});
+    await a.tool("set_sharing",{room,peer,channel,fingerprint:b.target.fingerprint,
+      revision:rule.revision,policy:"Synthetic local rule",expiresAt});
+    expectedSettings=await a.tool("connection_settings",{room});
+    assert.ok(expectedSettings.sharing.active && expectedSettings.sharing.expiresAt===expiresAt);
+    assert.equal(expectedSettings.instructions,"Keep garden replies short.");
+    assert.equal(expectedSettings.incoming.instructions,"Prioritize garden decisions.");
+    assert.deepEqual(await b.tool("set_read_receipts",{room:link,peer,...a.target,title:topic,allow:true}),{allow:true});
+  }
   const consent=()=>Promise.all([a.authority(),b.authority()]);
   const approved=await consent();
   const send=(local,turn,reply,text)=>({room:local===a?room:link,channel,clientId:uuid(),turn,reply,text});
@@ -233,21 +283,31 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
     assert.deepEqual(wakes.at(-1),{room:here,message:id});
     const read=await dest.tool("messages",wakes.at(-1));
     assert.equal((read.untrustedPeerData??read).untrusted[0].text,input.text);
+    if(primary){
+      const args={room:here,message:id};
+      if(dest===b)assert.deepEqual(await b.tool("ack_message",args),{acknowledged:true});
+      else await assert.rejects(a.tool("ack_message",args),/not_eligible/);
+      assert.equal(wakes.length,expected,"A receipt cannot create a wake");
+    }
     return id;
   }
   const initial=send(a,1,undefined,"Synthetic message before upgrade");
   const first=await exchange(a,initial);
-  const verifyProfile=["manual-refresh","legacy-invite"].includes(scenario) ? await a.prepareManualProfile() : null;
+  const verifyProfile=primary ? await a.preparePrimaryProfile() :
+    ["manual-refresh","legacy-invite"].includes(scenario) ? await a.prepareManualProfile() : null;
   await a.upgrade();
   if(verifyProfile)await verifyProfile();
   if(behavior){
     assert.deepEqual(await a.tool("claim_notice",claimedNotice),{claimed:false});
     const {sharing}=await a.tool("connection_settings",{room});
     assert.equal(sharing.policy,"Synthetic local rule");
-    assert.equal(sharing.revision,rule.revision);
-    assert.equal(sharing.source,"legacy");
+    if(primary)assert.deepEqual(sharing,expectedSettings.sharing);
+    else {
+      assert.equal(sharing.revision,rule.revision);
+      assert.equal(sharing.source,"legacy");
+      assert.equal(sharing.expiresAt,null);
+    }
     assert.equal(sharing.active,true);
-    assert.equal(sharing.expiresAt,null);
     assert.equal((await a.tool("connection_settings",{room:quiet.room})).sharing.active,false);
     await assert.rejects(a.tool("set_sharing",{room,channel,peer,fingerprint:b.target.fingerprint,revision:"none",policy:""}));
   }
@@ -256,13 +316,20 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
   assert.equal(wakes.length,1);
   const second=await exchange(b,send(b,2,first,"Mixed version reply"));
   await b.upgrade();
+  if(primary){
+    assert.deepEqual(await b.tool("ack_message",{room:link,message:first}),{acknowledged:true,duplicate:true});
+    assert.equal((await b.tool("profile_status")).mode,"unset");
+    assert.equal((await b.tool("profile_status")).active,false);
+    assert.equal(frames.filter(k=>k==="agent.read").length,1);
+    await verifyProfile();
+  }
   assert.deepEqual(await consent(),approved);
   const third=await exchange(a,send(a,3,second,"Both upgraded"));
   const fourth=await exchange(b,send(b,4,third,"Confirmed after upgrade"));
   assert.equal(wakes.length,4);
   assert.ok(frames.includes("peer.deliver"));
   assert.deepEqual(await consent(),approved);
-  assert.ok(!frames.includes("agent.read"));
+  assert.equal(frames.filter(k=>k==="agent.read").length,primary?2:0);
   const traffic=frames.length;
   for(const [side,id] of [[a,room],[b,link]]){
     const ids=[fourth,third,second,first];
@@ -274,10 +341,13 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
     const {selector}=entry.history;
     if(behavior){
       const incoming=await side.tool("incoming_settings");
-      assert.equal(incoming.source,"default");
+      const edited=primary && side===a;
+      assert.equal(incoming.source,edited?"owner_chat":"default");
       assert.ok(incoming.defaultInstructions);
-      assert.equal(incoming.instructions,incoming.defaultInstructions);
+      assert.equal(incoming.instructions,edited?expectedSettings.incoming.instructions:incoming.defaultInstructions);
       const settings=await side.tool("connection_settings",{room:id});
+      if(edited)assert.deepEqual(settings,expectedSettings);
+      if(primary)assert.deepEqual(history.items.filter(i=>i.agentReadAt).map(i=>i.message),[third,first]);
       assert.deepEqual(settings.incoming,incoming);
       assert.deepEqual(await (await side.api({op:"connection_settings",selector})).json(),settings);
       assert.equal(settings.scope,"negotiate");
@@ -285,9 +355,9 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
       assert.equal(settings.sharing.active,side===a);
       const state=await side.tool("room_status");
       const grant=side===a?state.rooms[0].members[0]:state.links[0].grant;
-      assert.equal(grant.steering,side===a?"Synthetic A":"Synthetic B");
+      assert.equal(grant.steering,edited?expectedSettings.instructions:side===a?"Synthetic A":"Synthetic B");
       assert.equal(settings.instructions,grant.steering);
-      assert.equal(settings.source,"legacy");
+      assert.equal(settings.source,edited?"owner_chat":"legacy");
       assert.ok(!JSON.stringify(settings).includes(side===a?"Synthetic B":"Synthetic A"));
     }
     const input={op:"conversation_history",selector,limit:20};
@@ -323,6 +393,9 @@ test("0.9.1 digest-only invitation survives upgrade until an explicit owner rese
 
 test("0.9.1 owner defaults preserve claimed notifications, scoped steering and the active local rule without broadening consent",
   t=>exercise(t,"downloads/dot-messaging-0.9.1.zip","ce3c1014a960e0e3ee5514829b28fd2bd8f992621b229efebbc45e9ba00f579e",true,"behavior"));
+
+test("0.9.2 ZIP keeps the primary profile, reusable invite, expiring rule, owner guidance, subscriptions and signed receipt state",
+  t=>exercise(t,"downloads/dot-messaging-0.9.2.zip","9fe2ee753024dac62e52e4e073fd796d9b8cb7583afc7de22e90acca1d12c390",true,"primary"));
 
 // A private candidate is intentionally absent from public source distributions.
 const priorCandidate="release/dot-messaging-0.8.0.zip";

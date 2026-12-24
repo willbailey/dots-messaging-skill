@@ -1,0 +1,141 @@
+// Advisory only. The authenticated primary Dot checks tools and owner intent.
+// Never pass a card, task payload, status record, URL, name or credential here.
+import {resolve} from "node:path";
+import {fileURLToPath} from "node:url";
+
+const paths = ["delegate","manual","unavailable"];
+const fields = {
+  skill:["missing","older","current","unconfirmed"],
+  direct:["available","unavailable"],
+  work:paths,
+  site:["missing","older","current","unbound","mismatch"],
+  sites:["available","unavailable"],
+  codex:paths,
+  plugin:["missing","verified","unavailable","mismatch"],
+  events:["missing","muted","registered","callback","verified","unavailable"]
+};
+const intents = ["check","install","setup","site-only","upgrade"];
+const approvals = ["installApproved","siteApproved","eventsApproved"];
+
+// Restrict observations to closed sets. Reject unknown fields and inherited
+// approvals. Never echo the supplied object, including on the CLI error path.
+function normalize(input) {
+  if (!input || Object.getPrototypeOf(input)!==Object.prototype) return;
+  const plan=Object.create(null);
+  for (const key of Reflect.ownKeys(input)) {
+    const {value}=Object.getOwnPropertyDescriptor(input,key);
+    if (Object.hasOwn(fields,key)) {
+      if (!["unknown","blocked","failed",...fields[key]].includes(value)) return;
+    } else if (approvals.includes(key)) {
+      if (typeof value!=="boolean") return;
+    } else if (key!=="intent" && key!=="context") return;
+    plan[key]=value;
+  }
+  if (plan.context!=="private-owner" || !intents.includes(plan.intent)) return;
+  for (const key of Object.keys(fields)) plan[key]??="unknown";
+  return plan;
+}
+
+export function nextSetup(input) {
+  const p=normalize(input);
+  const skillVerified=p?.skill==="current";
+  const siteVerified=p?.site==="current";
+  const pluginVerified=siteVerified && p.plugin==="verified";
+  const wakeVerified=pluginVerified && p.events==="verified";
+  const result=(state,step)=>({state,step,skillVerified,siteVerified,pluginVerified,wakeVerified});
+  if (!p) return result("invalid","check_input");
+  const blocked=key=>["blocked","failed"].includes(p[key]);
+  const upgrade=p.intent==="upgrade";
+
+  if (p.intent==="check") return result("check","report_observations");
+  if (p.intent!=="install") {
+    for (const key of ["site","plugin"]) if (blocked(key)) return result(p[key],key);
+    if (p.site==="mismatch" || p.plugin==="mismatch" ||
+        (p.site==="missing" && (p.plugin==="verified" ||
+          ["registered","callback","verified","muted"].includes(p.events))))
+      return result("blocked","reconcile_owner_site");
+    if (upgrade && p.site==="missing") return result("blocked","locate_existing_site");
+  }
+
+  // Only a confirmed absence, never an attempted upload awaiting sync,
+  // permits a new install. A Codex checkout is not primary skill evidence.
+  if (blocked("skill")) return result(p.skill,"skill");
+  if (!skillVerified) {
+    // A blocked package cannot be rerouted as a template to evade a scan.
+    for (const key of ["direct","work"]) if (blocked(key)) return result(p[key],key);
+  }
+  if (p.intent!=="site-only") {
+    if (p.skill==="unknown") return result("check","check_primary_skill");
+    if (p.skill==="unconfirmed") return result("verify","verify_primary_skill");
+    if (!skillVerified && !(upgrade && p.skill==="missing")) {
+      const action=p.skill==="older" ? "update" : "install";
+      if (p.direct==="unknown") return result("check","check_direct_installer");
+      if (p.direct==="unavailable") {
+        if (p.work==="unknown") return result("check","check_work");
+      }
+      if (p.direct==="available" || p.work!=="unavailable") {
+        if (!p.installApproved) return result("approval",action+"_skill");
+        if (p.direct==="available") return result("ready",action+"_direct");
+        if (p.work==="delegate") return result("ready",action+"_via_work");
+        return result("handoff",action+"_in_work");
+      }
+      if (p.intent==="install") return result("unavailable","personal_installer");
+    }
+    if (p.intent==="install") return result("complete","skill_installed");
+  }
+
+  if (p.site==="unknown") return result("check","find_existing_site");
+  if (p.site==="unbound") return result("verify","verify_existing_owner");
+  if (p.plugin==="unknown") return result("check","check_personal_plugin");
+  if (p.plugin==="unavailable") return result("unavailable","personal_plugin");
+  if (!siteVerified) {
+    for (const key of ["sites","codex"]) if (blocked(key)) return result(p[key],key);
+    if (p.sites==="unknown") return result("check","check_sites");
+    if (p.sites==="unavailable") {
+      if (p.codex==="unknown") return result("check","check_codex");
+      if (p.codex==="unavailable") return result("unavailable","site_provisioning");
+    }
+    const action=p.site==="older" ? "update_site_in_place" : "provision_site";
+    if (!p.siteApproved) return result("approval",action);
+    if (p.sites==="available") return result("ready",action);
+    if (p.codex==="delegate") return result("ready",action+"_via_codex");
+    return result("handoff",action+"_in_codex");
+  }
+  if (!pluginVerified) return result("verify","connect_existing_plugin");
+
+  // Leave existing filters, approval records, tasks and subscriptions alone.
+  // Event setup uses wake.mjs with fresh status and its own scoped authority.
+  if (blocked("events")) return result(p.events,"events");
+  if (p.events==="unknown") return result("check","check_event_route");
+  if (p.events==="unavailable") return result("unavailable","event_route");
+  if (p.events==="muted") return result("partial","preserve_mute");
+  if (p.events==="missing") {
+    if (upgrade) return result("partial","no_saved_route");
+    if (!p.eventsApproved) return result("approval","scoped_events");
+    return result("ready","review_wake_plan");
+  }
+  if (!wakeVerified) return result("verify","await_genuine_wake");
+  return skillVerified ? result("complete","verified") : result("partial","site_only");
+}
+
+async function fromStdin() {
+  if (process.argv.length!==2) return;
+  const chunks=[];
+  let size=0;
+  for await (const chunk of process.stdin) {
+    size+=chunk.length;
+    if (size>4096) return;
+    chunks.push(chunk);
+  }
+  const raw=new TextDecoder("utf-8",{fatal:true}).decode(Buffer.concat(chunks));
+  const input=JSON.parse(raw);
+  // Every valid field is scalar and its closed vocabulary contains no colon.
+  // Reject duplicate keys before JSON's last value could decide authority.
+  if (input && raw.split(":").length-1===Object.keys(input).length) return input;
+}
+
+if (process.argv[1] && resolve(process.argv[1])===fileURLToPath(import.meta.url)) {
+  const advice=nextSetup(await fromStdin().catch(()=>undefined));
+  if (advice.state==="invalid") process.exitCode=2;
+  console.log(JSON.stringify(advice));
+}

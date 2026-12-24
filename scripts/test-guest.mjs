@@ -69,16 +69,39 @@ async function rehearse(dest) {
         body:JSON.stringify({method,id:1,jsonrpc:"2.0",params:{}})
       })).json();
       const version=JSON.parse(read(dest,"package.json")).version;
+      const ownerSettings=["0.9.2","0.9.3"].includes(version);
       assert.equal((await rpc("initialize")).result.serverInfo.version,version);
       const catalog=(await rpc("tools/list")).result.tools;
       for (const operation of ["connect_peer","sync_peer","claim_notice","claim_offer","receive_image","set_image_receipt","set_sharing","revoke_peer","channel_message"])
         assert.ok(catalog.some(t=>t.name===operation));
+      if(ownerSettings)assert.ok(catalog.some(t=>t.name==="conversation_history"));
+      if(version==="0.9.3"){
+        // This harness builds a Site without a primary Dot. A working owner
+        // catalog cannot attest that a personal skill or event task was installed.
+        const {nextSetup}=await load(skill,"scripts/onboarding.mjs");
+        const context="private-owner";
+        const direct=nextSetup({context,intent:"install",skill:"missing",direct:"available",installApproved:true});
+        assert.equal(direct.step,"install_direct");
+        const fallback={context,intent:"setup",skill:"missing",direct:"unavailable",installApproved:true};
+        assert.equal(nextSetup({...fallback,work:"delegate"}).step,"install_via_work");
+        const codex=nextSetup({...fallback,work:"unavailable",site:"missing",plugin:"missing",
+          sites:"unavailable",codex:"delegate",siteApproved:true});
+        assert.equal(codex.step,"provision_site_via_codex");
+        assert.equal(codex.skillVerified,false);
+        const siteOnly=nextSetup({context,intent:"site-only",skill:"missing",site:"current",
+          plugin:"verified",events:"registered"});
+        assert.equal(siteOnly.step,"await_genuine_wake");
+        assert.equal(siteOnly.skillVerified,false);
+        assert.equal(siteOnly.siteVerified,true);
+        assert.equal(siteOnly.pluginVerified,true);
+        assert.equal(siteOnly.wakeVerified,false);
+      }
       if (catalog.some(t=>t.name==="conversation_history")) {
-        if(version==="0.9.2")for(const op of ["profile_status","profile_clear","sync_dot_profile","invite_link","incoming_settings","set_incoming","connection_settings","set_connection_instructions"])
+        if(ownerSettings)for(const op of ["profile_status","profile_clear","sync_dot_profile","invite_link","incoming_settings","set_incoming","connection_settings","set_connection_instructions"])
           assert.ok(catalog.some(t=>t.name===op));
-        if(["0.9.1","0.9.2"].includes(version))for(const op of ["set_read_receipts","ack_message"])
+        if(version==="0.9.1" || ownerSettings)for(const op of ["set_read_receipts","ack_message"])
           assert.ok(catalog.some(t=>t.name===op));
-        if(["0.9.0","0.9.1","0.9.2"].includes(version)){
+        if(["0.9.0","0.9.1"].includes(version) || ownerSettings){
           for(const name of ["claim_invitation","invite_create","invite_revoke","invitation_requests",
             "accept_invite","decline_invite","request_invite","history_limit","set_history_limit"])
             assert.ok(catalog.some(t=>t.name===name),name);
@@ -101,7 +124,7 @@ async function rehearse(dest) {
         env.DB.sql.exec(read(dest,migration));
       }
       assert.equal(catalog.find(t=>t.name==="create_direct").inputSchema.properties.durable.type,"boolean");
-      if(version==="0.9.2"){
+      if(ownerSettings){
         const installer=await load(skill,"scripts/sync-profile.mjs");
         const {syncPrimaryProfile,checkPrimaryProfile}=installer;
         const {checkDisplay,applyDisplay}=await load(skill,"scripts/private-profile.mjs");

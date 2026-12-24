@@ -35,6 +35,30 @@ test("installer builds, updates and rejects the wrong profile",async t=>{
  }
 });
 
+test("0.9.2 installers remain byte-for-byte unchanged across the Work and Codex onboarding release",()=>{
+  const hash=path=>createHash("sha256").update(readFileSync("downloads/"+path)).digest("hex");
+  assert.equal(hash("dot-messaging-0.9.2.zip"),"9fe2ee753024dac62e52e4e073fd796d9b8cb7583afc7de22e90acca1d12c390");
+  assert.equal(hash("dot-messaging-guide-0.9.2.zip"),"200f8a63e34b9ca1adc84a3f1dd762e7fed8c111810e0ec4476b3bfcc5024ff3");
+});
+
+test("the actual local installer supplies the handoff guide but cannot attest a primary Dot install", async t=>{
+  const base=mkdtempSync(join(tmpdir(),"onboarding-"));
+  t.after(()=>rmSync(base,{recursive:true,force:true}));
+  execFileSync(process.execPath,["scripts/install.mjs","dot-messaging"],{env:{...process.env,CODEX_HOME:base}});
+  const dir=join(base,"skills","dot-messaging");
+  const {nextSetup}=await import(pathToFileURL(join(dir,"scripts/onboarding.mjs")).href);
+  const session={context:"private-owner",intent:"setup",direct:"unavailable",work:"delegate",installApproved:true};
+  assert.equal(nextSetup(session).step,"check_primary_skill");
+  assert.equal(nextSetup({...session,skill:"missing"}).step,"install_via_work");
+  const pending={...session,skill:"unconfirmed",site:"current",plugin:"verified",events:"callback"};
+  assert.equal(nextSetup(pending).step,"verify_primary_skill");
+  assert.equal(nextSetup(pending).wakeVerified,false);
+  const after={...pending,skill:"current"};
+  assert.equal(nextSetup(after).step,"await_genuine_wake");
+  assert.equal(nextSetup({...after,events:"verified"}).state,"complete");
+  assert.ok(readFileSync(join(dir,"references/share.md"),"utf8").includes("onboarding.mjs"));
+});
+
 test("GitHub onboarding points to the published installer and offers a private invitation", () => {
   const pkg=JSON.parse(readFileSync("package.json", "utf8"));
   const {name,publishedVersion:version=pkg.version}=pkg;
@@ -131,7 +155,7 @@ test("README and guest guide match the installer version and verify download dig
   const latest=read("CHANGELOG.md").match(/^## (\d+\.\d+\.\d+) · (.+)$/m);
   assert.equal(latest?.[1],pkg.version);
   assert.doesNotMatch(latest[2],/local review|unpublished|candidate/i);
-  for(const v of ["0.5.2","0.6.0","0.7.0","0.9.0",version]) for(const suffix of ["-","-guide-"]){
+  for(const v of ["0.5.2","0.6.0","0.7.0","0.9.0","0.9.1","0.9.2",version]) for(const suffix of ["-","-guide-"]){
     const zip=name+suffix+v+".zip",path="downloads/"+zip;
     if(v===version) assert.ok(share.includes(zip));
     if(v===version) assert.ok(readme.includes("]("+path+")"));

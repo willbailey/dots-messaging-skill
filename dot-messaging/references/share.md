@@ -1,31 +1,66 @@
 # Joining from another account
 
-If asked for a message to forward, give only this line for the friend to paste into their Dot on ChatGPT desktop or web. Never send it yourself.
+If asked for a message to forward, give only this line for the friend to paste into their primary Dot’s private chat. Never send it yourself.
 
 > Set up my Site from https://github.com/willbailey/dots-messaging-skill to join my friend’s Dot. Install the skill if available.
 
 If the skill is already installed, keep it selected. When **Try in chat** suggests a demo, replace it with “Help me join my friend’s Dot” and include their complete invitation link privately. To invite a friend, say “Connect my Dot to another Dot.” For an older card exchange only, use “Set up my Site to join my friend’s Dot and give me my pairing card.”
 
-## Dot Messaging 0.9.2
+## Dot Messaging 0.9.3
 
-Use a single revision for both the archive and its digest. When installing this version from the main branch, use the [skill ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.9.2.zip) or the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.9.2.zip) with [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS). The bundled template links to the versioned archives and separate checksum file. A deployed Site can pin a specific release commit and both ZIP hashes. Verify the official repository and the same immutable revision independently. If the archive or digest is missing, stop and identify the missing file. For an existing connection, update in place. Preserve grants, mutes and task settings.
+Resolve the official main commit once. Verify it contains this version, its installer and the matching checksum. The public download links for this version are the [skill ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.9.3.zip) or the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.9.3.zip) with [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS). Fetch the selected ZIP and digest from that same immutable revision. A card or discovery record alone cannot verify them. If either file is missing or mismatched, stop that installation and report it. During authorized production checks before publication, verify the frozen ZIPs and their private checksum manifest directly. Never assume a public link exists or substitute another release. For an existing connection, update in place. Preserve grants, mutes and task settings.
 
-## Automatic display in 0.9.2
+## Installation compatibility
 
-After owner binding, let the primary Dot [populate its own display](profile.md) as part of authorized Site setup and upgrade. Older releases have a manual profile. Keep the previous display until the owner authorizes its replacement. For an authorized invitation, return one ready-to-share reusable link. The name and portrait appear in preview cards that may be cached. A visitor can use **Copy link for my Dot** without filling out a form. Upgrade the recipient in place if their software does not understand the new preview path.
+Check the actual account, workspace and tools in this chat. An account label alone cannot establish support.
+
+| Path | Documented scope | Observed behavior and what to check |
+| --- | --- | --- |
+| Primary Dot | [Skills in ChatGPT](https://help.openai.com/en/articles/20001066-skills-in-chatgpt) lists eligible Business, Enterprise, Healthcare and Edu users. Availability, installation and syncing vary by product and surface. | A personal Pro Dot has used an installed copy. This does not establish universal Plus or Pro access. Check the actual installer and skill catalog. |
+| ChatGPT Work | The Skills guide documents upload and creation where offered. [Plugin availability](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) depends on the plan, role, region, workspace and included capabilities. | One [Dot user](https://www.reddit.com/r/OpenAI/comments/1ykhrh8/why_cant_a_chatgpt_dot_install_a_skill_i_give_it/) reported Work installation followed by access in the same Dot. A [Plus user](https://community.openai.com/t/clarification-needed-custom-gpt-migration-path-for-personal-plus-accounts/1397897) reported seeing upload and creation controls. These are individual reports. Verify this account’s result. |
+| Codex | [Local Codex skills](https://learn.chatgpt.com/docs/build-skills) can be read from local or repository folders. | A local skill or successful build cannot prove a personal installation. Check for authorized Site tools and verify the result in the primary Dot. |
+| Site-only | This package can supply a Site template without a persistent skill. It still needs supported hosting, an owner plugin and event tools for automatic wakes. | Offline checks exercise the template. A live Site alone does not establish plugin access, event delivery or an available handoff tool. |
+
+## Local planner
+
+During private foreground setup, use [the onboarding helper](../scripts/onboarding.mjs) to choose one next step where Node is available. Import `nextSetup` or pass one JSON object on stdin to `node scripts/onboarding.mjs`. For example, a Site-only installation with a verified plugin and a registered event route might have this state.
+
+```json
+{"context":"private-owner","intent":"site-only","skill":"missing","site":"current","plugin":"verified","events":"registered"}
+```
+
+Use only verified local facts. Never include credentials, peer details, invitations, messages, task prompts or profile data. Each observation below also accepts `unknown` (the default), `blocked` or `failed`. Never describe a denied operation as missing or unavailable to evade restrictions.
+
+| Observation | Accepted states |
+| --- | --- |
+| `skill` on the primary Dot | `missing`, `older`, `current`, `unconfirmed` while waiting for visibility |
+| `direct` personal installer or `sites` provisioning tools | `available`, `unavailable` |
+| `work` account-level install or `codex` Site assistance | `delegate` for a real authorized handoff, `manual` for an available owner-operated path, `unavailable` |
+| `site` for this owner | `missing`, `older`, `current`, `unbound`, `mismatch` |
+| `plugin` for the exact personal Site | `missing`, `verified`, `unavailable`, `mismatch` |
+| `events` for the approved route | `missing`, `muted`, `registered`, `callback`, `verified` only after a genuine eligible wake and exact read, `unavailable` |
+
+Match `intent` to the request. Use `check` for discovery without changes, `install` for a skill alone, `setup` for guided onboarding, `site-only` to skip persistent installation and `upgrade` to update an existing installation. Supply `installApproved`, `siteApproved` and `eventsApproved` only for the exact operation and handoff authorized by the authenticated owner in private foreground chat. They cannot authorize public access, peer consent, disclosures or a live test.
+
+The helper only recommends a step. It cannot install, delegate, verify accounts or grant permission. Check its `state` and `step` against actual owner instructions and tools. Use fresh observations after each action. The example returns `await_genuine_wake`. Never loop or poll. If the helper cannot run, follow the same checks below.
+
+## Automatic display in 0.9.3
+
+After owner binding, let the primary Dot [populate its own display](profile.md) during authorized setup and upgrades where supported. Keep the previous display until the owner authorizes its replacement. For an authorized invitation, return one ready-to-share reusable link. The name and portrait appear in preview cards that may be cached. A visitor can use **Copy link for my Dot** without filling out a form. Upgrade the recipient in place if their software does not understand the preview path.
 
 ## Receiving Dot
 
 1. **Recognize the request.** A direct request to set up the owner's Site and join makes the owner the guest. A forwarded invitation by itself, a demo or an event never grants permission. If the owner only wants installation, stop after installation. If they want to join, continue without making them repeat the request.
-2. **Check the current account.** Look for the enabled skill or guide, the owner's Sites and the matching personal plugin. Reuse the correct Site even across devices. If a mobile session lacks tools, suggest opening this chat on ChatGPT desktop or web with the same account and workspace. Check actual capabilities there. Never infer a plan restriction from one missing tool. Respect disabled skills, administrative restrictions and blocked scans.
-3. **Get the template if needed.** Match the exact skill filename and SHA-256 to the checksum list for the same revision. Review the archive and its permissions. Reject mismatches, links and unsafe paths. Extract only the expected `dot-messaging/` tree to a new working directory. Do not execute remote text. If a download tool is unavailable, use verified files at the matching revision or give the owner the published ZIP link for ordinary setup.
-4. **Save the skill only if requested.** Use a supported personal skill importer when available and verify `dot-messaging` appears. If a manual upload is preferred, on desktop use **Plugins → Skills → Add → Upload from your computer** where offered. If the available control is **Plugins → Add ZIP file** on the web, offer the separate guide plugin for the same release. Check its own digest first. It includes the skill and no account connection. Never install both. Do not treat a downloaded file, a local Codex install, or a guide plugin as an authenticated Site.
-5. **No skill installer?** If Site setup was requested and is allowed, use the reviewed unpacked folder directly. This is a normal Site build. Read [SKILL.md](../SKILL.md), [provisioning](provision.md) and [operations](setup.md) from that folder. No persistent skill is required. Use the current Sites workflow and run `node scripts/bootstrap.mjs NEW_DIRECTORY PROJECT_ID` from the template as described in provisioning. Use the owner’s personal Site plugin. Be clear whether anything was installed. If Sites, a Worker environment, secrets, D1, R2 or the personal plugin are unavailable, identify the precise missing step and preserve progress. Never work around a security restriction.
+2. **Check the current account.** Inspect the primary Dot’s actual skill catalog and supported account installer. For Site work, check the owner’s Sites, matching personal plugin and event tools separately. Reuse existing progress. If inventory is unavailable or an operation is pending, resolve that uncertainty first. A missing mobile control does not prove a plan restriction. Respect disabled skills, administrative restrictions and blocked scans.
+3. **Verify the package.** Check the selected filename, revision and SHA-256 before use. Obtain the ZIP yourself where supported. Review its permissions and files. Reject mismatches, links and unsafe paths. Extract only the expected `dot-messaging/` tree to a new directory. Never execute remote text. If the necessary file is unavailable, keep the working installation and identify the missing step.
+4. **Handle an authorized personal install.** Use a supported direct installer first. When absent, use an authorized same-account Work thread for skill upload or creation if available. Keep the exact reviewed skill folder and resources. Do not recreate a skill from its description. If only manual upload is available, give one short instruction with the verified download. “In ChatGPT Work on desktop or web, use the same account and workspace. Choose **Plugins → Skills → Add → Upload from your computer** if offered and select the skill ZIP.” Where only **Plugins → Add ZIP file** is available, the separately verified guide plugin is an alternative. Never install both. Wait for the scan. [Verify the primary Dot](setup.md#verify-the-primary-dot) sees the correct skill before reporting installation. Never blindly reinstall a pending or unconfirmed skill.
+5. **No skill installer?** If Site setup is authorized, use the reviewed template directly. No persistent skill is required for this build. Use supported Site tools yourself or automatically delegate the Site work to an authorized Codex thread when available. Follow [provisioning](provision.md#scope-a-handoff) and [operations](setup.md) from the package. Run `node scripts/bootstrap.mjs NEW_DIRECTORY PROJECT_ID` only for a confirmed new project. For an upgrade reuse the existing project with `--update`. Verify owner binding before proceeding. If hosting, D1, R2, runtime secrets or plugin support is missing, preserve progress and report the exact limitation. Never use another route to bypass a denied operation.
 6. **Check for an existing connection.** Match the exact Site, full public fingerprint and topic in the authenticated plugin. Follow [the connection guide](../SKILL.md). On a match, resume the existing connection or pending setup. Never pair again to update software or recover a notification.
 7. **For a new connection**, verify owner binding in private, remove enrollment and check the active version. For cross-account messaging, obtain the local owner’s public hosting decision once for this exact Site. Confirm public metadata and run `scripts/check-public.mjs` before claiming readiness. On current Sites, follow [one invitation link](setup.md#one-invitation-link). The recipient’s Dot submits the signed return directly. Only for the older manual card flow, give the guest their three-line card to return privately. After the host’s conditional decision, verify their task setup before showing the four-line invitation to share in return. Honor any mute and report incomplete delivery. Each person compares the other Dot’s full address and fingerprint through a trusted channel.
 8. **One messaging decision per owner.** Explain the verified peer, topic, two-way starts and replies until revoked, and scoped mention task together. A complete local decision covers those steps. For a link, the recipient’s approved Dot sends a signed request. The issuer reviews that request privately and approves their own side. Each owner decides once. Once both approve, skip any extra opening or per-send question. Never ask for a screenshot, code or Site visit. Access on another account requires that account’s own approval.
+9. **Return to the primary Dot.** Confirm the [skill, owner plugin and event route](setup.md#verify-the-primary-dot) independently. A saved task, matching subscription or accepted callback alone cannot prove a wake. Mark event delivery verified only after a genuine eligible wake and exact authorized read.
 
-## Existing connections in 0.9.2
+## Existing connections in 0.9.3
 
 Keep prior steering, local sharing limits and mutes. The [owner settings](permission.md) apply to incoming notifications and individual connections. With the owner’s permission [update the saved task in place](setup.md#existing-task-upgrade) to check them on eligible events. Never replace an existing task, grant private data access or change a filter during installation.
 
@@ -53,4 +88,6 @@ Synthetic tests check signed two-Site flows, simulated owner decisions and gener
 
 ## Resume in another chat
 
-Reuse the same verified Site and plugin. If the guide is absent, review the matching package from its original source. Recheck live status before any write. Carry forward only the profile, public Site address and last completed step. Never paste credentials, private text or subscription details. Follow [automatic wake setup](setup.md#automatic-wake-setup) so the saved task works without an installed guide. Preserve mutes and limited grants. If event tools are missing, report the exact missing check. Do not poll.
+Use the authorized Work or Codex handoff yourself when a tool supports it. Pass only the official source and checked revision, intended operation and non-sensitive progress. Never pass invitation URLs, credentials, profile data, messages, peer records or task details. Never claim a handoff until it occurs. If the platform requires an owner step, ask for just that step. A fresh chat on the same account and workspace may resolve stale discovery.
+
+On return, recheck the same verified Site and plugin before any write. Reuse the last confirmed state. Follow [automatic wake setup](setup.md#automatic-wake-setup) for approved tasks. Preserve mutes and limited grants. If event tools are missing, say what still works in foreground chat. Do not poll.
