@@ -215,6 +215,10 @@ async function approvalPage() {
     }
     add(card, 'p', scope === 'negotiate' ? 'Messages and negotiation' : 'Messages only');
     if (grant?.steering) add(card, 'p', 'Your guidance · ' + grant.steering);
+    add(card, 'small', 'Private PNG previews');
+    add(card, 'p', row.imageReceipt?.allow
+      ? 'Approved here · still PNGs up to 5 MiB. A matching private task is required. Say “Stop previews” to turn them off.'
+      : 'Off · a file needs your own decision.', 'note');
     const policy = row.sharing?.policy;
     if (state === 'active' && typeof policy === 'string' && policy.trim()) {
       add(card, 'small', 'Your private sharing rule');

@@ -121,6 +121,7 @@ function activate(s,row,data,now) {
 // Keep a terminal record keyed by membership. Retries, late positive receipts
 // and legacy APIs must never turn a withdrawal back into an approval.
 export function withdraw(s,row,now) {
+  delete row.imageReceipt;
   if (row.invitation) {
     const {peer,title,site,fingerprint,key}=row.invitation;
     row.connection={state:"revoked",peer,title,site,fingerprint,key,room:row.id};

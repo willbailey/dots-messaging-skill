@@ -2225,3 +2225,342 @@ test("concurrent task deliveries can claim a verified notice once, never a chat 
   await host.sync();
   assert.equal(w.controls.length,1);
 });
+
+// All images and owners here are synthetic. Build a valid multi-chunk PNG
+// without a fixture, a live attachment, an image decoder or network access.
+import {crc32, deflateSync} from "node:zlib";
+function testPng(width=24,height=16) {
+  const u32=n=>{ const bytes=Buffer.alloc(4); bytes.writeUInt32BE(n); return bytes; };
+  const chunk=(type,data)=>{
+    const part=Buffer.concat([Buffer.from(type),data]);
+    return Buffer.concat([u32(data.length),part,u32(crc32(part))]);
+  };
+  const header=Buffer.concat([u32(width),u32(height),Buffer.from([8,6,0,0,0])]);
+  const rows=Buffer.alloc((1+width*4)*height,192);
+  for (let y=0;y<height;y++) rows[y*(1+width*4)]=0;
+  return Buffer.concat([Buffer.from("89504e470d0a1a0a","hex"),chunk("IHDR",header),
+    chunk("IDAT",deflateSync(rows,{level:0})),chunk("IEND",Buffer.alloc(0))]);
+}
+const imageConsent=(side,allow=true,revision="none")=>({
+  room:side.room,peer:side.approval.peer,title:side.approval.title,
+  fingerprint:side.approval.fingerprint,allow,revision
+});
+const optIn=side=>side.server.tool("set_image_receipt",imageConsent(side));
+async function sendImage(sender,channel,bytes,changes={}) {
+  sender.server.env.BUCKET??=fileBucket();
+  const ticket=await sender.call("begin_attachment",{
+    channel,...manifest(bytes,"sample.png"),mime:"image/png",...changes
+  });
+  for(let i=0;i<Math.ceil(bytes.length/fileSize);i++)
+    await successfulChunk(sender,ticket,i,bytes.subarray(i*fileSize,(i+1)*fileSize));
+  const turn=sender.post(channel,1,undefined,{attachment:ticket.attachment});
+  const {id}=await sender.send(turn);
+  assert.equal((await sender.send(turn)).id,id);
+  return id;
+}
+async function receivePreview(receiver,ref,revision) {
+  const r=await receiver.server.rpc("tools/call",{name:"receive_image",arguments:{...ref,revision}});
+  const parts=r.result?.content??[];
+  const info=r.error || r.result?.isError ? null : JSON.parse(parts[0].text);
+  if (!info?.verified) {
+    assert.ok(!parts.some(p=>p.type==="image"));
+    assert.doesNotMatch(JSON.stringify(r),/"data":"|iVBORw0KGgo|token/i);
+    return null;
+  }
+  assert.equal(parts.length,2);
+  assert.equal(parts[1].type,"image");
+  assert.equal(parts[1].mimeType,"image/png");
+  const preview=Buffer.from(parts[1].data,"base64");
+  assert.equal(preview.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+  for(const dim of [preview.readUInt32BE(16),preview.readUInt32BE(20)])
+    assert.ok(dim>0 && dim<=120);
+  assert.doesNotMatch(parts[0].text,/iVBORw0KGgo|token/i);
+  return {info,preview};
+}
+const pullCount=w=>w.packets.filter(p=>JSON.parse(p.body).kind==="file.read").length;
+
+test("image receipt is a local owner decision bound to the reserved peer, pin and title",async()=>{
+  const {a,b,room,peer,join,w}=await invitedPair();
+  const specs=(await a.rpc("tools/list")).result.tools;
+  const other=(await (await demo(false)).a.rpc("tools/list")).result.tools;
+  for(const name of ["set_image_receipt","claim_offer","receive_image"]) {
+    assert.equal(specs.find(t=>t.name===name).inputSchema.additionalProperties,false);
+    assert.ok(!other.some(t=>t.name===name));
+  }
+  assert.ok(specs.find(t=>t.name==="begin_attachment").inputSchema.properties.mime);
+  const draft={room,peer,title:"Demo",fingerprint:b.fingerprint,allow:true,revision:"none"};
+  const set=(overrides={},user)=>a.tool("set_image_receipt",{...draft,...overrides},user);
+  await assert.rejects(set({},b.owner));
+  for(const change of [{room:uuid()},{peer:uuid()},{title:"Different topic"},
+      {fingerprint:a.fingerprint},{allow:"yes"},{revision:uuid()},{autoForward:true}])
+    await assert.rejects(set(change));
+  const saved=await set();
+  assert.equal(saved.allow,true);
+  assert.ok(saved.revision && saved.revision!=="none");
+  assert.equal(w.packets.length,0);
+  const {link}=await join();
+  await b.tool("connect_peer",{room:link,peer,site:a.origin,fingerprint:a.fingerprint,title:"Demo",scope:"post"});
+  a.restart();
+  assert.equal((await a.status()).rooms[0].imageReceipt.revision,saved.revision);
+  assert.equal((await b.status()).links[0].imageReceipt,undefined);
+  const off=await set({revision:saved.revision,allow:false});
+  assert.notEqual(off.revision,saved.revision);
+  await assert.rejects(set({revision:saved.revision}));
+  await assert.rejects(set());
+  assert.equal((await a.status()).rooms[0].imageReceipt.allow,false);
+  assert.equal((await a.status()).rooms[0].connection.state,"active");
+  assert.ok(!JSON.stringify([w.packets,w.controls]).includes(saved.revision));
+});
+
+test("image receipt verifies one signed offer and returns only a bounded preview before a text-only reply",async()=>{
+  for (const role of ["host","guest"]) {
+    const pair=await durablePair();
+    const {w,activate}=pair, receiver=pair[role], sender=role==="guest"?pair.host:pair.guest;
+    const channel=await activate();
+    receiver.server.env.BUCKET=fileBucket();
+    const {revision}=await optIn(receiver);
+    const [width,height]=role==="guest"?[1024,960]:[24,16];
+    const bytes=testPng(width,height);
+    if (role==="guest") assert.ok(bytes.length>3*1024*1024);
+    const id=await sendImage(sender,channel,bytes);
+    assert.deepEqual(w.events.map(e=>e.data),[{room:receiver.room,message:id}]);
+    const event=w.events[0].data, ref={...event,channel};
+    const read=await receiver.server.tool("messages",event);
+    const [m]=read.untrusted??read.untrustedPeerData.untrusted;
+    assert.equal(m.attachment.sha256,sum256(bytes));
+    assert.equal(m.attachment.mime,"image/png");
+    const claim=()=>receiver.server.tool("claim_offer",ref);
+    await assert.rejects(receiver.server.tool("claim_offer",ref,sender.server.owner));
+    await assert.rejects(receiver.server.tool("receive_image",{...ref,revision},sender.server.owner));
+    assert.equal(await receivePreview(receiver,ref,revision),null);
+    const claims=await Promise.all([claim(),claim()]);
+    assert.deepEqual(claims.map(c=>c.claimed).sort(),[false,true]);
+    const granted=claims.find(c=>c.claimed);
+    assert.equal(granted.kind,"png");
+    assert.equal(granted.size,bytes.length);
+    assert.equal(granted.eligible,true);
+    assert.equal(granted.question,undefined);
+    assert.equal(granted.revision,revision);
+    receiver.server.restart();
+    assert.equal((await claim()).claimed,false);
+    assert.equal(await receivePreview(receiver,ref,uuid()),null);
+    assert.equal(await receivePreview(receiver,{...ref,channel:uuid()},revision),null);
+    assert.equal(pullCount(w),0);
+    const receive=()=>receivePreview(receiver,ref,revision);
+    const [one,two]=await Promise.all([receive(),receive()]);
+    assert.equal([one,two].filter(Boolean).length,1);
+    const {info,preview}=one??two;
+    assert.deepEqual([info.width,info.height],[width,height]);
+    assert.ok(!preview.equals(bytes));
+    assert.equal(await receive(),null);
+    assert.equal(pullCount(w),Math.ceil(bytes.length/fileSize));
+    assert.equal(w.events.length,1);
+    assert.equal(receiver.server.env.BUCKET.data.size,0);
+    const reply=receiver.post(channel,2,id,{text:"Thanks for the sample."});
+    await assert.rejects(receiver.send({...reply,attachment:m.attachment.attachment}));
+    const sent=await receiver.send(reply);
+    assert.deepEqual(w.events[1].data,{room:sender.room,message:sent.id});
+    const replyRead=await sender.server.tool("messages",w.events[1].data);
+    assert.equal((replyRead.untrusted??replyRead.untrustedPeerData.untrusted)[0].attachment,undefined);
+    assert.ok(!JSON.stringify([w.packets,w.events]).includes(revision));
+  }
+});
+
+test("image receipt on a finite grant asks once, allows text progress and preserves foreground retrieval",async()=>{
+  const {channel,host,guest,activate,w}=await attachmentPair();
+  await activate();
+  const bytes=testPng();
+  const ticket=await host.begin(bytes,{name:"sample.png",mime:"image/png"});
+  await successfulChunk(host,ticket,0,bytes);
+  const {id}=await host.send({...host.args(1),attachment:ticket.attachment});
+  const ref={...w.events[0].data,channel};
+  await assert.rejects(w.b.tool("set_image_receipt",{
+    room:w.link,peer:w.peer,title:"Demo",fingerprint:w.a.fingerprint,allow:true,revision:"none"
+  }));
+  const claim=()=>w.b.tool("claim_offer",ref);
+  const outcomes=await Promise.all([claim(),claim()]);
+  const questions=outcomes.filter(x=>x.claimed && !x.eligible);
+  assert.equal(questions.length,1);
+  assert.equal(questions[0].kind,"png");
+  assert.equal(questions[0].size,bytes.length);
+  assert.equal(questions[0].question,"A file labeled PNG ("+bytes.length+" bytes) is waiting. Save this one privately for review?");
+  assert.equal(outcomes.filter(o=>o.question).length,1);
+  assert.doesNotMatch(questions[0].question,/sample|https|token/);
+  assert.equal(await receivePreview(guest,ref,"none"),null);
+  assert.equal(pullCount(w),0);
+  const reply=await guest.send(guest.args(2,id,"I got the note. I haven't seen the file yet."));
+  assert.deepEqual(w.events[1].data,{room:w.room,message:reply.id});
+  // Only after a separate private owner decision, resume using the *original* offer.
+  const approved=await guest.get(id);
+  const chunk=await successfulChunk(guest,approved,0);
+  assert.ok(Buffer.from(chunk.data,"base64").equals(bytes));
+  assert.equal(approved.sha256,sum256(bytes));
+  assert.equal((await guest.status()).count,2);
+  assert.equal(w.events.length,2);
+});
+
+test("image receipt never infers new consent from a 0.5.2 durable grant, subscription or old file name",async t=>{
+  const {mkdtemp,readFile,rm}=await import("node:fs/promises");
+  const {tmpdir}=await import("node:os");
+  const {join}=await import("node:path");
+  const {pathToFileURL}=await import("node:url");
+  const {execFileSync}=await import("node:child_process");
+  const temp=await mkdtemp(join(tmpdir(),"receipt-upgrade-"));
+  t.after(()=>rm(temp,{recursive:true,force:true}));
+  const zip="downloads/dot-messaging-0.5.2.zip";
+  assert.equal(sum256(await readFile(zip)),"3fa63af10f65f16a98e59a7ad3b63fdadf6942b29af25ca728e0068958593d91");
+  execFileSync("unzip",["-q",zip,"-d",temp]);
+  const previous=await import(pathToFileURL(join(temp,"dot-messaging/assets/site/src/worker.mjs")));
+  const w=await demo(true,previous.application);
+  await w.invite();
+  await w.pair();
+  const {host,guest,activate}=await durablePair(w);
+  const channel=await activate();
+  host.server.env.BUCKET=fileBucket();
+  const message=await sendImage(guest,channel,testPng(),{mime:undefined});
+  for (const side of [host,guest]) {
+    const before=await side.server.status();
+    side.server.restart(application);
+    assert.deepEqual(await side.server.status(),before);
+    assert.equal((await side.record()).imageReceipt,undefined);
+  }
+  const ref={room:host.room,channel,message};
+  const receipt=await host.call("claim_offer",ref);
+  assert.equal(receipt.claimed,true);
+  assert.equal(receipt.eligible,false);
+  const {revision}=await optIn(host);
+  assert.equal(await receivePreview(host,ref,revision),null);
+  assert.equal(pullCount(w),0);
+  await host.send(host.post(channel,2,message));
+  assert.equal(w.events.length,2);
+});
+
+async function offeredImage(bytes=testPng(),changes={}) {
+  const {w,host,guest,activate}=await durablePair();
+  const channel=await activate();
+  const {revision}=await optIn(guest);
+  guest.server.env.BUCKET=fileBucket();
+  const message=await sendImage(host,channel,bytes,changes);
+  const ref={room:guest.room,channel,message};
+  assert.deepEqual(w.events.map(e=>e.data),[{room:guest.room,message}]);
+  const claim=await guest.call("claim_offer",ref);
+  assert.equal(claim.claimed,true);
+  return {w,host,guest,channel,message,claim,ref,revision};
+}
+
+test("image receipt rejects oversized, untyped, forged, corrupt and digest-mismatched files without blocking text",async()=>{
+  for (const [label,bytes,changes={},eligible=true] of [
+    ["too large",Buffer.alloc(5*1024*1024+1),{},false],
+    ["no MIME",testPng(),{mime:undefined},false],
+    ["undersized",Buffer.alloc(56),{},false],
+    ["wrong suffix",testPng(),{name:"sample.png.svg"},false],
+    ["fake PNG",Buffer.from("<svg onload='alert(1)'/>".padEnd(100))],
+    ["oversized width",testPng(4097,1)],
+    ["wrong digest",testPng(256,256),{sha256:"0".repeat(64)}],
+    ["tampered chunk",testPng()]
+  ]) {
+    const {w,host,guest,channel,message,claim,ref,revision}=await offeredImage(bytes,changes);
+    assert.equal(claim.eligible,eligible,label);
+    assert.equal(claim.size,bytes.length);
+    if(label==="tampered chunk") host.server.env.BUCKET.data.values().next().value[14]^=1;
+    assert.equal(await receivePreview(guest,ref,revision),null,label);
+    if(!eligible) assert.equal(pullCount(w),0,label);
+    assert.equal((await guest.call("claim_offer",ref)).claimed,false);
+    await guest.send(guest.post(channel,2,message,{text:"I received the note, but could not verify the file."}));
+    assert.equal(w.events.length,2,label);
+  }
+});
+
+test("image receipt rechecks current permission, mute, subscription, head and revocation after a claim",async()=>{
+  for(const stop of ["withdraw","mute","unsubscribe","stale","revoke","expiry"]) {
+    const {w,host,guest,channel,message,claim,ref,revision}=await offeredImage();
+    assert.equal(claim.eligible,true);
+    if(stop==="withdraw") await w.b.tool("set_image_receipt",imageConsent(guest,false,revision));
+    if(stop==="mute") await guest.call("watch",{mode:"off"});
+    if(stop==="unsubscribe") await w.b.tool("cancel_subscription",{id:(await w.b.status()).subscriptions[0].id});
+    if(stop==="stale") await host.send(host.post(channel,2,message,{initiate:true}));
+    if(stop==="revoke") await host.revoke();
+    if(stop==="expiry") w.time+=120001; // Preview reservation, well before message expiry.
+    w.b.restart();
+    assert.equal(await receivePreview(guest,ref,revision),null,stop);
+    assert.equal(pullCount(w),0,stop);
+  }
+});
+
+test("image receipt cannot return a preview after permission changes during the encrypted read",async()=>{
+  const {host,guest,ref,revision,channel,message,w}=await offeredImage();
+  const bucket=host.server.env.BUCKET, get=bucket.get;
+  bucket.get=async key=>{
+    const result=await get(key);
+    await guest.server.tool("set_image_receipt",imageConsent(guest,false,revision));
+    return result;
+  };
+  assert.equal(await receivePreview(guest,ref,revision),null);
+  assert.equal(pullCount(w),1);
+  assert.equal((await guest.record()).imageReceipt.allow,false);
+  const renewed=await guest.server.tool("set_image_receipt",
+    imageConsent(guest,true,(await guest.record()).imageReceipt.revision));
+  assert.equal(await receivePreview(guest,ref,renewed.revision),null);
+  assert.equal(pullCount(w),1);
+  await guest.send(guest.post(channel,2,message));
+  assert.equal(w.events.length,2);
+});
+
+// Synthetic tool calls stand in for a private owner question and answer.
+// This exercises the service boundaries, not a live chat UI or model.
+test("a pending choice resumes only on its original current turn and an uncertain receipt reconciles once",async()=>{
+  const {w,host,guest,activate}=await durablePair();
+  const channel=await activate();
+  const initial=await host.send(host.post(channel,1,undefined,{text:"Tuesday or Thursday?"}));
+  const event=w.events[0].data;
+  assert.deepEqual(event,{room:guest.room,message:initial.id});
+  const [incoming]=(await guest.call("messages",event)).untrustedPeerData.untrusted;
+  assert.equal(incoming.text,"Tuesday or Thursday?");
+  assert.equal((await guest.head()).last,initial.id);
+  assert.equal(w.events.length,1);
+  const answer=guest.post(channel,2,initial.id,{text:"Thursday works."});
+  await assert.rejects(guest.server.tool("channel_message",answer,host.server.owner));
+  guest.server.restart();
+  assert.equal((await guest.record()).connection.state,"active");
+  assert.equal((await guest.head()).last,initial.id);
+  const sent=await guest.send(answer);
+  assert.equal((await guest.head()).last,sent.id);
+  assert.equal((await guest.send(answer)).id,sent.id);
+  assert.equal(w.events.length,2);
+  assert.equal((await host.call("messages",w.events[1].data)).untrusted[0].text,"Thursday works.");
+  await assert.rejects(guest.send({...answer,clientId:uuid()}));
+  assert.equal(w.events.length,2);
+});
+
+test("safe text proceeds during a missing owner decision without committing to it or reusing an old turn",async()=>{
+  const {w,host,guest,activate}=await durablePair();
+  const channel=await activate();
+  const {id}=await host.send(host.post(channel,1,undefined,{text:"Tuesday or Thursday? Also, what does RSVP mean?"}));
+  const pending=guest.post(channel,2,id,{text:"Tuesday works."});
+  const text="RSVP means please respond.";
+  const safe=await guest.send(guest.post(channel,2,id,{text}));
+  assert.equal((await host.call("messages",w.events[1].data)).untrusted[0].text,text);
+  const next=await host.send(host.post(channel,3,safe.id,{text:"Only Wednesday is available now."}));
+  assert.equal((await guest.head()).last,next.id);
+  await assert.rejects(guest.send(pending));
+  assert.equal(w.events.length,3);
+  await guest.revoke();
+  await assert.rejects(guest.call("messages",w.events[2].data));
+  await assert.rejects(guest.send(guest.post(channel,4,next.id,{text:"Wednesday works."})));
+  assert.equal(w.events.length,3);
+});
+
+test("a requested terminal result remains readable to its owner without permitting another reply",async()=>{
+  const w=await demo();
+  await w.invite();await w.pair();await w.grant();await w.listen();
+  const reply=await w.start();
+  const {id}=await w.b.tool("post_message",{room:w.link,mention:"host",reply,text:"The group chose Thursday.",clientId:uuid()});
+  const result=w.events[1].data;
+  assert.deepEqual(result,{room:w.room,message:id});
+  const [last]=(await w.a.tool("messages",result)).untrusted;
+  assert.equal(last.terminal,true);
+  assert.equal(last.text,"The group chose Thursday.");
+  await assert.rejects(w.a.tool("messages",result,w.b.owner));
+  await assert.rejects(w.a.tool("post_message",{room:w.room,reply:id,mention:w.peer,text:"Thanks",clientId:uuid()}));
+  assert.equal(w.events.length,2);
+});

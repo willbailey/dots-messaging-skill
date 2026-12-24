@@ -26,7 +26,7 @@ import {
   confirmAccess,
   retention,
 } from "./rooms.mjs";
-import {servePart,transferPart} from "./files.mjs";
+import {servePart,transferPart,fetchPiece} from "./files.mjs";
 import {channelAction,channelIncoming,channelRead} from "./channels.mjs";
 import {connectionAction,connectionIncoming} from "./connections.mjs";
 import {discardDialog,currentWatch} from "./rooms.mjs";
@@ -478,6 +478,7 @@ export function relay(ctx) {
   return {
     request,
     transfer:a=>transferPart(ctx,a,exchange),
+    imagePiece:(s,row,c,f,i)=>fetchPiece(s,row,c,f,i,exchange),
     connection:(op,a)=>connectionAction({db,clock,exchange},op,a),
     channel:(op,a)=>channelAction({db,clock,exchange},op,a),
     incoming,

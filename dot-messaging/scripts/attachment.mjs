@@ -62,13 +62,18 @@ async function withSource(path, ticket, fn) {
     // Check the entire file before disclosing even its first chunk. Keep the same
     // descriptor for the actual transfer and verify it again while uploading.
     const hash = createHash("sha256");
+    let mime;
     for (let index = 0; index < count(size); index++) {
       if (ticket) remaining(ticket);
-      hash.update(await readChunk(file, size, index));
+      const chunk=await readChunk(file, size, index);
+      if (index===0 && /\.png$/i.test(name) &&
+          chunk.subarray(0,8).equals(Buffer.from("89504e470d0a1a0a","hex"))) mime="image/png";
+      hash.update(chunk);
     }
     await unchanged(file, initial);
     const sha256 = hash.digest("hex");
-    if (!ticket) return { name, size, sha256 };
+    if (!ticket) return {name,size,sha256,...(mime?{mime}:{})};
+    if (ticket.mime) requireValid(ticket.mime===mime, "Image type mismatch.");
     requireValid(ticket.sha256 === sha256, "Source does not match ticket.");
     return await fn(file, initial);
   } finally {

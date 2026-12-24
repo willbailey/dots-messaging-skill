@@ -115,6 +115,9 @@ function prune(s, now) {
   for (const r of s.rooms)
     if (r.direct) r.messages = r.messages.filter((m) => m.at + 900000 > now);
   for (const row of [...s.rooms, ...s.links]) {
+    // Keep a monotonic claim marker, drop file metadata after its short lease.
+    const offer=row.dialog?.offer;
+    if (offer?.exp<=now) row.dialog.offer={turn:offer.turn,message:offer.message};
     if (Number.isSafeInteger(row.dialog?.binding?.exp) && row.dialog.binding.exp <= now) {
       if (row.messages) row.messages = row.messages.filter(m=>m.channel!==row.dialog.channel);
       row.dialog = {channel:row.dialog.channel,closed:true};

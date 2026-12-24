@@ -5,7 +5,7 @@ import { boundChannel } from "./channels.mjs";
 
 // A transfer capability grants one direction on one file. Never put it in
 // the channel message, signed peer request, event, transcript or public URL.
-const chunkBytes=192*1024;
+export const chunkBytes=192*1024;
 const fileRoot="dm-file-v1/";
 function fileName(name) {
   check(bounded(name,180)===name && !/[\p{Cc}\p{Bidi_Control}\\/:]/u.test(name) &&
@@ -15,14 +15,17 @@ function fileName(name) {
 export function fileMeta(a) {
   check(a && Number.isSafeInteger(a.size) && a.size>=0 &&
     typeof a.sha256==="string" && /^[0-9a-f]{64}$/.test(a.sha256),"invalid_file");
-  return {attachment:identifier(a.attachment),name:fileName(a.name),size:a.size,sha256:a.sha256};
+  // Only propagate a supported, signed MIME declaration. A filename alone
+  // cannot opt a file into receipt. Old senders remain manual.
+  return {attachment:identifier(a.attachment),name:fileName(a.name),size:a.size,sha256:a.sha256,
+    ...(a.mime==="image/png"?{mime:"image/png"}:{})};
 }
 function fileParts(f) { return Math.max(1,Math.ceil(f.size/chunkBytes)); }
 function expectedPart(f,index) {
   check(Number.isSafeInteger(index) && index>=0 && index<fileParts(f),"invalid_index");
   return Math.min(chunkBytes,f.size-index*chunkBytes);
 }
-async function rawHash(bytes) {
+export async function rawHash(bytes) {
   const digest=new Uint8Array(await crypto.subtle.digest("SHA-256",bytes));
   return Array.from(digest,x=>x.toString(16).padStart(2,"0")).join("");
 }
@@ -190,9 +193,23 @@ export async function transferPart(ctx,a,exchange) {
   check(Object.keys(a).length===allowed.length && allowed.every(k=>Object.hasOwn(a,k)),
     "invalid_transfer_request");
   if (f.upload) return uploadPart(ctx,a,f);
-  const index=a.index,length=expectedPart(f,index);
+  const index=a.index;
   const c=boundChannel(s,row,f.channel,clock());
   verifyReference(row,f,clock());
+  const {reply}=await fetchPiece(s,row,c,f,index,exchange);
+  const d=reply.data;
+  return db.change(st=>{
+    consume(st,reply,clock());
+    const current=currentTransfer(st,a,clock());
+    check(current.row.dialog.ticket===c.ticket && current.f.message===f.message,"changed",403);
+    verifyReference(current.row,f,clock());
+    return {index,data:d.data,sha256:d.sha256};
+  },clock());
+}
+// One signed protocol for both a requested original and an internal preview.
+// Neither path accepts a callback URL, storage key, or content from an event.
+export async function fetchPiece(s,row,c,f,index,exchange) {
+  const length=expectedPart(f,index);
   const reply=await exchange(s,c.binding.site,row.host?row.pub:row.members[0].pub,
     "file.read",{room:c.binding.channel,peer:c.binding.peer,channel:c.channel,ticket:c.ticket,
       message:f.message,attachment:f.attachment,sha256:f.sha256,index});
@@ -201,13 +218,7 @@ export async function transferPart(ctx,a,exchange) {
     typeof d.data==="string" && d.data.length===4*Math.ceil(length/3),"wrong_piece",403);
   const bytes=decode(d.data);
   check(bytes.length===length && await rawHash(bytes)===d.sha256,"corrupt_piece",403);
-  return db.change(st=>{
-    consume(st,reply,clock());
-    const current=currentTransfer(st,a,clock());
-    check(current.row.dialog.ticket===c.ticket && current.f.message===f.message,"changed",403);
-    verifyReference(current.row,f,clock());
-    return {index,data:d.data,sha256:d.sha256};
-  },clock());
+  return {reply,bytes};
 }
 // Sealed key expiry is independent of physical object collection.
 export async function sweepFiles(bucket,now) {

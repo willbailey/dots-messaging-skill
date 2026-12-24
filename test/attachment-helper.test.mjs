@@ -244,3 +244,21 @@ assert os.read(master, 1024).strip() == b"Invalid attachment or transfer ticket.
   if (result.error?.code === "ENOENT") return t.skip("Python unavailable for terminal fixture");
   assert.equal(result.status, 0, result.stderr);
 });
+
+test("sender inspection requires a PNG extension and signature before declaring a MIME type",async t=>{
+  const {dir,source,bytes}=await fixture(t,16);
+  const path=join(dir,"sample.PNG");
+  await writeFile(path,bytes);
+  assert.equal((await inspectFile(path)).mime,undefined);
+  const sample=Buffer.from("89504e470d0a1a0a0000000d49484452","hex");
+  await writeFile(source,sample);
+  assert.equal((await inspectFile(source)).mime,undefined);
+  await writeFile(path,sample);
+  const result=spawnSync(process.execPath,[script,"inspect",path],{encoding:"utf8"});
+  assert.equal(result.status,0);
+  assert.deepEqual(JSON.parse(result.stdout),{name:"sample.PNG",mime:"image/png",size:sample.length,sha256:sha(sample)});
+  // The helper declares a candidate. The receiving Site must parse the entire file.
+  await writeFile(path,bytes);
+  await assert.rejects(transferFile("upload",site,path,{...ticket(bytes),name:"sample.PNG",mime:"image/png"},
+    {fetch:()=>assert.fail("Must not upload a MIME mismatch")}),/type mismatch/);
+});

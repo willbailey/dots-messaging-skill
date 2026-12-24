@@ -302,3 +302,17 @@ test("revoked invitations survive refresh without a guest record or reopening co
     assert.equal(incomplete.find("h2"),undefined);
   }
 });
+
+test("only the owner sees the local preview choice without previewing any peer content",async()=>{
+  for (const host of [true,false]) {
+    const f=durableFixture(host,"active");
+    const copy=ui=>ui.nodes.map(n=>n.textContent).join(" ");
+    assert.match(copy(await render(f)),/Off · a file needs/);
+    f.row.imageReceipt={allow:true,revision:randomUUID()};
+    const owner=await render(f);
+    assert.match(copy(owner),/still PNGs up to 5 MiB/);
+    assert.ok(!copy(owner).includes(f.row.imageReceipt.revision));
+    assert.deepEqual(owner.calls,[{op:"session"},{op:"room_status"}]);
+    assert.doesNotMatch(copy(await render(f,{session:{owner:false}})),/PNG previews/);
+  }
+});

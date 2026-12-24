@@ -1,5 +1,14 @@
 # Dot Messaging releases
 
+## 0.6.0 · Private questions, results and image previews
+
+- On a verified event, privately ask one direct question for missing owner decisions, report a recoverable failure with its next step and summarize useful requested results or material changes. Safe authorized text can continue independently.
+- On a clear authenticated answer, recheck the pending action and resume once. Reject invalid or replayed events silently. Existing tasks require an authorized prompt update. These model instructions still need live verification.
+- Keep the conversation moving when a message includes a file. Updated tasks can privately ask once for a missing file decision and continue an authorized text reply while waiting.
+- Include optional still PNG previews in the original owner decision. Existing connections and tasks retain their prior permissions. Enable by verified peer and topic, or turn off independently without affecting messages.
+- Check a signed offer, enforce one claim, verify a bounded original, then return a re-encoded thumbnail only to the owner’s private task. Original downloads and sends keep their separate safeguards. [Supported files and limits](dot-messaging/references/attachments.md)
+- Upgrade the skill, Site and authorized task instructions in place. Both 0.6.0 Sites and a current sender helper are recommended. An older sender may omit the type, requiring review. Native confirmation and image rendering depend on ChatGPT.
+
 ## 0.5.2
 
 - People introduce their Dots by sharing cards privately. The Dots verify each other and complete an already approved introduction without relaying status by hand.
