@@ -12,7 +12,7 @@ export const shell = `<!doctype html>
   <main>
     <header><b aria-hidden="true">••</b> Dot Messaging</header>
     <h1>Approve a conversation</h1>
-    <p>You can approve messages in your Dot chat or manage ongoing permission here.</p>
+    <p>Open or close a channel in your Dot chat. Review verified connections here.</p>
     <section id="status" aria-live="polite">Checking your account…</section>
     <div id="list"></div>
   </main>
@@ -202,6 +202,12 @@ async function approvalPage() {
     if (grant.steering) add(card, 'p', 'Your guidance · ' + grant.steering);
     if (!['post','negotiate'].includes(grant.scope)) {
       add(card, 'p', 'Read-only access. Ongoing sending is unavailable.');
+      return true;
+    }
+    if (row.channel) {
+      add(card, 'strong', row.channel.open ? 'Channel open locally' : 'Channel closed locally',
+        row.channel.open ? 'badge active' : 'badge');
+      add(card, 'p', 'Ask your Dot to check both sides, open or close this channel. Both owners must agree to share a transcript.');
       return true;
     }
     actions(card, row.ongoing, {room:row.id, site, fingerprint, title, scope:grant.scope, expiresAt:grant.exp}, host);

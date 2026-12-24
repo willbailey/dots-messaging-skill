@@ -26,6 +26,8 @@ import {
   confirmAccess,
   retention,
 } from "./rooms.mjs";
+import {channelAction,channelIncoming,channelRead} from "./channels.mjs";
+import {discardDialog} from "./rooms.mjs";
 import { audit } from "./store.mjs";
 
 export function relay({ db, home, clock, send }) {
@@ -226,6 +228,13 @@ export function relay({ db, home, clock, send }) {
           ),
         };
       }, clock());
+    } else if (p.kind === "channel.probe") {
+      out=await change(st=>{
+        const l=st.links.find(x=>x.host===p.from && x.pub===p.pub &&
+          x.fingerprint===fingerprint && x.room===room && x.peer===d.peer);
+        check(l,"wrong_link",403);
+        return channelIncoming(st,l,p.kind,d,clock());
+      });
     } else if (p.kind === "notice") {
       out = await change((st) => {
         const l = st.links.find(
@@ -242,6 +251,7 @@ export function relay({ db, home, clock, send }) {
         );
         if (l.direct)
           check(d.at >= linkGrant(l, clock()).since, "before_approval", 403);
+        channelRead(st,l,d,clock());
         const message = identifier(d.message);
         check(
           Number.isSafeInteger(d.at) &&
@@ -256,7 +266,7 @@ export function relay({ db, home, clock, send }) {
           enqueueLocal(
             st,
             l.id,
-            { id: message, mention: d.mention || null, at: d.at, from: l.host },
+            { id: message, mention: d.mention || null, at: d.at, from: l.host,channel:d.channel },
             clock(),
             true,
           );
@@ -268,10 +278,16 @@ export function relay({ db, home, clock, send }) {
         const r = getRoom(st, room),
           m = member(r, identifier(d.peer), clock());
         check(m.site === p.from && m.pub === p.pub, "not_peer", 403);
+        if (["channel.status","channel.accept","channel.close","channel.message",
+            "channel.transcript"].includes(p.kind)) {
+          check(m.fingerprint===fingerprint,"pin_changed",403);
+          return channelIncoming(st,r,p.kind,d,clock());
+        }
         if (p.kind === "watch") {
           m.watch = watchMode(d.mode);
           m.until =
             m.watch === "off" ? 0 : Math.min(m.exp, clock() + 7 * 86400000);
+          if (!m.until) discardDialog(st,r);
           if (!m.until) st.jobs = st.jobs.filter((j) => j.peer !== m.id);
           audit(st, "watch/" + m.watch, room, m.id, clock());
           return { until: m.until, mode: m.watch };
@@ -287,6 +303,8 @@ export function relay({ db, home, clock, send }) {
           }
           return post(st, r, m.id, d, clock(),peerStart);
         }
+        if (p.kind === "check" || p.kind === "read")
+          channelRead(st,r,r.messages.find(x=>x.id===d.message),clock(),d.ticket);
         if (p.kind === "check") {
           const msg = r.messages.find((x) => x.id === identifier(d.message));
           return {
@@ -308,6 +326,7 @@ export function relay({ db, home, clock, send }) {
     const s = await snapshot(),
       l = getLink(s, id);
     const data = { room: l.room, peer: l.peer };
+    if (kind === "post") check(!l.dialog,"use_open_channel",403);
     const stopping = kind === "watch" && a.mode === "off";
     if (l.direct && !stopping) {
       const grant = linkGrant(l, clock());
@@ -333,7 +352,10 @@ export function relay({ db, home, clock, send }) {
       }
     }
     if (kind === "watch") data.mode = watchMode(a.mode);
-    if (kind === "read" || kind === "check") data.message = a.message;
+    if (kind === "read" || kind === "check") {
+      data.message = a.message;
+      if (l.dialog?.ticket) data.ticket=l.dialog.ticket;
+    }
     if (kind === "post")
       Object.assign(data, {
         text: a.text,
@@ -371,6 +393,7 @@ export function relay({ db, home, clock, send }) {
           grant?.exp ?? Infinity,
         );
         if (link.mode === "off") {
+          discardDialog(st,link);
           st.jobs = st.jobs.filter((j) => j.room !== link.id);
           st.subs = st.subs.filter((x) => x.room !== link.id);
         }
@@ -398,6 +421,7 @@ export function relay({ db, home, clock, send }) {
             "stale_or_wrong_message",
             403,
           );
+        channelRead(st,link,msg,clock());
         const context =
           msg?.from === "host" &&
           msg.negotiate === true &&
@@ -419,6 +443,7 @@ export function relay({ db, home, clock, send }) {
   }
   return {
     request,
+    channel:(op,a)=>channelAction({db,clock,exchange},op,a),
     incoming,
     remote,
     notify: async (s, m, data) =>

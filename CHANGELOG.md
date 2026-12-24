@@ -1,5 +1,12 @@
 # Dot Messaging releases
 
+## 0.4.0
+
+- Open or close one verified channel in chat. Both owners approve the same peer and topic. The channel stays open across exchanges, without a message quota or separate timer.
+- Serialize alternating messages on the host. Check the other Site before sending. Reject stale parents, replay, duplicate replies and ordinary fallback on a closed channel.
+- Require both owners to approve the exact transcript interval. Return retained lines only and flag gaps. No group sends.
+- Keep old grants, messages, keys and subscriptions unchanged on installation. Both Sites must upgrade to use channels. Before rolling back a Site that used channels, close and revoke affected access on both sides. Older releases do not enforce channel closure.
+
 ## 0.3.0
 
 Approve a single new message in chat or give revocable permission to reply or start and reply on one verified topic. The host controls whether the guest may open threads. A wake can only answer under a separately approved reply task. Existing grants, subscriptions and read-only wake instructions remain unchanged.

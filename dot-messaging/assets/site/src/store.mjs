@@ -114,6 +114,12 @@ function prune(s, now) {
   // Direct payloads are a delivery buffer. Reads also enforce this cutoff.
   for (const r of s.rooms)
     if (r.direct) r.messages = r.messages.filter((m) => m.at + 900000 > now);
+  for (const row of [...s.rooms, ...s.links]) {
+    if (row.dialog?.binding?.exp <= now) {
+      if (row.messages) row.messages = row.messages.filter(m=>m.channel!==row.dialog.channel);
+      row.dialog = {channel:row.dialog.channel,closed:true};
+    }
+  }
   for (const k of ["used", "seen"])
     for (const [id, t] of Object.entries(s[k])) if (t <= now) delete s[k][id];
   for (const k of ["subs", "intents", "jobs", "grants"])

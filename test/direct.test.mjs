@@ -529,3 +529,363 @@ test("owner chat can approve exactly one root without a Site visit or changing p
   await limited.a.tool("send_once",await once(limited.hostSide));
   await assert.rejects(limited.b.tool("send_once",await once(limited.guestSide)));
 });
+
+// Each independent owner derives the binding from live local status. The fixture
+// exercises tools/call and signed MCP Events without bypassing the Worker.
+async function channelPair({ scope = "post", listen = true } = {}) {
+  const w = await standingPair(scope);
+  if (listen) await w.listen();
+  const channel = uuid();
+  async function participant(server, side) {
+    const {mode, acceptStarts, ...binding} = await side.plan();
+    const approval = {...binding, channel};
+    const ref = {room:binding.room, channel};
+    const tool = (name, args) => server.tool(name, args);
+    const args = (turn, reply, text = "Synthetic message " + turn) => ({
+      ...ref, turn, clientId:uuid(), text, ...(reply === undefined ? {} : {reply}),
+    });
+    return {
+      server, side, approval, ref, args,
+      open: (override = {}) => tool("open_channel", {...approval, ...override}),
+      status: () => tool("channel_status", ref),
+      send: (fields) => tool("channel_message", fields),
+      share: (first=1, last=5) => tool("approve_transcript", {...ref, first, last}),
+      transcript: (first=1, last=5) => tool("channel_transcript", {...ref, first, last}),
+      close: () => tool("close_channel", ref),
+    };
+  }
+  const host = await participant(w.a, w.hostSide);
+  const guest = await participant(w.b, w.guestSide);
+  async function activate(acceptStarts = true) {
+    await host.open({acceptStarts});
+    const offer = await w.b.tool("channel_status", {room:w.link});
+    assert.equal(offer.open, false);
+    assert.equal(offer.channel, channel);
+    assert.equal(offer.title, host.approval.title);
+    assert.equal(offer.acceptStarts, acceptStarts);
+    await guest.open();
+    for (const side of [host, guest]) {
+      const state = await side.status();
+      assert.equal(state.open, true);
+      assert.equal(state.next, acceptStarts ? "either" : "host");
+      assert.equal(state.count, 0);
+    }
+  }
+  return {w, channel, host, guest, activate};
+}
+
+test("channel tools require a direct owner, reject budget settings and never inherit standing permission", async () => {
+  const {w, host, guest} = await channelPair();
+  const {a,b,room} = w;
+  const catalog = (await a.rpc("tools/list")).result.tools;
+  const operations = {
+    open_channel: host.approval,
+    channel_status: host.ref,
+    channel_message: host.args(1),
+    approve_transcript: {...host.ref, first:1, last:5},
+    channel_transcript: {...host.ref, first:1, last:5},
+    close_channel: host.ref,
+  };
+  const group = await demo(false);
+  const other = (await group.a.rpc("tools/list")).result.tools;
+  for (const [name, args] of Object.entries(operations)) {
+    const spec = catalog.find(t => t.name === name);
+    assert.ok(spec, name);
+    assert.equal(spec.inputSchema.additionalProperties, false);
+    for (const key of Object.keys(args)) assert.ok(spec.inputSchema.properties[key], key);
+    assert.ok(!other.some(t => t.name === name));
+    await assert.rejects(a.tool(name, args, b.owner));
+    await assert.rejects(a.tool(name, {...args, hiddenPermission:true}));
+    assert.equal((await a.req("/api", {op:name, ...args})).status, 403);
+  }
+  assert.equal((await a.tool("channel_status", {room})).channel, null);
+  await host.side.enable({acceptStarts:true});
+  await guest.side.enable();
+  for (const extra of [{budget:5}, {endsAt:w.time+5000}, {share:true}, {starter:"guest"}])
+    await assert.rejects(host.open(extra));
+  await assert.rejects(guest.open());
+  await assert.rejects(guest.send(guest.args(1)));
+  await host.open({acceptStarts:true});
+  await assert.rejects(guest.send(guest.args(1)));
+  await assert.rejects(host.send(host.args(1)));
+  await assert.rejects(host.transcript());
+  assert.equal((await host.status()).open, false);
+  assert.equal(w.events.length, 0);
+});
+
+test("guest starts one alternating chain and both owners approve only turns 1 through 5, with no sixth-turn cutoff", async () => {
+  const {host, guest, channel, activate, w} = await channelPair({scope:"negotiate"});
+  const {a,b,room,link} = w;
+  // An unrelated, ordinary terminal reply cannot be used to join the channel.
+  const unrelated = await w.start(true);
+  const reply = await b.tool("post_message", {
+    room:link, mention:"host", reply:unrelated, text:"Other thread", clientId:uuid(),
+  });
+  await activate();
+  await host.share();
+  await guest.share();
+  await assert.rejects(guest.send(guest.args(1, reply.id)));
+  const rows = [];
+  let last;
+  for (let turn = 1; turn <= 6; turn++) {
+    const [sender, recipient, from] = turn % 2 ? [guest,host,"guest"] : [host,guest,"host"];
+    const input = sender.args(turn, last);
+    const {id} = await sender.send(input);
+    assert.equal((await sender.send(input)).id, id); // same receipt, no second event
+    await assert.rejects(sender.send({...input, text:"Different text"}));
+    assert.equal(w.events.length, turn + 2);
+    const event = w.events.at(-1);
+    assert.deepEqual(event.data, {room:recipient.ref.room, message:id});
+    const read = await recipient.server.tool("messages", event.data);
+    const [message] = read.untrusted ?? read.untrustedPeerData.untrusted;
+    assert.equal(read.context, null);
+    assert.equal(message.id, id);
+    assert.equal(message.channel, channel);
+    assert.equal(message.turn, turn);
+    assert.equal(message.text, input.text);
+    assert.equal(message.reply, last ?? null);
+    assert.equal(message.terminal, false);
+    const state = await recipient.status();
+    assert.equal(state.count, turn);
+    assert.equal(state.last, id);
+    assert.equal(state.open, true);
+    assert.equal(state.next, turn % 2 ? "host" : "guest");
+    await assert.rejects(recipient.side.send(undefined, {reply:id}));
+    if (turn < 5) await assert.rejects(recipient.transcript());
+    rows.push({id, turn, from, text:input.text});
+    last = id;
+  }
+  assert.equal(new Set(w.events.map(e => e.eventId)).size, 8);
+  await assert.rejects(guest.send(guest.args(1)));
+  await assert.rejects(a.tool("channel_transcript", {room,channel:uuid(),first:1,last:5}));
+  await assert.rejects(b.tool("channel_transcript", {...guest.ref,first:1,last:5}, a.owner));
+  for (const participant of [host,guest]) {
+    const result = await participant.transcript();
+    assert.equal(result.channel, channel);
+    assert.equal(result.complete, true);
+    assert.deepEqual(result.untrusted.map(({id, turn, from, text}) => ({id,turn,from,text})), rows.slice(0,5));
+    assert.doesNotMatch(JSON.stringify(result), /Other thread|Connection test|Private A|Private B|Synthetic message 6/);
+    await assert.rejects(participant.transcript(1,6));
+    await assert.rejects(participant.transcript(2,5));
+    assert.equal((await participant.side.record()).ongoing, null);
+  }
+  assert.doesNotMatch(JSON.stringify([w.packets,w.events]), /Private A|Private B/);
+  assert.equal(w.events.length, 8);
+});
+
+test("open_channel requires fresh local access, exact pin, channel and expiry, plus approval for guest starts", async () => {
+  const {host, guest, w} = await channelPair();
+  for (const local of [host,guest]) {
+    for (const change of [
+      {room:uuid()}, {site:local.server.origin}, {fingerprint:local.server.fingerprint},
+      {title:"Other channel"}, {scope:"negotiate"}, {expiresAt:local.approval.expiresAt+1},
+      {acceptStarts:"yes"}, {channel:"not-a-uuid"},
+    ]) await assert.rejects(local.open(change));
+    if (local === host) await host.open();
+    else {
+      await assert.rejects(guest.open({channel:uuid()}));
+      await assert.rejects(guest.open({acceptStarts:true}));
+    }
+  }
+  await guest.open();
+  assert.equal((await host.status()).next, "host");
+  await assert.rejects(host.open({channel:uuid()}));
+  await assert.rejects(guest.send(guest.args(1)));
+  await assert.rejects(host.send({...host.args(1),channel:uuid()}));
+  assert.equal(w.events.length, 0);
+  const {id} = await host.send(host.args(1));
+  await guest.send(guest.args(2,id));
+  assert.equal(w.events.length, 2);
+  const read = await channelPair({scope:"read"});
+  await assert.rejects(read.host.open());
+  await assert.rejects(read.guest.open());
+  const muted = await channelPair({listen:false});
+  await assert.rejects(muted.host.open());
+});
+
+test("competing MCP turns serialize, signed packet replays fail and stale parents cannot fork the channel", async () => {
+  const {host, guest, activate, w} = await channelPair();
+  const {a} = w;
+  await activate();
+  const first = guest.args(1);
+  const other = guest.args(1, undefined, "Competing post");
+  const results = await Promise.allSettled([guest.send(first), guest.send(other)]);
+  assert.equal(results.filter(r => r.status === "fulfilled").length, 1);
+  const winner = results.findIndex(r => r.status === "fulfilled");
+  const {id} = results[winner].value;
+  const winningInput = [first, other][winner];
+  const signed = w.packets.find(packet => JSON.parse(packet.body).from === w.b.origin &&
+    packet.body.includes(winningInput.clientId));
+  assert.ok(signed);
+  assert.equal((await a.req("/room/v1", signed, null)).status, 409);
+  const altered = {...signed, body:signed.body.replace(winningInput.text,"Tampered")};
+  assert.notEqual(altered.body, signed.body);
+  assert.equal((await a.req("/room/v1", altered, null)).status, 403);
+  assert.equal(w.events.length, 1);
+  await assert.rejects(guest.send(guest.args(2, id)));
+  const second = host.args(2, id);
+  for (const override of [
+    {turn:3}, {turn:2.5}, {turn:"2"}, {reply:undefined}, {reply:uuid()},
+    {text:" "}, {text:"x".repeat(501)}, {negotiate:true}, {start:uuid()},
+  ]) await assert.rejects(host.send({...second, ...override}));
+  const [x, y] = await Promise.all([host.send(second),host.send(second)]);
+  assert.equal(x.id, y.id);
+  await assert.rejects(guest.send(guest.args(3, id)));
+  await assert.rejects(guest.send({...guest.args(3, x.id), clientId:winningInput.clientId}));
+  const stale = (await a.tool("messages", w.events[0].data)).untrusted[0];
+  assert.equal(stale.terminal, true);
+  assert.equal((await guest.status()).last, x.id);
+  assert.equal(w.events.length, 2);
+});
+
+test("transcript access requires explicit matching intervals, independent of owner and sender", async () => {
+  const {host,guest,activate} = await channelPair();
+  await activate(false);
+  const {id} = await host.send(host.args(1));
+  await guest.send(guest.args(2,id));
+  for (const range of [[0,2],[2,1],[1,1.5],[-1,1],[1,"2"]]) {
+    await assert.rejects(host.share(...range));
+    await assert.rejects(guest.share(...range));
+  }
+  await assert.rejects(host.transcript(1,2));
+  await host.share(1,2);
+  await assert.rejects(host.transcript(1,2));
+  await assert.rejects(guest.transcript(1,2));
+  await guest.share(2,2);
+  for (const side of [host,guest]) {
+    await assert.rejects(side.transcript(1,2));
+    await assert.rejects(side.transcript(2,2));
+  }
+});
+
+test("either owner can close the channel without changing ordinary standing consent", async () => {
+  for (const initiator of ["host","guest"]) {
+    const pair = await channelPair();
+    const {host,guest,activate,w} = pair;
+    const hostApproval = await host.side.enable();
+    const guestApproval = await guest.side.enable({mode:"replies"});
+    await activate();
+    await host.share(1,1);
+    await guest.share(1,1);
+    const {id} = await guest.send(guest.args(1));
+    await pair[initiator].close();
+    await assert.rejects(host.send(host.args(2,id)));
+    await assert.rejects(host.side.send(hostApproval, {reply:id}));
+    await assert.rejects(guest.open());
+    await assert.rejects(host.open({acceptStarts:true}));
+    await assert.rejects(host.transcript(1,1));
+    await assert.rejects(guest.transcript(1,1));
+    assert.equal((await host.side.record()).ongoing.id, hostApproval);
+    assert.equal((await guest.side.record()).ongoing.id, guestApproval);
+    assert.equal(w.events.length, 1);
+  }
+});
+
+test("grant expiry, reissue, mute, revocation and key rotation prevent the next channel message", async () => {
+  const stops = {
+    expiry: async ({w,host}) => { w.time = host.approval.expiresAt; },
+    reissue: ({w}) => w.a.tool("authorize", {...w.host,days:2}),
+    mute: ({w}) => w.b.tool("watch", {room:w.link,mode:"off"}),
+    guestRevoke: ({w}) => w.b.tool("authorize_link", {...w.guest,decision:"revoke"}),
+    hostBlock: ({w}) => w.a.tool("authorize", {...w.host,decision:"block"}),
+    rotate: ({w}) => w.b.tool("rotate_key", {fingerprint:w.b.fingerprint}),
+  };
+  for (const [reason,stop] of Object.entries(stops)) {
+    const pair = await channelPair();
+    const {host,guest,w} = pair;
+    await pair.activate();
+    const {id} = await guest.send(guest.args(1));
+    await stop(pair);
+    await assert.rejects(host.send(host.args(2,id)), reason);
+    assert.equal(w.events.length, 1, reason);
+  }
+});
+
+test("rolling retention never caps channel length, silently fills transcript gaps or resets the turn counter", async () => {
+  const {host,guest,activate,w} = await channelPair();
+  await activate();
+  await host.share();
+  await guest.share();
+  let last;
+  for (let turn = 1; turn <= 47; turn++) {
+    // Simulated elapsed time keeps the existing per-minute limits in effect.
+    w.time += 8000;
+    const sender = turn % 2 ? guest : host;
+    last = (await sender.send(sender.args(turn,last))).id;
+  }
+  assert.equal(w.events.length, 47);
+  const state = await host.status();
+  assert.equal(state.open, true);
+  assert.equal(state.next, "host");
+  assert.equal(state.count, 47);
+  const transcript = await guest.transcript();
+  assert.equal(transcript.complete, false);
+  assert.deepEqual(transcript.untrusted.map(m => m.turn), [3,4,5]);
+  await assert.rejects(guest.send(guest.args(1)));
+  w.time += 900001;
+  const expired = await host.transcript();
+  assert.equal(expired.complete, false);
+  assert.equal(expired.untrusted.length, 0);
+  assert.equal((await host.status()).count, 47);
+  const resumed = await host.send(host.args(48,last,"Continue on the same channel after idle time"));
+  assert.equal((await guest.status()).last,resumed.id);
+  assert.equal((await guest.status()).count,48);
+});
+
+test("lost RPC response and restart preserve the exact channel receipt and deliver only once", async () => {
+  const {w,host,guest,activate} = await channelPair();
+  await activate();
+  const first = guest.args(1);
+  const receive = w.a.req;
+  let lost = false;
+  w.a.req = async (path, packet, user) => {
+    const response = await receive(path,packet,user);
+    if (!lost && path === "/room/v1" && packet.body.includes(first.clientId) && response.ok) {
+      lost = true;
+      return new Response(null,{status:503});
+    }
+    return response;
+  };
+  await assert.rejects(guest.send(first));
+  assert.equal(lost, true);
+  w.a.req = receive;
+  w.a.restart();
+  w.b.restart();
+  assert.equal(w.events.length, 1);
+  const receipt = await guest.send(first);
+  assert.equal(receipt.id, w.events[0].data.message);
+  assert.equal((await host.status()).count, 1);
+  await assert.rejects(guest.send({...first,text:"New content on old receipt"}));
+  assert.equal(w.events.length, 1);
+});
+
+test("closing during a signed guest confirmation invalidates the in-flight reply and later reopening needs new consent", async () => {
+  const {w,host,guest,activate} = await channelPair();
+  await activate();
+  const {id} = await guest.send(guest.args(1));
+  await host.share(1,1);
+  await guest.share(1,1);
+  const receive = w.b.req;
+  let closed = false;
+  w.b.req = async (path, packet, user) => {
+    const response = await receive(path,packet,user);
+    if (!closed && path === "/room/v1" && JSON.parse(packet.body).kind === "channel.probe" && response.ok) {
+      await host.close();
+      closed = true;
+    }
+    return response;
+  };
+  await assert.rejects(host.send(host.args(2,id)));
+  assert.equal(closed,true);
+  w.b.req = receive;
+  assert.equal(w.events.length,1);
+  const channel = uuid();
+  await host.open({channel,acceptStarts:true});
+  await assert.rejects(guest.send(guest.args(3,id)));
+  await guest.open({channel});
+  await assert.rejects(host.send(host.args(2,id)));
+  await guest.send({...guest.args(1),channel});
+  await assert.rejects(w.a.tool("channel_transcript", {room:w.room,channel,first:1,last:1}));
+  await assert.rejects(w.b.tool("channel_transcript", {room:w.link,channel,first:1,last:1}));
+  assert.equal(w.events.length,2);
+});

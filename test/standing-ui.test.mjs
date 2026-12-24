@@ -145,3 +145,15 @@ test("owner enrollment and legacy one-time starts remain distinct from ongoing a
   }
   assert.equal(ui.calls.some(c=>c.op==="set_ongoing"),false);
 });
+
+test("channel cards show the local decision without legacy sending choices",async()=>{
+  for (const host of [false,true]) for(const open of [false,true]) {
+    const item=fixture(host,"start_and_reply");
+    (host ? item.hosted : item.link).channel={id:randomUUID(),open};
+    const ui=await render(item);
+    assert.ok(ui.nodes.some(n=>n.textContent===(open?"Channel open locally":"Channel closed locally")));
+    assert.equal(ui.find("select"),undefined);
+    assert.equal(ui.button("Allow one start by my Dot"),undefined);
+    assert.deepEqual(ui.calls,[{op:"session"},{op:"room_status"}]);
+  }
+});

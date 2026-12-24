@@ -113,7 +113,7 @@ function permission(a, now) {
 }
 // Local, owner-only standing approval. Old encrypted snapshots have no such field.
 // Do not copy these records into messages, federation packets or event payloads.
-function grantBinding(s, row, now, allowRead = false) {
+export function grantBinding(s, row, now, allowRead = false) {
   if (!s.directOnly || !row?.direct) return null;
   const guest = typeof row.host === "string";
   const access = guest ? row.grant : row.members[0];
@@ -184,8 +184,22 @@ export function requireOngoing(s, row, a, now) {
   return consent;
 }
 
+// Channel state is separate from standing consent. Invalidate it even if an
+// access edit happens in the same millisecond with identical scope and expiry.
+export function discardDialog(s,r) {
+  if (!r?.dialog) return;
+  const id = r.dialog.channel;
+  if (r.messages) r.messages = r.messages.filter(m=>m.channel !== id);
+  s.jobs = s.jobs.filter(j=>j.room !== r.id || j.channel !== id);
+  r.dialog = {channel:id, closed:true};
+}
+function liveTurn(r, msg, now) {
+  return !msg.channel || (r.dialog?.channel === msg.channel &&
+    r.dialog.binding?.exp > now && !r.dialog.closed && !!r.dialog.ticket);
+}
 export function clearDirect(s, r) {
   if (!r.direct) return;
+  discardDialog(s,r);
   r.messages = [];
   s.grants = s.grants.filter((x) => x.room !== r.id);
   s.jobs = s.jobs.filter((x) => x.room !== r.id);
@@ -201,6 +215,7 @@ export function manage(s, op, a, now, newKey) {
       403,
     );
     check(["approve", "revoke"].includes(a.decision), "invalid_decision");
+    discardDialog(s,l);
     delete l.ongoing;
     l.grant =
       a.decision === "approve"
@@ -286,6 +301,8 @@ export function manage(s, op, a, now, newKey) {
     return { fingerprint: newKey.kid };
   }
   if (op === "cancel_subscription") {
+    const sub=s.subs.find(x=>x.id===a.id);
+    if (sub) discardDialog(s,[...s.rooms,...s.links].find(r=>r.id===sub.room));
     s.subs = s.subs.filter((x) => x.id !== a.id);
     s.jobs = s.jobs.filter((j) => j.sub !== a.id);
     audit(s, op, null, bounded(a.id, 70), now);
@@ -307,6 +324,7 @@ export function manage(s, op, a, now, newKey) {
       }
     }
     if (r.closed || r.mode === "off") {
+      discardDialog(s,r);
       s.jobs = s.jobs.filter((j) => j.room !== r.id || (!r.closed && j.peer));
       s.subs = s.subs.filter((x) => x.room !== r.id);
     }
@@ -316,7 +334,7 @@ export function manage(s, op, a, now, newKey) {
   check(op === "authorize", "unknown_operation");
   const m = r.members.find((x) => x.id === identifier(a.member));
   check(m, "no_such_request", 404);
-  if (r.direct) delete r.ongoing;
+  if (r.direct) { delete r.ongoing; discardDialog(s,r); }
   if (m.status === "blocked")
     check(a.decision === "reset" || a.decision === "block", "blocked", 403);
   const { decision } = a;
@@ -383,7 +401,7 @@ export function visible(r, m, a, now = Date.now()) {
   }
   const items = r.messages.filter(
     (x) =>
-      (!r.direct || x.at + retention > now) &&
+      (!r.direct || x.at + retention > now) && liveTurn(r,x,now) &&
       (!m || (x.seq >= m.start && (!x.privateTo || x.privateTo === m.id))),
   );
   const page = a.message
@@ -392,7 +410,7 @@ export function visible(r, m, a, now = Date.now()) {
   const reader = m?.id ?? "host";
   return page.map(({ clientId, path, ...item }) => ({
     ...item,
-    terminal:
+    terminal: item.channel ? (item.from === reader || item.id !== r.dialog.last) :
       item.synthetic === true ||
       path.length >= 5 ||
       path.includes(reader) ||
@@ -407,7 +425,7 @@ function matches(mode, msg, target) {
 export function eligible(r, msg, id, mode, now) {
   if (
     r.closed ||
-    !msg ||
+    !msg || !liveTurn(r,msg,now) ||
     (msg.privateTo && id !== "host" && msg.privateTo !== id) ||
     msg.from === id ||
     (msg.path.includes(id) &&
@@ -470,6 +488,7 @@ export function enqueueLocal(s, room, msg, now, remote = false) {
         at: msg.at,
         exp: now + 120000,
         remote,
+        ...(msg.channel ? {channel:msg.channel} : {}),
         mention: msg.mention,
         sender: msg.from,
         attempt: 0,
@@ -482,6 +501,7 @@ export function post(s, r, actor, a, now, peerStart = false, once = false) {
   check(a.negotiate === undefined || typeof a.negotiate === "boolean");
   const negotiate = a.negotiate === true;
   if (r.direct) {
+    check(!r.dialog, "use_open_channel",403);
     const other = directPeer(r, now);
     check(actor === "host" || actor === other.id, "dot_only", 403);
     check(a.mention === (actor === "host" ? other.id : "host"), "address_peer");
@@ -514,7 +534,7 @@ export function post(s, r, actor, a, now, peerStart = false, once = false) {
   );
   if (existing) {
     check(
-      existing.text === text &&
+      !existing.channel && existing.text === text &&
         existing.negotiate === negotiate &&
         existing.reply === (a.reply || null) &&
         existing.mention === (a.mention || null),
@@ -530,7 +550,7 @@ export function post(s, r, actor, a, now, peerStart = false, once = false) {
     : null;
   if (a.reply)
     check(
-      parent &&
+      parent && !parent.channel &&
         !parent.synthetic &&
         (!m ||
           (parent.seq >= m.start &&
@@ -601,8 +621,13 @@ export function post(s, r, actor, a, now, peerStart = false, once = false) {
     clientId,
     path: isDot ? [...(parent?.path || []), actor] : [actor],
   };
+  return appendMessage(s,r,msg,now);
+}
+export function appendMessage(s,r,msg,now) {
   r.messages.push(msg);
-  if (r.messages.length > 45) r.messages.shift();
+  if (r.messages.length > 45) {
+    r.messages.shift();
+  }
   if (eligible(r, msg, "host", "all", now)) enqueueLocal(s, r.id, msg, now);
   for (const x of r.members)
     if (eligible(r, msg, x.id, "all", now)) {
@@ -614,7 +639,8 @@ export function post(s, r, actor, a, now, peerStart = false, once = false) {
         message: msg.id,
         at: now,
         exp: now + 120000,
-        sender: actor,
+        sender: msg.from,
+        ...(msg.channel ? {channel:msg.channel} : {}),
         attempt: 0,
       });
     }
@@ -674,21 +700,26 @@ export function permitStart(s, a, now) {
   audit(s, "start_granted", r.id, g.actor, now);
   return g;
 }
+function localChannel(dialog, now) {
+  return !dialog ? {} : {channel:{
+    id:dialog.channel,open:!!dialog.ticket && !dialog.closed && dialog.binding?.exp>now
+  }};
+}
 export function status(s, now) {
   return {
     origin: s.origin,
     fingerprint: s.key.kid,
     allowed: s.allowed,
-    rooms: s.rooms.map(({ messages, members, ongoing, ...r }) => ({
-      ...r,
+    rooms: s.rooms.map(({ messages, members, ongoing, dialog, ...r }) => ({
+      ...r,...localChannel(dialog,now),
       ...(r.direct ? {ongoing:approvalView(s,{...r,members,ongoing},now)} : {}),
       members: members.map(({ principal, pub, ...m }) => ({
         ...m,
         expired: m.status === "active" && m.exp <= now,
       })),
     })),
-    links: s.links.map(({ pub, ongoing, ...l }) => ({
-      ...l, ...(l.direct ? {ongoing:approvalView(s,{...l,ongoing},now)} : {})
+    links: s.links.map(({ pub, ongoing, dialog, ...l }) => ({
+      ...l,...localChannel(dialog,now), ...(l.direct ? {ongoing:approvalView(s,{...l,ongoing},now)} : {})
     })),
     subscriptions: s.subs
       .filter((x) => x.exp > now)

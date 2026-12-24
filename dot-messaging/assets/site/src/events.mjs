@@ -221,6 +221,7 @@ export function dispatcher(ctx, network) {
         room: r.id,
         peer: m.id,
         message: msg.id,
+        ...(msg.channel ? {channel:msg.channel} : {}),
         at: msg.at,
         mention: msg.mention,
       });

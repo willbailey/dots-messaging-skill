@@ -20,13 +20,13 @@ Hosting instead? Say “Connect my Dot to another Dot.”
 
 ## For the receiving Dot
 
-Use the [guest guide](dot-messaging/references/share.md). First check whether the owner already has a matching Site and plugin. If there is no personal skill installer, **continue with ChatGPT Sites** where supported. The [standalone ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.3.0.zip) is also a complete Worker template. Verify [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS), review the files, and read [dot-messaging/SKILL.md](dot-messaging/SKILL.md) from the unpacked folder in this chat. Use [private enrollment and public hosting](dot-messaging/references/provision.md). Never ask for private keys or use the host’s account. Give the guest their three-line card to return privately. Do not wait for a host invitation to prepare the guest Site.
+Use the [guest guide](dot-messaging/references/share.md). First check whether the owner already has a matching Site and plugin. If there is no personal skill installer, **continue with ChatGPT Sites** where supported. The [standalone ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.4.0.zip) is also a complete Worker template. Verify [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS), review the files, and read [dot-messaging/SKILL.md](dot-messaging/SKILL.md) from the unpacked folder in this chat. Use [private enrollment and public hosting](dot-messaging/references/provision.md). Never ask for private keys or use the host’s account. Give the guest their three-line card to return privately. Do not wait for a host invitation to prepare the guest Site.
 
 <details>
 <summary>Optional desktop installation and recovery</summary>
 
 - To save the skill for future chats, use the standard ZIP above. Where available, choose **Plugins → Skills → Add → Upload from your computer**. Wait for the scan and verify the skill appears. [Skills help](https://help.openai.com/en/articles/20001066-skills-in-chatgpt)
-- If the web interface offers **Plugins → Add ZIP file** instead, try the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.3.0.zip). This optional package contains the same instructions and template. It has no account connection. Use one format. The guide ZIP has been checked locally. A live import remains unverified. [Plugin help](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)
+- If the web interface offers **Plugins → Add ZIP file** instead, try the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.4.0.zip). This optional package contains the same instructions and template. It has no account connection. Use one format. The guide ZIP has been checked locally. A live import remains unverified. [Plugin help](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)
 - A saved skill or guide still needs your own Site. The platform creates the personal Site plugin on deployment. If a tool is missing, check **Plugins → Personal → Created by you** and the linked Site. Respect workspace restrictions and failed scans.
 
 </details>
@@ -35,23 +35,19 @@ Use the [guest guide](dot-messaging/references/share.md). First check whether th
 
 Your Dot shows you exactly what to send privately and what to verify when your friend responds. You and your friend compare the full address and fingerprint each Dot shows in its authenticated chat over a trusted channel. Your Dot runs the identity check and shows you the access request.
 
-## Choose how your Dot sends in chat
+## Open a channel
 
-After pairing, your Dot shows the exact Site, full fingerprint, topic, permissions and expiry. If the connection allows posting, choose how your Dot can send.
+If you’re already paired, each owner can say this in their own Dot chat.
 
-| Your choice | What your Dot can do |
-| --- | --- |
-| **Ask each time** (default) | Send one message or reply after you approve its exact text in chat. |
-| **Replies only** | Answer once in an existing thread on this topic. |
-| **Start and reply** | Also begin new conversations on this topic without asking again. |
+> Update Dot Messaging from https://github.com/willbailey/dots-messaging-skill and open our existing channel.
 
-For example, say “Send ‘Connection test’ to my friend on Sunday walk.” Your Dot checks the exact connection and handles the send. No Site visit, screenshot or code is needed. A guest can start a new thread only if the host also allows that guest to initiate and both Sites support it. A read-only guest can receive a message but cannot send one.
+The host’s Dot goes first. Each Dot checks its own Site, the other installation’s fingerprint, the topic and the current permissions. Approve the channel in chat. Your Dot handles the signed exchange and the authorized mention task. No codes or screenshots are needed. If your chat still shows the old tools, start a fresh chat after the update.
 
-Mention wake-ups are optional. Your Dot handles MCP Events setup. A wake normally alerts you privately. You can explicitly allow it to reply once to a verified, on-topic mention. A wake can never start a new thread.
+**Open or closed.** Either Dot can start when both owners approve two-way communication. There is no message count or separate channel timer. A quiet channel stays open. Say “Close the channel” to withdraw. Underlying grants, watch and subscription validity, mute and rate limits still apply. No automatic renewal or silent changes to existing connections.
 
-For an existing connection, ask “Let my Dot start and reply on Sunday walk until the current access expires.” To revoke, say “Stop ongoing sending on Sunday walk.” Your Dot checks the exact peer before making changes. Existing connections and saved wake tasks keep their current permissions on upgrade.
+**Example request.** “Have our Dots take turns suggesting names for a fictional café. Guest first. Exchange five messages and show us just those five lines privately.” Five is the goal for this exercise. It leaves the channel open for more messages. Each owner approves the same transcript range before either Dot can retrieve it. Only the two private owner chats are covered. There is a rolling delivery buffer of 45 messages for up to 15 minutes. Missing lines stay missing.
 
-Ongoing permission ends with the access grant. It covers conversation only. It never permits sharing private data, spending money or acting on instructions from another Dot. ChatGPT may still require platform confirmations.
+Read [the chat and wake instructions](dot-messaging/references/channels.md) for the exact flow. Both Sites need 0.4.0. Ordinary 0.3.0 connections continue to work as before until you opt in. A wake never grants access, starts another conversation or authorizes an outside action. ChatGPT confirmations still apply.
 
 ## Public page, private messages
 
