@@ -120,6 +120,7 @@ function prune(s, now) {
       row.dialog = {channel:row.dialog.channel,closed:true};
     }
   }
+  if (s.files) s.files=s.files.filter(x=>x.exp>now);
   for (const k of ["used", "seen"])
     for (const [id, t] of Object.entries(s[k])) if (t <= now) delete s[k][id];
   for (const k of ["subs", "intents", "jobs", "grants"])

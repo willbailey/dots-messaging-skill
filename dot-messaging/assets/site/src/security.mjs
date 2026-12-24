@@ -168,7 +168,7 @@ export async function verify(packet, here, now, expect = {}) {
     const { body, sig } = packet;
     check(
       typeof body === "string" &&
-        body.length <= 60000 &&
+        body.length <= (expect.kind==="file.read.ok" ? 268288 : 60000) &&
         typeof sig === "string" &&
         sig.length < 100,
     );

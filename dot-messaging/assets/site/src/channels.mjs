@@ -1,4 +1,5 @@
 import {check, uid, identifier, bounded, rate, consume, utf} from "./security.mjs";
+import {stagedFile,bindFile,fileMeta} from "./files.mjs";
 import {audit} from "./store.mjs";
 import {
   grantBinding, confirmAccess, getRoom, getLink, appendMessage, discardDialog, retention
@@ -15,7 +16,7 @@ function channelBinding(s, row, now) {
     "channel_muted",403);
   return b;
 }
-function boundChannel(s,row,id,now,pending=false) {
+export function boundChannel(s,row,id,now,pending=false) {
   const b = channelBinding(s,row,now), c = row.dialog;
   check(c && c.channel === identifier(id) && !c.closed && (pending || c.ticket) &&
     Object.keys(b).every(k=>c.binding?.[k] === b[k]), "channel_closed",403);
@@ -117,10 +118,12 @@ function channelPost(s,row,c,a,now,side) {
   check(Number.isSafeInteger(a.turn) && a.turn>0,"invalid_turn");
   const parent=a.turn===1 ? null : identifier(a.reply);
   check(a.turn>1 || a.reply===undefined,"unexpected_parent");
+  const attachment=a.attachment===undefined?null:
+    (side==="host"?stagedFile(s,row,c,a,now):fileMeta(a.attachment));
   const prior=row.messages.find(m=>m.clientId===clientId && m.from===actor);
   if (prior) {
     check(prior.channel===c.channel && prior.turn===a.turn && prior.text===text &&
-      prior.reply===parent,"id_conflict",409);
+      JSON.stringify(prior.attachment??null)===JSON.stringify(attachment) && prior.reply===parent,"id_conflict",409);
     return {id:prior.id,turn:prior.turn};
   }
   // A retry older than the sliding buffer still cannot advance the old turn.
@@ -129,10 +132,11 @@ function channelPost(s,row,c,a,now,side) {
   check(c.count || side==="host" || c.acceptStarts, "host_must_start",403);
   rate(s,"post:"+actor,now,12);
   const id=uid();
+  if (attachment && side==="host") bindFile(s,row,c,a,id,now);
   c.last=id; c.lastFrom=side; c.count=a.turn;
   // Both actors are present even on turn one. Older Workers will treat any
   // retained channel messages as terminal under the ordinary loop guard.
-  appendMessage(s,row,{id,seq:++row.seq,from:actor,text,at:now,mention:to,
+  appendMessage(s,row,{id,...(attachment?{attachment}:{}),seq:++row.seq,from:actor,text,at:now,mention:to,
     root:c.channel,channel:c.channel,turn:c.count,reply:parent,clientId,
     negotiate:false,privateTo:null,path:[to,actor]},now);
   return {id,turn:c.count};
@@ -216,6 +220,7 @@ export async function channelAction(ctx,op,a) {
     });
     return run((st,r,now)=>{
       consume(st,proof,now);
+      if(a.attachment!==undefined) check(proof.data.fileTransfer===true,"peer_upgrade_required",403);
       const curr=boundChannel(st,r,a.channel,now);
       check(curr.ticket===c.ticket && proof.data.channel===c.channel &&
         proof.data.confirmed===true,"changed_approval",403);
@@ -258,11 +263,16 @@ export async function channelAction(ctx,op,a) {
   if (transcript) canShare(c,a);
   // Check the host still recognizes this opening *before* sending any text.
   // Host-side transactions recheck the same head and credentials on arrival.
+  let attachment;
   if (!transcript) {
     const preflight=await remote("channel.status",{channel:c.channel});
     await verified(preflight,(st,r,now,data)=>{
       const live=boundChannel(st,r,c.channel,now);
       const info=projectChannel(data,live.binding.title);
+      if (a.attachment!==undefined) {
+        check(data.fileTransfer===true,"peer_upgrade_required",403);
+        attachment=stagedFile(st,r,live,a,now);
+      }
       check(live.ticket===c.ticket && info.open && info.channel===c.channel &&
         info.acceptStarts===live.acceptStarts,"channel_closed",403);
       check(Number.isSafeInteger(a.turn) && a.turn>=1 && (a.turn<=info.count ||
@@ -273,7 +283,7 @@ export async function channelAction(ctx,op,a) {
   }
   const response=await remote(transcript?"channel.transcript":"channel.message",{
     channel:c.channel,ticket:c.ticket,...(transcript?transcriptRange(a):{
-      text:bounded(a.text,500),turn:a.turn,reply:a.reply,clientId:identifier(a.clientId)
+      ...(attachment?{attachment}:{}),text:bounded(a.text,500),turn:a.turn,reply:a.reply,clientId:identifier(a.clientId)
     })
   });
   return verified(response,(st,r,now,data)=>{
@@ -284,6 +294,7 @@ export async function channelAction(ctx,op,a) {
       return projectTranscript(data,a);
     }
     check(data.turn===a.turn,"wrong_turn",403);
+    if (attachment) bindFile(st,r,live,a,data.id,now);
     return {id:identifier(data.id),turn:a.turn};
   });
 }

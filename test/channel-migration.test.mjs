@@ -26,7 +26,7 @@ async function releases(t) {
   const config = () => readFileSync(join(checkout, ".openai/hosting.json"), "utf8");
   const original = config();
   execFileSync(process.execPath, [installer, checkout, project, "--update"]);
-  assert.equal(config(), original);
+  assert.deepEqual(JSON.parse(config()),{...JSON.parse(original),r2:"BUCKET"});
   const upgraded = (await import(entry + "?release=upgraded")).default;
   return { old, upgraded, database };
 }

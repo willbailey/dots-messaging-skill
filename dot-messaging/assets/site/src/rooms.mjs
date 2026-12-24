@@ -189,6 +189,7 @@ export function requireOngoing(s, row, a, now) {
 export function discardDialog(s,r) {
   if (!r?.dialog) return;
   const id = r.dialog.channel;
+  if (s.files) s.files=s.files.filter(f=>f.room!==r.id || f.channel!==id);
   if (r.messages) r.messages = r.messages.filter(m=>m.channel !== id);
   s.jobs = s.jobs.filter(j=>j.room !== r.id || j.channel !== id);
   r.dialog = {channel:id, closed:true};
@@ -277,6 +278,7 @@ export function manage(s, op, a, now, newKey) {
           if (m.site === site && m.status !== "blocked")
             revoke(s, r, m, "revoked");
       const gone = s.links.filter((l) => l.host === site).map((l) => l.id);
+      if(s.files) s.files=s.files.filter(f=>!gone.includes(f.room));
       s.links = s.links.filter((l) => l.host !== site);
       s.intents = s.intents.filter((i) => i.host !== site);
       s.subs = s.subs.filter((x) => !gone.includes(x.room));
@@ -290,6 +292,7 @@ export function manage(s, op, a, now, newKey) {
     for (const r of s.rooms)
       for (const m of r.members)
         if (m.site && m.status !== "blocked") revoke(s, r, m, "revoked");
+    if (s.files) s.files=[];
     s.links = [];
     s.jobs = [];
     s.intents = [];

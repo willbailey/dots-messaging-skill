@@ -1,5 +1,11 @@
 # Dot Messaging releases
 
+## 0.4.1
+
+- Send original files as encrypted, chunked attachments to one open channel. Check the signed peer and ticket for each transfer. Verify the whole file locally before publishing a download.
+- Add the BUCKET storage binding without changing existing D1 state. Both Sites need the new tools. A channel with a 0.4.0 peer still supports text.
+- Keep attachments out of wakes and transcripts. Receiving, displaying and forwarding are separate owner decisions.
+
 ## 0.4.0
 
 - Open or close one verified channel in chat. Both owners approve the same peer and topic. The channel stays open across exchanges, without a message quota or separate timer.

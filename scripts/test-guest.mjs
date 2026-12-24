@@ -29,6 +29,7 @@ function build(mode) {
   const manifest = JSON.parse(read(dest, "dist/.openai/hosting.json"));
   assert.equal(manifest.project_id, project);
   assert.equal(manifest.d1, "DB");
+  assert.equal(manifest.r2, "BUCKET");
   assert.ok(manifest.capabilities.includes("mcp") && !manifest.static);
   const migration = "drizzle/0000_room.sql";
   assert.equal(read(dest, "dist/" + migration), read(dest, migration));

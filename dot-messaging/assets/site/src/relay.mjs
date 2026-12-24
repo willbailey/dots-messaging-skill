@@ -26,11 +26,13 @@ import {
   confirmAccess,
   retention,
 } from "./rooms.mjs";
+import {servePart,transferPart} from "./files.mjs";
 import {channelAction,channelIncoming,channelRead} from "./channels.mjs";
 import {discardDialog} from "./rooms.mjs";
 import { audit } from "./store.mjs";
 
-export function relay({ db, home, clock, send }) {
+export function relay(ctx) {
+  const {db,home,clock,send,bucket}=ctx;
   async function snapshot() {
     const { s } = await db.read();
     check(s, "not_enrolled", 403);
@@ -44,8 +46,9 @@ export function relay({ db, home, clock, send }) {
     );
     const packet = await sign(s, to, kind, data, clock());
     const resp = await send(to + "/room/v1", JSON.stringify(packet));
+    if (kind==="file.read" && resp.status===429) throw new Fault("file_rate",429);
     check(resp.ok, "peer_rejected", resp.status >= 500 ? 503 : 403);
-    const result = await verify(await parseBody(resp), home, clock(), {
+    const result = await verify(await parseBody(resp,kind==="file.read"?270336:61440), home, clock(), {
       from: to,
       pub,
       kind: kind + ".ok",
@@ -145,7 +148,14 @@ export function relay({ db, home, clock, send }) {
           403,
         );
         consume(st, p, clock());
-        rate(st, p.from, clock(), 65);
+        if (p.kind==="file.read") {
+          // Keep chunk traffic independent of chat and event quotas.
+          const minute=Math.floor(clock()/60000);
+          if (st.fileRate?.minute!==minute) st.fileRate={minute,byPeer:{}};
+          const byPeer=st.fileRate.byPeer;
+          check((byPeer[p.from]??0)<240,"file_rate",429);
+          byPeer[p.from]=(byPeer[p.from]??0)+1;
+        } else rate(st, p.from, clock(), 65);
         return fn(st);
       }, clock());
     let out;
@@ -228,6 +238,8 @@ export function relay({ db, home, clock, send }) {
           ),
         };
       }, clock());
+    } else if (p.kind === "file.read") {
+      out=await servePart(ctx,p,change);
     } else if (p.kind === "channel.probe") {
       out=await change(st=>{
         const l=st.links.find(x=>x.host===p.from && x.pub===p.pub &&
@@ -320,6 +332,8 @@ export function relay({ db, home, clock, send }) {
         };
       });
     }
+    if (p.kind==="channel.probe" || p.kind==="channel.status")
+      out.fileTransfer=!!bucket;
     return sign(s, p.from, p.kind + ".ok", out, clock(), p.id);
   }
   async function remote(id, kind, a = {}, once = false) {
@@ -443,6 +457,7 @@ export function relay({ db, home, clock, send }) {
   }
   return {
     request,
+    transfer:a=>transferPart(ctx,a,exchange),
     channel:(op,a)=>channelAction({db,clock,exchange},op,a),
     incoming,
     remote,

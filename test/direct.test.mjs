@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {createHmac,randomUUID as uuid,randomBytes} from "node:crypto";
+import {createHash,createHmac,randomUUID as uuid,randomBytes} from "node:crypto";
 import {card,parseCard,matchCard} from "../dot-messaging/scripts/pair.mjs";
 import {database} from "../dot-messaging/assets/site/scripts/local-db.mjs";
 import {application} from "../dot-messaging/assets/site/src/worker.mjs";
@@ -888,4 +888,315 @@ test("closing during a signed guest confirmation invalidates the in-flight reply
   await assert.rejects(w.a.tool("channel_transcript", {room:w.room,channel,first:1,last:1}));
   await assert.rejects(w.b.tool("channel_transcript", {room:w.link,channel,first:1,last:1}));
   assert.equal(w.events.length,2);
+});
+
+// File transfers use real Worker routes, independent encrypted D1 state, and
+// isolated in-memory object stores. No callback, data, or token leaves the test.
+function fileBucket() {
+  const data = new Map();
+  return {
+    data,
+    put: async (key, value) => data.set(key, Uint8Array.from(new Uint8Array(value))),
+    get: async key => {
+      const value=data.get(key);
+      return value ? {arrayBuffer:async()=>value.slice().buffer} : null;
+    },
+    list: async ({prefix="",limit=1000}={}) => {
+      const keys=[...data.keys()].filter(k=>k.startsWith(prefix)).sort();
+      return {objects:keys.slice(0,limit).map(key=>({key})),truncated:keys.length>limit};
+    },
+    delete: async keys => {
+      for (const key of Array.isArray(keys) ? keys : [keys]) data.delete(key);
+    }
+  };
+}
+const fileSize=196608;
+const sum256=bytes=>createHash("sha256").update(bytes).digest("hex");
+const manifest=(bytes,name="synthetic.bin")=>({name,size:bytes.length,sha256:sum256(bytes)});
+const fileBody=({attachment,token},index,data)=>({attachment,token,index,...(data===undefined?{}:{data})});
+const fileRequest=(side,body)=>side.server.req("/file/v1",body,null);
+async function successfulChunk(side,ticket,index,bytes) {
+  const r=await fileRequest(side,fileBody(ticket,index,bytes?.toString("base64")));
+  assert.equal(r.status,200,"Expected a successful file transfer");
+  const part=await r.json();
+  assert.equal(part.index,index);
+  if (bytes) assert.equal(part.sha256,sum256(bytes));
+  else assert.equal(part.sha256,sum256(Buffer.from(part.data,"base64")));
+  return part;
+}
+async function deniedChunk(side,body) {
+  const r=await fileRequest(side,body);
+  assert.ok(r.status>=400 && r.status<500,"Invalid chunk request did not fail closed: "+r.status);
+  const msg=await r.text();
+  if (body.token) assert.ok(!msg.includes(body.token));
+  assert.ok(!msg.includes('"data"'));
+}
+async function attachmentPair() {
+  const pair=await channelPair();
+  for (const side of [pair.host,pair.guest]) {
+    side.server.env.BUCKET=fileBucket();
+    side.begin=(bytes,extra={})=>side.server.tool("begin_attachment",{
+      ...side.ref,...manifest(bytes),...extra
+    });
+    side.get=message=>side.server.tool("get_attachment",{...side.ref,message});
+    side.upload=async bytes=>{
+      const ticket=await side.begin(bytes);
+      assert.equal(ticket.origin,side.server.origin);
+      assert.equal(ticket.chunkBytes,fileSize);
+      assert.ok(ticket.expiresAt>pair.w.time);
+      for(let i=0;i<Math.max(1,Math.ceil(bytes.length/fileSize));i++) {
+        await successfulChunk(side,ticket,i,bytes.subarray(i*fileSize,(i+1)*fileSize));
+      }
+      return ticket;
+    };
+  }
+  return pair;
+}
+
+test("large base64 files cross an open channel unchanged in both directions with one wake per turn", async () => {
+  const {host,guest,activate,w}=await attachmentPair();
+  await activate();
+  let last;
+  for (const [sender,receiver,turn,length] of [
+    [host,guest,1,2*1024*1024+907], [guest,host,2,2*fileSize+1]
+  ]) {
+    const bytes=randomBytes(length);
+    const upload=await sender.upload(bytes);
+    const args={...sender.args(turn,last),attachment:upload.attachment};
+    assert.equal(w.events.length,turn-1);
+    const {id}=await sender.send(args);
+    assert.equal((await sender.send(args)).id,id);
+    assert.equal(w.events.length,turn);
+    const event=w.events.at(-1);
+    assert.deepEqual(event.data,{room:receiver.ref.room,message:id});
+    const read=await receiver.server.tool("messages",event.data);
+    const [msg]=read.untrusted??read.untrustedPeerData.untrusted;
+    assert.equal(msg.id,id);
+    assert.deepEqual(msg.attachment,{...manifest(bytes),attachment:upload.attachment});
+    await assert.rejects(sender.get(id));
+    const download=await receiver.get(id);
+    assert.equal(download.origin,receiver.server.origin);
+    assert.notEqual(upload.token,download.token);
+    assert.equal(download.size,length);
+    assert.equal(download.sha256,sum256(bytes));
+    const received=[];
+    for (let i=0;i<Math.ceil(length/fileSize);i++) {
+      const part=await successfulChunk(receiver,download,i);
+      assert.ok(part.data===bytes.subarray(i*fileSize,(i+1)*fileSize).toString("base64"));
+      received.push(Buffer.from(part.data,"base64"));
+    }
+    const result=Buffer.concat(received);
+    assert.equal(result.length,length);
+    assert.ok(result.equals(bytes));
+    assert.equal(sum256(result),download.sha256);
+    await sender.share(turn,turn);
+    await receiver.share(turn,turn);
+    const transcript=await receiver.transcript(turn,turn);
+    assert.equal(transcript.complete,true);
+    assert.doesNotMatch(JSON.stringify(transcript),/attachment|synthetic\.bin|sha256|token/);
+    const serialized=JSON.stringify([w.packets,w.events,transcript,read,await w.a.status(),await w.b.status()]);
+    assert.ok(!serialized.includes(upload.token));
+    assert.ok(!serialized.includes(download.token));
+    assert.ok(!serialized.includes(bytes.subarray(0,48).toString("base64")));
+    assert.equal(w.events.length,turn);
+    last=id;
+  }
+});
+
+test("attachment capabilities require owner, matching channel and exactly one valid chunk at a time",async()=>{
+  const {host,guest,w,activate}=await attachmentPair();
+  const bytes=randomBytes(fileSize+1);
+  const args={...host.ref,...manifest(bytes)};
+  await assert.rejects(host.begin(bytes));
+  await activate();
+  const catalog=(await host.server.rpc("tools/list")).result.tools;
+  assert.ok(catalog.find(t=>t.name==="channel_message").inputSchema.properties.attachment);
+  for(const [name,input] of [
+    ["begin_attachment",args],["get_attachment",{...guest.ref,message:uuid()}]
+  ]) {
+    assert.ok(catalog.some(t=>t.name===name));
+    await assert.rejects(host.server.tool(name,input,w.b.owner));
+    assert.equal((await host.server.req("/api",{op:name,...input})).status,403);
+  }
+  for(const change of [
+    {room:uuid()},{channel:uuid()},{size:-1},{size:1.5},{sha256:"ab"},{name:"../unsafe.bin"}
+  ]) await assert.rejects(host.begin(bytes,change));
+  const ticket=await host.begin(bytes), data=bytes.subarray(0,fileSize).toString("base64");
+  const packet=fileBody(ticket,0,data);
+  const input={...host.args(1),attachment:ticket.attachment};
+  await assert.rejects(host.send(input));
+  await deniedChunk(guest,packet);
+  for(const bad of [
+    {index:1,data:bytes.subarray(fileSize).toString("base64")},
+    {index:-1},{index:0.5},{index:2},{token:uuid()},{attachment:uuid()},
+    {data:data.slice(0,-1)+"!"},{data:bytes.toString("base64")},{data:"YQ=="},{data:""}
+  ]) await deniedChunk(host,{...packet,...bad});
+  await successfulChunk(host,ticket,0,bytes.subarray(0,fileSize));
+  await successfulChunk(host,ticket,0,bytes.subarray(0,fileSize));
+  await deniedChunk(host,{...packet,data:randomBytes(fileSize).toString("base64")});
+  await assert.rejects(host.send(input));
+  await successfulChunk(host,ticket,1,bytes.subarray(fileSize));
+  await deniedChunk(host,fileBody(ticket,2,"YQ=="));
+  assert.equal(w.events.length,0);
+  await assert.rejects(guest.send({...guest.args(1),attachment:ticket.attachment}));
+  await assert.rejects(host.send({...input,attachment:uuid()}));
+  const {id}=await host.send(input);
+  await assert.rejects(host.send({...input,attachment:uuid()}));
+  await assert.rejects(guest.server.tool("get_attachment",{...guest.ref,message:id},w.a.owner));
+  await assert.rejects(guest.server.tool("get_attachment",{...guest.ref,message:id,channel:uuid()}));
+  await assert.rejects(guest.get(uuid()));
+  const download=await guest.get(id);
+  await deniedChunk(guest,fileBody({...download,token:uuid()},0));
+  await deniedChunk(guest,fileBody(download,0,data));
+  await deniedChunk(guest,fileBody(download,2));
+  await deniedChunk(host,fileBody(download,0));
+  assert.equal(w.events.length,1);
+});
+
+test("closing, reopening or revoking cuts off transfer tickets and stale message references",async()=>{
+  for(const stop of ["sender","receiver","revoke"]) {
+    const {host,guest,activate,w}=await attachmentPair();
+    await activate();
+    const bytes=randomBytes(320), upload=await guest.upload(bytes);
+    const {id}=await guest.send({...guest.args(1),attachment:upload.attachment});
+    const download=await host.get(id);
+    const pending=await host.begin(bytes);
+    await successfulChunk(host,download,0);
+    if (stop==="revoke") await w.a.tool("authorize",{...w.host,decision:"revoke"});
+    else {
+      await (stop==="sender"?guest:host).close();
+      const channel=uuid();
+      await host.open({channel,acceptStarts:true});
+      await guest.open({channel});
+    }
+    await deniedChunk(host,fileBody(download,0));
+    await deniedChunk(host,fileBody(pending,0,bytes.toString("base64")));
+    await assert.rejects(host.get(id));
+    assert.equal(w.events.length,1);
+  }
+});
+
+test("transfer capabilities expire independently of retained messages and channel lifetime",async()=>{
+  const {host,guest,w,activate}=await attachmentPair();
+  await activate();
+  const bytes=randomBytes(25);
+  const pending=await host.begin(bytes);
+  const ticket=await host.upload(bytes);
+  const {id}=await host.send({...host.args(1),attachment:ticket.attachment});
+  const read=await guest.get(id);
+  w.time+=600001;
+  await deniedChunk(guest,fileBody(read,0));
+  const renewed=await guest.get(id);
+  await successfulChunk(guest,renewed,0);
+  w.time+=300001;
+  await deniedChunk(guest,fileBody(renewed,0));
+  await assert.rejects(guest.get(id));
+  w.time+=3600001;
+  await deniedChunk(host,fileBody(pending,0,bytes.toString("base64")));
+  assert.equal((await host.status()).open,true);
+  assert.equal(w.events.length,1);
+});
+
+test("attachment helper transfers through two live Worker entry points without contacting real services",async t=>{
+  const {inspectFile,transferFile}=await import("../dot-messaging/scripts/attachment.mjs");
+  const {mkdtemp,writeFile,readFile,rm}=await import("node:fs/promises");
+  const {join}=await import("node:path");
+  const {tmpdir}=await import("node:os");
+  const tmp=await mkdtemp(join(tmpdir(),"dot-file-roundtrip-"));
+  t.after(()=>rm(tmp,{force:true,recursive:true}));
+  const {host,guest,activate,w}=await attachmentPair();
+  await activate();
+  const filename=join(tmp,"source.bin"), output=join(tmp,"received.bin");
+  const bytes=randomBytes(2*1024*1024+3);
+  await writeFile(filename,bytes);
+  const fetchFor=side=>async(url,init)=>{
+    assert.equal(String(url),side.server.origin+"/file/v1");
+    assert.equal(init.method,"POST");
+    assert.equal(init.redirect,"error");
+    return side.server.app.fetch(new Request(url,init),side.server.env);
+  };
+  const file=await inspectFile(filename);
+  const upload=await guest.server.tool("begin_attachment",{...guest.ref,...file});
+  await transferFile("upload",guest.server.origin,filename,upload,{fetch:fetchFor(guest)});
+  const {id}=await guest.send({...guest.args(1),attachment:upload.attachment});
+  const download=await host.get(id);
+  await transferFile("download",host.server.origin,output,download,{fetch:fetchFor(host)});
+  assert.ok((await readFile(output)).equals(bytes));
+  assert.equal(w.events.length,1);
+});
+
+
+test("empty file, signed read replay and a committed upload cannot be confused with another turn", async()=>{
+  const {host,guest,activate,w}=await attachmentPair();
+  await activate();
+  const none=Buffer.alloc(0), empty=await host.upload(none);
+  const first={...host.args(1),attachment:empty.attachment};
+  const {id}=await host.send(first);
+  const ticket=await guest.get(id);
+  const chunk=await successfulChunk(guest,ticket,0);
+  assert.equal(chunk.data,"");
+  assert.equal(chunk.sha256,sum256(none));
+  const signed=w.packets.find(packet=>JSON.parse(packet.body).kind==="file.read");
+  assert.ok(signed);
+  const replay=await host.server.req("/room/v1",signed,null);
+  assert.ok(!replay.ok);
+  const altered={...signed,body:signed.body.replace(empty.attachment,uuid())};
+  assert.notEqual(altered.body,signed.body);
+  assert.ok(!(await host.server.req("/room/v1",altered,null)).ok);
+  const plain=await guest.send(guest.args(2,id));
+  await assert.rejects(host.get(plain.id));
+  await assert.rejects(host.send({...host.args(3,plain.id),attachment:empty.attachment}));
+  assert.equal(w.events.length,2);
+});
+
+
+test("same keys and title on another channel never grant access to a staged or delivered attachment",async()=>{
+  const {host,guest,activate,w}=await attachmentPair();
+  await activate();
+  const staged=await host.upload(randomBytes(155));
+  const sent=await host.upload(randomBytes(231));
+  const {id}=await host.send({...host.args(1),attachment:sent.attachment});
+  const {a,b}=w;
+  const {room}=await a.tool("create_direct",{title:"Demo",site:b.origin,fingerprint:b.fingerprint});
+  const {peer,link}=await b.tool("request_direct",{room,site:a.origin,fingerprint:a.fingerprint});
+  await a.tool("authorize",{...w.host,room,member:peer});
+  await b.tool("authorize_link",{...w.guest,room:link});
+  await b.tool("watch",{room:link,mode:"mentions"});
+  await a.subscribe(room);
+  await b.subscribe(link);
+  const channel=uuid();
+  await a.tool("open_channel",{...host.approval,room,channel,acceptStarts:true});
+  await b.tool("open_channel",{...guest.approval,room:link,channel});
+  await assert.rejects(a.tool("channel_message",{
+    ...host.args(1),room,channel,attachment:staged.attachment
+  }));
+  await assert.rejects(b.tool("get_attachment",{room:link,channel,message:id}));
+  assert.equal((await a.tool("channel_status",{room,channel})).count,0);
+  assert.equal(w.events.length,1);
+});
+
+
+test("concurrent attachment retries commit one chunk and stored objects are authenticated ciphertext",async()=>{
+  const {host,guest,activate,w}=await attachmentPair();
+  await activate();
+  const bytes=randomBytes(fileSize+7), ticket=await host.begin(bytes);
+  const send=part=>fileRequest(host,fileBody(ticket,0,part.toString("base64")));
+  const first=bytes.subarray(0,fileSize);
+  const results=await Promise.all([send(first),send(first)]);
+  assert.ok(results.every(r=>r.ok));
+  await deniedChunk(host,fileBody(ticket,0,randomBytes(fileSize).toString("base64")));
+  await successfulChunk(host,ticket,1,bytes.subarray(fileSize));
+  const stored=[...host.server.env.BUCKET.data.values()];
+  assert.equal(stored.length,2);
+  const longest=stored.sort((a,b)=>b.length-a.length)[0];
+  assert.ok(!Buffer.from(longest).includes(first.subarray(0,64)));
+  const {id}=await host.send({...host.args(1),attachment:ticket.attachment});
+  const download=await guest.get(id);
+  longest[longest.length-1]^=1;
+  const corrupt=await fileRequest(guest,fileBody(download,0));
+  assert.ok(!corrupt.ok);
+  assert.ok(!(await corrupt.text()).includes('"data"'));
+  longest[longest.length-1]^=1;
+  assert.equal((await successfulChunk(guest,download,0)).sha256,sum256(first));
+  assert.equal(w.events.length,1);
 });

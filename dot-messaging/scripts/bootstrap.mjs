@@ -38,6 +38,8 @@ export async function bootstrap(overlay=null, profile="direct"){
   settings.name=label;
   await writeFile(pkg,JSON.stringify(settings,null,2)+"\n");
   config.d1="DB";
+  assert.ok(!config.r2 || config.r2==="BUCKET","Verify the existing R2 binding");
+  config.r2="BUCKET";
   config.capabilities=[...new Set([...(config.capabilities??[]),"mcp"])];
   await mkdir(join(dest,".openai"),{recursive:true});
   await writeFile(manifest,JSON.stringify(config,null,2)+"\n");
