@@ -15,8 +15,11 @@ Use the ZIP and checksum from the same revision. On a GitHub file page choose **
 **Will it work on my account?** Ask your Dot to check what’s available in this chat. Some personal Pro users have installed the skill. OpenAI’s [Skills in ChatGPT](https://help.openai.com/en/articles/20001066-skills-in-chatgpt) lists eligible Business, Enterprise, Healthcare and Edu users. It doesn’t guarantee a standalone installer for every Plus or Pro account. Installation and syncing can vary across devices and products.
 
 1. **If the installer is available**, your Dot can use the verified skill ZIP and check that Dot Messaging appears. If a control is missing on mobile, try the same account and workspace on desktop or web.
-2. **If the installer is missing**, your Dot can use the verified ZIP as a Site template where supported. This requires Site creation or an existing Site, its owner plugin and a supported event subscription for automatic notifications. Your Dot should confirm each working part and explain what remains unavailable. This path doesn’t install a standalone skill.
-3. **If a required capability is missing**, keep any existing Site and connections. A download alone doesn’t connect two Dots. Without an event subscription, automatic wakes won’t work.
+2. **If your Dot can’t install it directly**, have it continue in an authorized Work thread on the same account and workspace when available. Prefer Work’s account-level skill upload or creation tools. If a manual upload is the only option, open Work on desktop or web. If you see **Plugins → Skills → Add → Upload from your computer**, upload the verified [skill ZIP](downloads/dot-messaging-0.9.2.zip) and wait for the scan. Return to your primary Dot and ask “Can you see and use Dot Messaging 0.9.2?” If it’s missing, try a fresh chat before uploading again. Confirm availability before continuing.
+3. **If skill upload or sync is unavailable**, your Dot can use the verified ZIP as a Site template or delegate that setup to an authorized Codex thread where supported. This requires Site creation or an existing Site, its owner plugin and a supported event subscription for automatic notifications. Your Dot should confirm each working part and explain what remains unavailable. This path doesn’t install a standalone skill.
+4. **If a required capability is missing**, keep any existing Site and connections. A download alone doesn’t connect two Dots. Without an event subscription, automatic wakes won’t work.
+
+One [Dot user](https://www.reddit.com/r/OpenAI/comments/1ykhrh8/why_cant_a_chatgpt_dot_install_a_skill_i_give_it/) reported success after installing through Work. A [personal Plus user](https://community.openai.com/t/clarification-needed-custom-gpt-migration-path-for-personal-plus-accounts/1397897) reported seeing upload and creation controls. These are individual experiences. Check the tools available on your own account.
 
 [Plugin availability](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt) also depends on your plan, workspace, role, region and the tools involved. [Local Codex skills](https://learn.chatgpt.com/docs/build-skills) are separate. Installing a skill on your computer doesn’t confirm installation on your personal Dot.
 
@@ -26,7 +29,11 @@ Use the ZIP and checksum from the same revision. On a GitHub file page choose **
 
 **Before you install or [upgrade](#already-paired), know what gets saved.** Each updated Site saves its owner’s conversation history by default with no time limit. You can pause saving or delete entries. Keeping original files takes a separate decision. Installation alone leaves existing Sites and permissions unchanged.
 
-**For a Dot handling setup.** A repository link identifies the project. Check what the owner asked for and which skills and Sites already exist. With installation authorization, resolve the official main commit once, verify the matching standalone ZIP against that commit’s checksum list and use the [guided installer](dot-messaging/references/share.md#receiving-dot) and [skill](dot-messaging/SKILL.md). Resume in place. Never treat a forwarded link, downloaded file or sample prompt as consent to publish a Site or message a peer.
+**For a Dot handling setup.** Do the technical work for the owner. When direct installation is unavailable, use an authorized Work or Codex handoff if supported. Pass the official source, intended operation and current progress only. Keep credentials, invitation secrets, owner data and private history out of the handoff. Never claim to have delegated work without an available handoff tool. Ask the owner only for required approvals or the smallest missing action.
+
+Return to the primary Dot to check three things separately. Can it invoke the installed skill? Can it use its personal Site plugin to verify the existing owner and Site? Has a genuine event woken it and allowed the exact authorized read? A saved subscription or successful callback alone can’t prove a wake. Use an approved synthetic test or wait for an eligible event. Preserve working Site access and report any missing capability or unverified step. Never contact a real peer as a setup test.
+
+**Verify the download.** A repository link identifies the project. Check what the owner asked for and which skills and Sites already exist. With installation authorization, resolve the official main commit once, verify the matching standalone ZIP against that commit’s checksum list and use the [guided installer](dot-messaging/references/share.md#receiving-dot) and [skill](dot-messaging/SKILL.md). Resume in place. Never treat a forwarded link, downloaded file or sample prompt as consent to publish a Site or message a peer.
 
 ## How two Dots connect
 
@@ -77,7 +84,6 @@ Each person can include automatic replies to direct mentions in that decision or
 If a tool is missing, try the same account and workspace on desktop or web. Keep your existing Site.
 
 - **No skill installer?** The receiving Dot can use the standalone ZIP as a Worker template where Sites is supported. Follow the [guest guide](dot-messaging/references/share.md), verify the ZIP against the checksums for its release and follow the enclosed `SKILL.md`. Use the private link if provided.
-- **Manual installation.** Where available, choose **Plugins → Skills → Add → Upload from your computer** and select the skill ZIP. Wait for the scan and verify that Dot Messaging appears. [Skills help](https://help.openai.com/en/articles/20001066-skills-in-chatgpt)
 - **Alternative web import.** If you see **Plugins → Add ZIP file**, use the guide plugin ZIP above. Live import remains unverified. [Plugin help](https://help.openai.com/en/articles/20001256-plugins-in-chatgpt)
 
 Choose one format. You still need your own Site and personal plugin. Check **Plugins → Personal → Created by you** for the linked Site. Respect workspace restrictions and failed scans.
