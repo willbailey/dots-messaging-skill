@@ -10,6 +10,12 @@ import {
 function channelBinding(s, row, now) {
   const b = grantBinding(s,row,now);
   check(b, "channel_access_required",403);
+  // Authorization is independent of renewable MCP delivery leases.
+  if (b.durable) {
+    check(row.dialog?.channel===row.connection.channel && row.dialog.ticket===
+      (row.host ? row.connection.local : row.connection.other),"stale_connection",403);
+    return b;
+  }
   const watch = row.host ? row : row.members[0];
   check(row.mode !== "off" && watch.watch !== "off" && watch.until > now &&
     s.subs.some(x=>x.room === row.id && x.exp > now && x.mode !== "off"),
@@ -29,10 +35,12 @@ function channelView(s,row,now,expected) {
   boundChannel(s,row,c.channel,now,true);
   const open = !!c.ticket;
   return {channel:c.channel,title:c.binding.title,open,acceptStarts:c.acceptStarts,
-    count:c.count,last:c.last,next: !open ? null : !c.count ?
+    ...(c.binding.durable ? {lastFrom:c.lastFrom} : {}),
+    count:c.count,last:c.last,next: c.binding.durable && open ? "either" : !open ? null : !c.count ?
       (c.acceptStarts ? "either" : "host") : (c.lastFrom === "host" ? "guest" : "host")};
 }
 function approveOpen(s,row,a,now,offer) {
+  check(!row.connection,"use_durable_controls",403);
   const binding = confirmAccess(s,row,a,now);
   channelBinding(s,row,now);
   const id = identifier(a.channel);
@@ -61,6 +69,7 @@ function approveOpen(s,row,a,now,offer) {
   return row.dialog;
 }
 function channelClose(s,row,a,now) {
+  check(!row.connection,"use_durable_controls",403);
   check(row.dialog?.channel === identifier(a.channel),"wrong_channel",403);
   if (!row.dialog.closed) {
     discardDialog(s,row);
@@ -92,7 +101,7 @@ function channelTranscript(row,c,a,now) {
   return {channel:c.channel,untrusted,complete:untrusted.length===a.last-a.first+1};
 }
 // A verified remote response still contains untrusted participant data.
-function projectTranscript(d,a) {
+function projectTranscript(d,a,durable) {
   check(d.channel===a.channel && Array.isArray(d.untrusted) && d.untrusted.length<=45,
     "wrong_transcript",403);
   const ids=new Set();
@@ -100,7 +109,7 @@ function projectTranscript(d,a) {
   const untrusted=d.untrusted.map(m=>{
     check(Number.isSafeInteger(m.turn) && m.turn>prev && m.turn<=a.last &&
       ["host","guest"].includes(m.from),"wrong_turn",403);
-    check(!ids.has(m.id) && (!role || ((m.turn-prev)%2===0)===(m.from===role)),
+    check(!ids.has(m.id) && (durable || !role || ((m.turn-prev)%2===0)===(m.from===role)),
       "inconsistent_transcript",403);
     ids.add(m.id);
     role=m.from;
@@ -120,14 +129,18 @@ function channelPost(s,row,c,a,now,side) {
   check(a.turn>1 || a.reply===undefined,"unexpected_parent");
   const attachment=a.attachment===undefined?null:
     (side==="host"?stagedFile(s,row,c,a,now):fileMeta(a.attachment));
+  const initiate=a.initiate===true, negotiate=a.negotiate===true;
+  check(a.initiate===undefined || (typeof a.initiate==="boolean" && c.binding.durable),"invalid_initiation",403);
+  check(a.negotiate===undefined || (typeof a.negotiate==="boolean" && c.binding.durable &&
+    c.binding.scope==="negotiate"),"negotiation_denied",403);
   const prior=row.messages.find(m=>m.clientId===clientId && m.from===actor);
   if (prior) {
-    check(prior.channel===c.channel && prior.turn===a.turn && prior.text===text &&
+    check(prior.channel===c.channel && prior.turn===a.turn && prior.text===text && !!prior.initiate===initiate && prior.negotiate===negotiate &&
       JSON.stringify(prior.attachment??null)===JSON.stringify(attachment) && prior.reply===parent,"id_conflict",409);
     return {id:prior.id,turn:prior.turn};
   }
   // A retry older than the sliding buffer still cannot advance the old turn.
-  check(a.turn===c.count+1 && parent===c.last && c.lastFrom!==side,
+  check(a.turn===c.count+1 && parent===c.last && (initiate || c.lastFrom!==side),
     "stale_or_wrong_turn",409);
   check(c.count || side==="host" || c.acceptStarts, "host_must_start",403);
   rate(s,"post:"+actor,now,12);
@@ -138,7 +151,7 @@ function channelPost(s,row,c,a,now,side) {
   // retained channel messages as terminal under the ordinary loop guard.
   appendMessage(s,row,{id,...(attachment?{attachment}:{}),seq:++row.seq,from:actor,text,at:now,mention:to,
     root:c.channel,channel:c.channel,turn:c.count,reply:parent,clientId,
-    negotiate:false,privateTo:null,path:[to,actor]},now);
+    negotiate,...(initiate?{initiate:true}:{}),privateTo:null,path:[to,actor]},now);
   return {id,turn:c.count};
 }
 
@@ -150,6 +163,7 @@ export function channelIncoming(s,row,kind,a,now) {
   if (kind==="channel.close") return channelClose(s,row,a,now);
   const c=boundChannel(s,row,a.channel,now,kind==="channel.accept");
   if (kind==="channel.accept") {
+    check(!row.connection,"use_durable_controls",403);
     check(a.title===c.binding.title && c.acceptStarts===a.acceptStarts &&
       (!c.ticket || c.ticket===a.ticket),"offer_changed",403);
     c.ticket=identifier(a.ticket);
@@ -224,6 +238,7 @@ export async function channelAction(ctx,op,a) {
       const curr=boundChannel(st,r,a.channel,now);
       check(curr.ticket===c.ticket && proof.data.channel===c.channel &&
         proof.data.confirmed===true,"changed_approval",403);
+      if (op==="verify_peer") return {confirmed:true};
       return transcript ? channelTranscript(r,curr,a,now) :
         channelPost(st,r,curr,a,now,"host");
     });
@@ -246,7 +261,7 @@ export async function channelAction(ctx,op,a) {
       if (!data.title || (r.dialog?.closed && r.dialog.channel===channel))
         return {channel,open:false};
       if (data.open) boundChannel(st,r,channel,now);
-      return projectChannel(data,before.title);
+      return projectChannel(data,before.title,before.durable);
     });
     if (op==="channel_status") return current;
     const receipt=await remote("channel.accept",{channel:current.channel,
@@ -268,7 +283,10 @@ export async function channelAction(ctx,op,a) {
     const preflight=await remote("channel.status",{channel:c.channel});
     await verified(preflight,(st,r,now,data)=>{
       const live=boundChannel(st,r,c.channel,now);
-      const info=projectChannel(data,live.binding.title);
+      const info=projectChannel(data,live.binding.title,live.binding.durable);
+      check(a.initiate===undefined || (live.binding.durable && typeof a.initiate==="boolean"),"invalid_initiation",403);
+      check(a.negotiate===undefined || (live.binding.durable && live.binding.scope==="negotiate" &&
+        typeof a.negotiate==="boolean"),"negotiation_denied",403);
       if (a.attachment!==undefined) {
         check(data.fileTransfer===true,"peer_upgrade_required",403);
         attachment=stagedFile(st,r,live,a,now);
@@ -277,13 +295,15 @@ export async function channelAction(ctx,op,a) {
         info.acceptStarts===live.acceptStarts,"channel_closed",403);
       check(Number.isSafeInteger(a.turn) && a.turn>=1 && (a.turn<=info.count ||
         (a.turn===info.count+1 && ["either","guest"].includes(info.next) &&
+          (info.lastFrom!=="guest" || a.initiate===true) &&
           (info.count ? a.reply===info.last : a.reply===undefined))),
         "stale_or_wrong_turn",409);
     });
   }
   const response=await remote(transcript?"channel.transcript":"channel.message",{
     channel:c.channel,ticket:c.ticket,...(transcript?transcriptRange(a):{
-      ...(attachment?{attachment}:{}),text:bounded(a.text,500),turn:a.turn,reply:a.reply,clientId:identifier(a.clientId)
+      ...(attachment?{attachment}:{}),text:bounded(a.text,500),turn:a.turn,reply:a.reply,clientId:identifier(a.clientId),
+      ...(c.binding.durable?{initiate:a.initiate,negotiate:a.negotiate}:{})
     })
   });
   return verified(response,(st,r,now,data)=>{
@@ -291,17 +311,19 @@ export async function channelAction(ctx,op,a) {
     check(live.ticket===c.ticket,"approval_changed",403);
     if (transcript) {
       canShare(live,a);
-      return projectTranscript(data,a);
+      return projectTranscript(data,a,live.binding.durable);
     }
     check(data.turn===a.turn,"wrong_turn",403);
     if (attachment) bindFile(st,r,live,a,data.id,now);
     return {id:identifier(data.id),turn:a.turn};
   });
 }
-function projectChannel(d,title) {
+function projectChannel(d,title,durable=false) {
+  if (durable) check(d.next==="either" &&
+    (d.count ? ["host","guest"].includes(d.lastFrom) : d.lastFrom===null),"wrong_head",403);
   check(typeof d.open==="boolean" && d.title===title && typeof d.acceptStarts==="boolean" &&
     Number.isSafeInteger(d.count) && d.count>=0 &&
     [null,"host","guest","either"].includes(d.next),"wrong_offer",403);
   return {channel:identifier(d.channel),title,open:d.open,acceptStarts:d.acceptStarts,
-    count:d.count,last:d.count?identifier(d.last):null,next:d.next};
+    count:d.count,last:d.count?identifier(d.last):null,next:d.next,...(durable?{lastFrom:d.lastFrom}:{})};
 }

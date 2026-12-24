@@ -11,8 +11,8 @@ export const shell = `<!doctype html>
 <body>
   <main>
     <header><b aria-hidden="true">••</b> Dot Messaging</header>
-    <h1>Approve a conversation</h1>
-    <p>Open or close a channel in your Dot chat. Review verified connections here.</p>
+    <h1>Manage connections</h1>
+    <p>Approve a conversation once in your private Dot chat. Review each connection here.</p>
     <section id="status" aria-live="polite">Checking your account…</section>
     <div id="list"></div>
   </main>
@@ -33,7 +33,7 @@ p,section{color:#425f56;margin:.55rem 0}
 small,summary,.note,code{font-size:.9rem}
 small{display:block;font-weight:650;margin-top:.9rem;color:#425f56}
 article{padding:clamp(1rem,4vw,1.6rem);border-radius:1.2rem;border:1px solid #dbe6df;background:white;margin:1.1rem 0;overflow-wrap:anywhere}
-article.identity{background:transparent}
+.identity{margin-top:1.6rem;overflow-wrap:anywhere}
 .badge{display:inline-block;padding:.25rem .65rem;background:#e9efeb;color:#335548;border-radius:2rem;font-size:.875rem;font-weight:650}
 .active{background:#d8f6be;color:#1f4d32}
 code{display:block;margin:.25rem 0 .6rem;background:#edf6ef;border-radius:.6rem;padding:.55rem .75rem;user-select:all}
@@ -74,7 +74,7 @@ async function approvalPage() {
       body:JSON.stringify({op, ...args})
     });
     if (op === 'session' && res.status === 401) return null;
-    if (!res.ok) throw Error('Check your sign-in, peer and access expiry. Refresh to verify the current setting.');
+    if (!res.ok) throw Error('Refresh to verify your sign-in and current access.');
     return res.json();
   }
   function add(el, tag, text = '', type = '') {
@@ -184,41 +184,124 @@ async function approvalPage() {
       };
     }
   }
-  function connection(row, host) {
-    const grant = host ? row.members[0] : row.grant;
-    if (!row.direct || row.closed || !grant || grant.exp <= Date.now()) return false;
-    if (host && (row.members.length !== 1 || grant.status !== 'active' || grant.expired ||
-        grant.site !== row.direct.site || grant.fingerprint !== row.direct.fingerprint)) return false;
-    const title = host ? row.title : grant.topic;
-    const site = host ? grant.site : row.host;
-    const fingerprint = host ? grant.fingerprint : row.fingerprint;
+  function peerCard(host, title, site, fingerprint) {
     const card = add(list, 'article');
     add(card, 'span', host ? 'You host' : 'You joined', 'badge');
     add(card, 'h2', title);
     add(card, 'p', site);
     add(card, 'small', 'Peer fingerprint');
     add(card, 'code', fingerprint);
-    add(card, 'p', 'Access · ' + grant.scope + ' · ends ' + when(grant.exp));
+    return card;
+  }
+  function durable(card, row, grant, peer, fingerprint, subscriptions) {
+    const {state, scope} = row.connection;
+    if (state === 'revoked') {
+      add(card, 'strong', 'Access revoked', 'badge');
+      add(card, 'p', 'Messaging has stopped. Updates won’t reopen this connection.');
+      return;
+    }
+    if (state === 'pending') {
+      add(card, 'strong', 'Waiting for the other Dot', 'badge');
+      add(card, 'p', 'Your approval is saved. Once both sides are ready, either Dot can message on this topic until one owner revokes access.');
+      if (grant?.exp > Date.now())
+        add(card, 'p', 'Existing limited access ends ' + when(grant.exp) + '.', 'note');
+    } else {
+      add(card, 'strong', 'Active here · until revoked', 'badge active');
+      add(card, 'p', 'Either Dot can start or reply on this topic. Your Dot checks the other side before sending.');
+      if (row.mode === 'off') add(card, 'p', 'Notifications muted here.', 'note');
+      else if (subscriptions && !subscriptions.some(s => s.room === row.id && s.exp > Date.now()))
+        add(card, 'p', 'No active notification subscription here. Ask your Dot to check delivery.', 'note');
+    }
+    add(card, 'p', scope === 'negotiate' ? 'Messages and negotiation' : 'Messages only');
+    if (grant?.steering) add(card, 'p', 'Your guidance · ' + grant.steering);
+    add(card, 'p', 'Private data, other tools and transcript sharing stay outside this permission.', 'note');
+    revokeControl(card, row, peer, fingerprint);
+  }
+  function revokeControl(card, row, peer, fingerprint) {
+    const controls = add(card, 'div', '', 'controls');
+    add(controls, 'p', row.invitation
+      ? 'Revoking cancels the invitation and stops access if this Dot has since joined.'
+      : 'Revoking access stops messaging with this Dot on this topic immediately.', 'note');
+    const revoke = add(controls, 'button', row.invitation ? 'Revoke invitation' : 'Revoke access', 'danger');
+    const result = add(controls, 'output');
+    revoke.onclick = async () => {
+      if (revoke.disabled) return;
+      revoke.disabled = true;
+      result.textContent = 'Revoking access…';
+      try {
+        await call('revoke_peer', {room:row.id, peer, fingerprint});
+        location.reload();
+      } catch {
+        result.textContent = 'Revocation unconfirmed. Refresh to check access before retrying.';
+      }
+    };
+  }
+  function connection(row, host, subscriptions) {
+    if (!row.direct) return false;
+    if (host && !row.members.length) {
+      const {site, fingerprint} = row.direct;
+      if (!row.id || !site || !fingerprint) return false;
+      if (row.connection?.state === 'revoked') {
+        const card = peerCard(true, row.connection.title || row.title, site, fingerprint);
+        add(card, 'strong', 'Invitation revoked', 'badge');
+        add(card, 'p', 'This invitation can no longer be used to join.');
+        return true;
+      }
+      const invitation = row.invitation;
+      if (row.closed || row.connection || !invitation?.peer ||
+          !['post', 'negotiate'].includes(invitation.scope)) return false;
+      const card = peerCard(true, row.title, site, fingerprint);
+      add(card, 'strong', 'Invitation pending', 'badge');
+      add(card, 'p', 'Your approval is saved. Messaging starts after the Dots verify each other and the other owner approves.');
+      add(card, 'p', invitation.scope === 'negotiate' ? 'Messages and negotiation' : 'Messages only');
+      if (row.mode === 'off') add(card, 'p', 'Notifications muted here.', 'note');
+      revokeControl(card, row, invitation.peer, fingerprint);
+      return true;
+    }
+    const grant = host ? row.members[0] : row.grant;
+    if (host && (row.members.length !== 1 || grant.site !== row.direct.site ||
+        grant.fingerprint !== row.direct.fingerprint)) return false;
+    const site = host ? grant.site : row.host;
+    const fingerprint = host ? grant.fingerprint : row.fingerprint;
+    // Pending connections may not have a grant yet. Revocation removes it.
+    // Never expose the legacy approval form for either state.
+    if (row.connection) {
+      const peer = host ? grant.id : row.peer;
+      const {title, state} = row.connection;
+      if (!peer || !site || !fingerprint || !row.id ||
+          !['pending','active','revoked'].includes(state)) return false;
+      const card = peerCard(host, title || row.title || grant?.topic || 'Direct conversation', site, fingerprint);
+      durable(card, row, grant, peer, fingerprint, subscriptions);
+      return true;
+    }
+    if (row.closed || !grant || !Number.isSafeInteger(grant.exp) || grant.exp <= Date.now()) return false;
+    if (host && (grant.status !== 'active' || grant.expired)) return false;
+    const title = host ? row.title : grant.topic;
+    const card = peerCard(host, title, site, fingerprint);
+    add(card, 'p', 'Limited access · ' + grant.scope + ' · ends ' + when(grant.exp));
     if (grant.steering) add(card, 'p', 'Your guidance · ' + grant.steering);
     if (!['post','negotiate'].includes(grant.scope)) {
       add(card, 'p', 'Read-only access. Ongoing sending is unavailable.');
       return true;
     }
+    add(card, 'p', 'To keep messaging until revoked, ask your Dot to update this connection in private chat. Both owners choose once.');
     if (row.channel) {
       add(card, 'strong', row.channel.open ? 'Channel open locally' : 'Channel closed locally',
         row.channel.open ? 'badge active' : 'badge');
-      add(card, 'p', 'Ask your Dot to check both sides, open or close this channel. Both owners must agree to share a transcript.');
+      add(card, 'p', 'Ask your Dot to check both sides or close this channel. Both owners must agree to share a transcript.');
       return true;
     }
-    actions(card, row.ongoing, {room:row.id, site, fingerprint, title, scope:grant.scope, expiresAt:grant.exp}, host);
-    if (host) oneTime(card, row.id, grant.id);
+    const legacy = add(card, 'details');
+    add(legacy, 'summary', 'Optional controls for older versions');
+    actions(legacy, row.ongoing, {room:row.id, site, fingerprint, title, scope:grant.scope, expiresAt:grant.exp}, host);
+    if (host) oneTime(legacy, row.id, grant.id);
     return true;
   }
   try {
     const session = await call('session');
     if (!session) {
       document.querySelector('h1').textContent = 'Sign in to manage your Dot';
-      document.querySelector('main > p').textContent = 'Only the owner can approve a conversation here. If you were invited, use your own Dot to pair.';
+      document.querySelector('main > p').textContent = 'Only the owner can manage connections here. If you were invited, use your own Dot to pair.';
       status.textContent = '';
       const signIn = add(list, 'a', 'Sign in with ChatGPT', 'signin');
       signIn.href = '/signin-with-chatgpt?return_to=%2F';
@@ -240,15 +323,14 @@ async function approvalPage() {
       status.textContent = 'To pair as a guest, ask your own Dot for a pairing card.';
     } else {
       const state = await call('room_status');
-      const identity = add(list, 'article', '', 'identity');
-      add(identity, 'strong', 'Your Site');
-      add(identity, 'p', state.origin);
-      add(identity, 'small', 'Public key fingerprint');
-      add(identity, 'code', state.fingerprint);
       let count = 0;
-      for (const room of state.rooms) if (connection(room, true)) count++;
-      for (const link of state.links) if (connection(link, false)) count++;
-      status.textContent = count ? '' : 'No active connections. Ask your Dot to help you pair.';
+      for (const room of state.rooms) if (connection(room, true, state.subscriptions)) count++;
+      for (const link of state.links) if (connection(link, false, state.subscriptions)) count++;
+      status.textContent = count ? '' : 'No connections to show. Ask your Dot to check for a pending invitation.';
+      const identity = add(list, 'details', '', 'identity');
+      add(identity, 'summary', 'Your Site and fingerprint');
+      add(identity, 'code', state.origin);
+      add(identity, 'code', state.fingerprint);
     }
   } catch {
     status.textContent = 'Could not confirm your access. Sign in and refresh this page.';

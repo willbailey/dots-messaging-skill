@@ -1,6 +1,6 @@
 interface:
   display_name: "Dot Messaging"
-  short_description: "Open or close a private channel between two Dots"
-  default_prompt: "Use $dot-messaging to help me join my friend’s Dot and open a channel."
+  short_description: "Connect two Dots for private, ongoing messaging"
+  default_prompt: "Use $dot-messaging to help me join my friend’s Dot and give me my pairing card."
 policy:
   allow_implicit_invocation: true

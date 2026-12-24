@@ -157,3 +157,126 @@ test("channel cards show the local decision without legacy sending choices",asyn
     assert.deepEqual(ui.calls,[{op:"session"},{op:"room_status"}]);
   }
 });
+
+function durableFixture(host, state) {
+  const f = fixture(host, "start_and_reply");
+  const row = host ? f.hosted : f.link;
+  const peer = host ? f.member.id : (row.peer = randomUUID());
+  row.connection = {state, channel:state === "active" ? randomUUID() : null, title, scope};
+  row.mode = "mentions";
+  f.state.subscriptions = [{room:row.id, mode:"mentions", exp:expiresAt}];
+  if (state === "active") {
+    (host ? f.member : row.grant).exp = null;
+    row.channel = {id:row.connection.channel, open:true};
+  } else if (host) {
+    f.member.status = state;
+    delete f.member.exp;
+  } else row.grant = null;
+  return {...f, row, peer};
+}
+
+test("either owner sees durable status without extra permission prompts or expired dates", async () => {
+  for (const host of [true, false]) for (const state of ["pending", "active", "revoked"]) {
+    const f = durableFixture(host, state), ui = await render(f);
+    const copy = ui.nodes.map(n=>n.textContent).join(" ");
+    assert.equal(ui.find("h2").textContent, title);
+    assert.ok(ui.nodes.some(n => n.tag === "code" && n.textContent === fingerprint));
+    assert.ok(ui.nodes.some(n => n.tag === "p" && n.textContent === site));
+    assert.doesNotMatch(copy,/ends |1970|Invalid Date|one start|Approve ongoing access/i);
+    assert.equal(ui.find("select"), undefined);
+    assert.equal(ui.find("input"), undefined);
+    assert.deepEqual(ui.calls,[{op:"session"},{op:"room_status"}]);
+    if (state === "revoked") {
+      assert.match(copy,/Access revoked/);
+      assert.equal(ui.find("button"), undefined);
+      continue;
+    }
+    assert.match(copy, state === "pending" ? /Your approval is saved/ : /Active here · until revoked/);
+    const button = ui.button("Revoke access");
+    await Promise.all([button.onclick(), button.onclick()]);
+    assert.deepEqual(ui.calls.slice(2), [{op:"revoke_peer", room:f.row.id, peer:f.peer, fingerprint}]);
+    assert.equal(ui.reloads.length,1);
+  }
+});
+
+test("a pending upgrade preserves the finite grant without showing another approval", async () => {
+  const f = fixture();
+  f.hosted.connection = {state:"pending", title, scope, channel:null};
+  const ui = await render(f);
+  assert.ok(ui.nodes.some(n=>n.textContent?.includes("Existing limited access ends")));
+  assert.equal(ui.find("select"), undefined);
+  assert.equal(ui.button("Allow one start by my Dot"), undefined);
+  assert.deepEqual(ui.calls,[{op:"session"},{op:"room_status"}]);
+});
+
+test("same-title connections revoke only the displayed identity and fail closed on an uncertain result",async()=>{
+  const first = durableFixture(true, "active"), second = durableFixture(false, "active");
+  second.row.fingerprint = "c".repeat(64);
+  second.row.host = "https://other.synthetic.chatgpt.site";
+  first.state.links.push(second.row);
+  const ui = await render(first, {failure:true});
+  const buttons = ui.nodes.filter(n=>n.tag === "button");
+  assert.equal(buttons.length,2);
+  await buttons[1].onclick();
+  assert.deepEqual(ui.calls.slice(2), [{op:"revoke_peer", room:second.row.id,
+    peer:second.peer, fingerprint:second.row.fingerprint}]);
+  assert.equal(ui.reloads.length,0);
+  assert.ok(ui.nodes.some(n=>n.textContent?.includes("Revocation unconfirmed")));
+  assert.equal(buttons[1].disabled,true);
+  assert.ok(ui.nodes.some(n=>n.textContent?.includes("No active notification subscription here")));
+});
+
+test("unmatched pins, ambiguous hosts and orphaned indefinite grants expose no controls", async () => {
+  for (const change of [
+    f=>{ f.member.fingerprint = "c".repeat(64); },
+    f=>{ f.row.members.push({...f.member,id:randomUUID()}); },
+    f=>{ delete f.row.connection; delete f.row.channel; },
+    f=>{ f.row.connection.state = "unknown"; },
+  ]) {
+    const f = durableFixture(true, "active");
+    change(f);
+    const ui = await render(f);
+    assert.equal(ui.find("button"), undefined);
+    assert.equal(ui.find("select"), undefined);
+    assert.deepEqual(ui.calls,[{op:"session"},{op:"room_status"}]);
+  }
+});
+
+test("an owner can revoke a saved invitation before the guest joins with no new decision", async () => {
+  const f = fixture(), peer = randomUUID();
+  Object.assign(f.hosted,{members:[],mode:"off",invitation:{peer,scope:"negotiate"}});
+  const ui = await render(f);
+  const copy = ui.nodes.map(n=>n.textContent).join(" ");
+  assert.match(copy,/Invitation pending/);
+  assert.match(copy,/Your approval is saved/);
+  assert.match(copy,/Messages and negotiation/);
+  assert.match(copy,/Notifications muted here/);
+  assert.equal(ui.find("h2").textContent,title);
+  assert.ok(ui.nodes.some(n=>n.textContent===site));
+  assert.ok(ui.nodes.some(n=>n.textContent===fingerprint));
+  assert.equal(ui.find("select"),undefined);
+  assert.equal(ui.nodes.filter(n=>n.tag==="button").length,1);
+  assert.deepEqual(ui.calls,[{op:"session"},{op:"room_status"}]);
+  const cancel = ui.button("Revoke invitation");
+  await Promise.all([cancel.onclick(),cancel.onclick()]);
+  assert.deepEqual(ui.calls.slice(2),[{op:"revoke_peer",room:f.hosted.id,peer,fingerprint}]);
+  assert.equal(ui.reloads.length,1);
+});
+
+test("revoked invitations survive refresh without a guest record or reopening controls", async () => {
+  const f=fixture();
+  Object.assign(f.hosted,{members:[],closed:true,connection:{state:"revoked",title,channel:null}});
+  const ui=await render(f);
+  assert.ok(ui.nodes.some(n=>n.textContent==="Invitation revoked"));
+  assert.equal(ui.find("button"),undefined);
+  assert.equal(ui.find("select"),undefined);
+  assert.deepEqual(ui.calls,[{op:"session"},{op:"room_status"}]);
+  delete f.hosted.connection;
+  f.hosted.closed=false;
+  for(const invitation of [undefined,{scope:"post"},{peer:randomUUID(),scope:"read"}]) {
+    f.hosted.invitation=invitation;
+    const incomplete=await render(f);
+    assert.equal(incomplete.find("button"),undefined);
+    assert.equal(incomplete.find("h2"),undefined);
+  }
+});

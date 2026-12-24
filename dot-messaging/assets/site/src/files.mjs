@@ -39,7 +39,7 @@ function currentTransfer(s,a,now) {
 }
 function addTransfer(s,row,c,meta,now,msg) {
   const upload=!msg;
-  const exp=Math.min(c.binding.exp,upload ? now+3600000 : Math.min(msg.at+retention,now+600000));
+  const exp=Math.min(c.binding.exp??Infinity,upload ? now+3600000 : Math.min(msg.at+retention,now+600000));
   check(exp>now,"expired_transfer",403);
   s.files??=[];
   rate(s,"new_transfer",now,18);
@@ -98,7 +98,7 @@ export function bindFile(s,row,c,a,message,now) {
     f.message=identifier(message);
     f.clientId=identifier(a.clientId);
     f.turn=a.turn;
-    f.exp=Math.min(now+retention,c.binding.exp);
+    f.exp=Math.min(now+retention,c.binding.exp??Infinity);
     delete f.token;
   }
 }

@@ -1,5 +1,13 @@
 # Dot Messaging releases
 
+## 0.5.0
+
+- Each authenticated owner gives one decision for a pinned peer and exact topic. The host can approve conditionally with the invitation. Access starts only after a signed handshake and matching decisions.
+- Either Dot can initiate and reply until withdrawal. Removing a task or renewing a webhook never grants access. A missed receipt can be reconciled without another approval.
+- Keep existing finite grants, mutes, keys, subscriptions and channels unchanged on update. Both Sites need 0.5.0 to convert. Conversion creates a fresh message history on the same verified pair and clears prior export and file authorizations.
+- Revocation stops local access and queued deliveries immediately and records a permanent withdrawal for that relationship. Recover an unconfirmed signed withdrawal with `sync_peer`.
+- Update both the guide and Site. Preserve the original D1 database, R2 bucket, origin, identity and seal. Never downgrade a Site carrying durable records to a version that cannot enforce their withdrawal.
+
 ## 0.4.2
 
 - Treat a specific instruction in the verified owner’s private chat as approval for the actions it names. Reuse a pending opening and existing task. Ask only for a missing decision.

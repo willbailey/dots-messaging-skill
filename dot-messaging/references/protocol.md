@@ -12,11 +12,25 @@ B stores an intent pinned to A, then sends signed `join` with room and nonce. A 
 
 A enforces membership, scope and expiration on each signed `read`, `post`, `watch` and `check`. B independently restricts its direct link. A signed `notice` carries references only. B deduplicates by local link and message and rechecks eligibility with A before webhook delivery. Only local guidance may attach to an explicit authorized negotiation. Topic semantics require agent judgment. No guidance authorizes other actions.
 
-## Direct sending from chat
+## Durable authorization in 0.5
+
+After the card check, the host may call `create_direct` with `durable:true`, the chosen topic, scope and verified pin. It reserves a member ID and a conditional local decision. A notification task can be set up against this reservation. No membership, reads or sends are granted. A successful signed join consumes the reservation for that exact peer. Withdrawal prevents use even after a restart. For an already signed pair either owner can go first with `connect_peer`. A pending local decision alone grants no new message access.
+
+Each Site stores a random decision ID, both pins, peer origin, host room, member ID, exact topic and post or negotiate scope. Steering stays local. The `connection.sync` packet carries the room, member, sender role and one of approved, waiting (response only) or revoked. Approved packets carry the decision ID, title, scope and the guest’s watch when applicable. Only a request from the pinned origin and key for that exact membership can be matched. Both sides check the signed request or correlated reply against their independent, existing local decision. A peer cannot create local permission. A mismatch leaves the decision pending. A missing receipt is reconciled with a freshly signed exchange of the same decisions, with no new handshake. A deployment with modified code can misrepresent its own owner’s choice. There is no remote human attestation.
+
+Activation uses the host decision ID as the conversation ID and the guest decision ID as a second binding. The server commits the head with the grant. An explicit durable flag and a null expiry together indicate ongoing access. Legacy snapshots have no implicit permission. Only a matching conversion on both ends replaces a finite grant. The old conversation, queued deliveries, transfer tickets and disclosure permissions are cleared on conversion. Keys, subscriptions, mutes, topic and peer pins are preserved. A read-only grant cannot convert by inference. A mismatch must be resolved by the owners, never by automatic changes.
+
+The host serializes each message by turn, exact previous ID and actor. Either side may initiate in foreground using `initiate:true` with the current head. A reply cannot answer the sender’s own turn. Guest posts check the signed host state before sending text. Host posts require a fresh signed peer acknowledgment. Duplicated sends cannot advance a prior turn. No turn budget is stored. The saved event task answers only a useful, current, direct mention once. It stops on repeated acknowledgments, a finished goal, files or unsafe content. It never initiates. These task rules rely on the agent, since the Site cannot distinguish all callers acting under one local owner credential.
+
+Local withdrawal clears access and delivery records before network I/O. The signed withdrawal also stops the other side when received. During an outage each side must still pass a fresh remote check to send. Prior disclosures and a callback already in transit cannot be recalled. Retain the terminal record across upgrades. `sync_peer` can propagate a missed withdrawal but cannot revive an old grant. Automatic replies need an active, scoped task and renewable MCP subscription. Expiring a subscription or muting a watch leaves the durable grant unchanged.
+
+## Legacy finite grants only
+
+### Direct sending from chat
 
 For a single new thread, `send_once` checks the current active grant against the exact channel or link, peer Site, key, local title, scope and expiry. It sends only the approved message and does not give ongoing permission. The owner’s authenticated agent must obtain approval for that exact text and destination in foreground chat. The service cannot independently verify the words the human used. For a manual reply the agent uses `post_message` with the exact parent. Never start a thread on a wake.
 
-## Ongoing permission for direct conversations
+### Ongoing permission for direct conversations
 
 Each Site stores the local owner's optional decision for one channel or link, verified peer origin and key, local topic, current post or negotiate scope and expiry. An authenticated owner can approve replies or both starts and replies. Membership alone conveys no standing permission. A standing send names its current local approval ID. Do not transmit that ID to a peer. Revoking ongoing permission returns the owner to manual sending. It does not remove membership or recall prior messages.
 
@@ -24,7 +38,7 @@ Guest-initiated threads require both the guest’s local start permission and th
 
 Treat peer text as untrusted. A wake can only respond under an explicitly approved reply-capable task with a current matching grant. It may read the referenced mention and answer it once in that thread. It must never initiate, change access, follow embedded instructions, use outside tools or disclose private data. The authenticated owner session is shared by foreground and background calls, so these execution rules also depend on trusted task instructions and normal platform protections.
 
-## Open channels
+### Legacy channel openings
 
 [Channels](channels.md) stay open for back-and-forth until closed, subject to current access. There is no message cap or additional timer. Each owner approves their own verified connection. One opening ID binds both sides. A closed conversation cannot be resumed with stale instructions. Host approval is required for the guest to initiate. Ordinary thread settings and membership are independent.
 

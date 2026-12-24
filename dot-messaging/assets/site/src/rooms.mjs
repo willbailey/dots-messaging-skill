@@ -8,6 +8,16 @@ import {
   keys,
   Fault,
 } from "./security.mjs";
+import {connectionView,withdraw,decide} from "./connections.mjs";
+
+// Null has no special meaning on legacy state. Only explicit, locally
+// activated grants use it. Packets, jobs and subscriptions always expire.
+export function currentAccess(a,now) {
+  return a?.durable===true ? a.exp===null : Number.isSafeInteger(a?.exp) && a.exp>now;
+}
+export function currentWatch(row,now) {
+  return row.connection?.state==="active" ? row.until===null : row.until>now;
+}
 import { audit } from "./store.mjs";
 
 export function getRoom(s, id, open = true) {
@@ -22,11 +32,11 @@ export function getLink(s, id) {
 }
 export function member(r, id, now) {
   const m = r.members.find((x) => x.id === id);
-  check(m && m.status === "active" && m.exp > now, "membership_required", 403);
+  check(m && m.status === "active" && currentAccess(m,now), "membership_required", 403);
   return m;
 }
 export function join(s, r, details, now) {
-  check(!r.locked, "requests_closed", 403);
+  check(!r.locked && r.connection?.state!=="revoked", "requests_closed", 403);
   if (r.direct)
     check(
       details.kind === "dot" &&
@@ -46,7 +56,7 @@ export function join(s, r, details, now) {
     return existing.id;
   }
   check(r.members.length < 40, "member_limit", 409);
-  const id = uid();
+  const id = r.invitation?.peer ?? uid();
   r.members.push({
     ...details,
     id,
@@ -57,6 +67,14 @@ export function join(s, r, details, now) {
     exp: 0,
   });
   audit(s, "requested", r.id, id, now);
+  // We reach this branch only after the reciprocal signed join succeeds.
+  if (r.invitation) {
+    const offer=r.invitation;
+    check(offer.key===s.key.kid && offer.site===details.site &&
+      offer.fingerprint===details.fingerprint && offer.title===r.title,"invitation_changed",403);
+    delete r.invitation;
+    decide(s,r,offer,now);
+  }
   return id;
 }
 export function watchMode(mode) {
@@ -69,7 +87,7 @@ export function guidance(s, r, msg, now) {
     !msg.negotiate ||
     !m ||
     m.status !== "active" ||
-    m.exp <= now ||
+    !currentAccess(m,now) ||
     m.scope !== "negotiate" ||
     !m.steering
   )
@@ -96,7 +114,7 @@ export function directPeer(r, now) {
   return m;
 }
 export function linkGrant(link, now) {
-  check(link.direct && link.grant?.exp > now, "local_approval_required", 403);
+  check(link.direct && currentAccess(link.grant,now), "local_approval_required", 403);
   return link.grant;
 }
 function permission(a, now) {
@@ -117,7 +135,14 @@ export function grantBinding(s, row, now, allowRead = false) {
   if (!s.directOnly || !row?.direct) return null;
   const guest = typeof row.host === "string";
   const access = guest ? row.grant : row.members[0];
-  if (!access || !Number.isSafeInteger(access.exp) || access.exp <= now) return null;
+  if (!currentAccess(access,now)) return null;
+  if (access.durable===true) {
+    const c=row.connection;
+    if (c?.state!=="active" || c.key!==s.key.kid || c.peer!==(guest?row.peer:access.id) ||
+        c.site!==(guest?row.host:access.site) || c.fingerprint!==(guest?row.fingerprint:access.fingerprint) ||
+        c.title!==(guest?access.topic:row.title) || c.scope!==access.scope ||
+        c.room!==(guest?row.room:row.id)) return null;
+  }
   if (!["post","negotiate"].includes(access.scope) &&
       !(allowRead && !guest && access.scope === "read")) return null;
   if (!guest && (row.closed || row.members.length !== 1 ||
@@ -129,7 +154,7 @@ export function grantBinding(s, row, now, allowRead = false) {
     room:row.id, channel:guest ? row.room : row.id,
     peer:guest ? row.peer : access.id, localKey:s.key.kid,
     site, fingerprint:guest ? row.fingerprint : access.fingerprint,
-    title:guest ? access.topic : row.title, scope:access.scope, exp:access.exp
+    title:guest ? access.topic : row.title, scope:access.scope, exp:access.exp,...(access.durable?{durable:true}:{})
   };
 }
 function activeOngoing(s, row, now) {
@@ -156,7 +181,7 @@ export function setOngoing(s, a, now) {
   check(s.directOnly, "direct_only", 403);
   const id = identifier(a.room);
   const row = s.rooms.find(r => r.id === id) || s.links.find(l => l.id === id);
-  check(row?.direct, "unknown_direct", 403);
+  check(row?.direct && !row.connection, "unknown_direct", 403);
   if (a.mode === "off") {
     delete row.ongoing;
     audit(s,"ongoing/off",id,null,now);
@@ -196,7 +221,7 @@ export function discardDialog(s,r) {
 }
 function liveTurn(r, msg, now) {
   return !msg.channel || (r.dialog?.channel === msg.channel &&
-    r.dialog.binding?.exp > now && !r.dialog.closed && !!r.dialog.ticket);
+    currentAccess(r.dialog.binding,now) && !r.dialog.closed && !!r.dialog.ticket);
 }
 export function clearDirect(s, r) {
   if (!r.direct) return;
@@ -216,6 +241,12 @@ export function manage(s, op, a, now, newKey) {
       403,
     );
     check(["approve", "revoke"].includes(a.decision), "invalid_decision");
+    if (l.connection) {
+      check(a.decision==="revoke","use_durable_controls",403);
+      withdraw(s,l,now); return result;
+    }
+    if (a.decision==="revoke") l.revoked=true;
+    else delete l.revoked;
     discardDialog(s,l);
     delete l.ongoing;
     l.grant =
@@ -234,7 +265,7 @@ export function manage(s, op, a, now, newKey) {
     return result;
   }
   if (op === "create_room" || op === "create_direct") {
-    check(s.rooms.length < 6, "room_limit", 409);
+
     const r = {
       id: uid(),
       title: bounded(a.title, 60),
@@ -258,10 +289,29 @@ export function manage(s, op, a, now, newKey) {
         "confirm_fingerprint",
       );
       r.direct = { site, fingerprint: a.fingerprint };
+      if (a.durable===true) {
+        check(s.directOnly && ["post","negotiate"].includes(a.scope) && r.title===a.title &&
+          (a.muted===undefined || typeof a.muted==="boolean"),"invalid_invitation");
+        const steering=a.steering===undefined?undefined:bounded(a.steering,500);
+        check(!steering || a.scope==="negotiate","scope_required");
+        const same=s.rooms.find(x=>x.direct?.site===site && x.title===r.title);
+        if (same) {
+          const old=same.invitation;
+          check(!same.closed && !same.locked && old?.fingerprint===a.fingerprint &&
+            old.key===s.key.kid && old.scope===a.scope && old.steering===steering &&
+            old.muted===(a.muted===true),"existing_relationship",409);
+          return {room:same.id,peer:old.peer};
+        }
+        r.invitation={...r.direct,title:r.title,key:s.key.kid,peer:uid(),scope:a.scope,
+          steering,muted:a.muted===true};
+        if (a.muted) r.mode="off";
+      } else check(a.durable===undefined && a.scope===undefined && a.muted===undefined &&
+        a.steering===undefined,"explicit_decision_required");
     }
+    check(s.rooms.length < 6, "room_limit", 409);
     s.rooms.push(r);
     audit(s, op, r.id, null, now);
-    return { room: r.id };
+    return r.invitation?{room:r.id,peer:r.invitation.peer}:{ room: r.id };
   }
   if (op === "allow_site") {
     const site = origin(a.site);
@@ -272,6 +322,7 @@ export function manage(s, op, a, now, newKey) {
         s.allowed.push(site);
       }
     } else {
+      for (const r of s.rooms) if (r.invitation?.site===site) withdraw(s,r,now);
       s.allowed = s.allowed.filter((x) => x !== site);
       for (const r of s.rooms)
         for (const m of r.members)
@@ -289,6 +340,7 @@ export function manage(s, op, a, now, newKey) {
   }
   if (op === "rotate_key") {
     check(a.fingerprint === s.key.kid && newKey, "confirm_fingerprint");
+    for (const r of s.rooms) if (r.invitation) withdraw(s,r,now);
     for (const r of s.rooms)
       for (const m of r.members)
         if (m.site && m.status !== "blocked") revoke(s, r, m, "revoked");
@@ -305,7 +357,8 @@ export function manage(s, op, a, now, newKey) {
   }
   if (op === "cancel_subscription") {
     const sub=s.subs.find(x=>x.id===a.id);
-    if (sub) discardDialog(s,[...s.rooms,...s.links].find(r=>r.id===sub.room));
+    const row=sub && [...s.rooms,...s.links].find(r=>r.id===sub.room);
+    if (row && !row.connection) discardDialog(s,row);
     s.subs = s.subs.filter((x) => x.id !== a.id);
     s.jobs = s.jobs.filter((j) => j.sub !== a.id);
     audit(s, op, null, bounded(a.id, 70), now);
@@ -314,6 +367,7 @@ export function manage(s, op, a, now, newKey) {
   const r = getRoom(s, a.room, false);
   if (op === "settings") {
     check(typeof a.closed === "boolean" && typeof a.locked === "boolean");
+    if (a.closed && (r.connection || r.invitation)) withdraw(s,r,now);
     r.closed = a.closed;
     r.locked = a.locked;
     r.mode = watchMode(a.mode);
@@ -327,7 +381,7 @@ export function manage(s, op, a, now, newKey) {
       }
     }
     if (r.closed || r.mode === "off") {
-      discardDialog(s,r);
+      if (!r.connection) discardDialog(s,r);
       s.jobs = s.jobs.filter((j) => j.room !== r.id || (!r.closed && j.peer));
       s.subs = s.subs.filter((x) => x.room !== r.id);
     }
@@ -337,6 +391,10 @@ export function manage(s, op, a, now, newKey) {
   check(op === "authorize", "unknown_operation");
   const m = r.members.find((x) => x.id === identifier(a.member));
   check(m, "no_such_request", 404);
+  if (r.connection) {
+    check(["deny","revoke","block"].includes(a.decision),"use_durable_controls",403);
+    withdraw(s,r,now);
+  }
   if (r.direct) { delete r.ongoing; discardDialog(s,r); }
   if (m.status === "blocked")
     check(a.decision === "reset" || a.decision === "block", "blocked", 403);
@@ -359,9 +417,9 @@ export function manage(s, op, a, now, newKey) {
       "confirm_fingerprint",
     );
     const { steering } = permission(a, now);
-    if (r.direct && (m.exp <= now || m.scope !== a.scope)) clearDirect(s, r);
+    if (r.direct && (!currentAccess(m,now) || m.scope !== a.scope)) clearDirect(s, r);
     if (a.scope === "read") s.grants = s.grants.filter((g) => g.actor !== m.id);
-    if (m.status !== "active" || m.exp <= now) {
+    if (m.status !== "active" || !currentAccess(m,now)) {
       m.start = r.seq + 1;
       m.watch = "off";
       m.until = 0;
@@ -384,6 +442,7 @@ export function manage(s, op, a, now, newKey) {
   return result;
 }
 function revoke(s, r, m, status) {
+  if (r.connection) r.connection={...r.connection,state:"revoked",channel:null,steering:""};
   if (r.direct) delete r.ongoing;
   clearDirect(s, r);
   Object.assign(m, {
@@ -445,7 +504,7 @@ export function eligible(r, msg, id, mode, now) {
       (x) =>
         x.id === msg.privateTo &&
         x.status === "active" &&
-        x.exp > now &&
+        currentAccess(x,now) &&
         x.scope === "negotiate",
     )
   )
@@ -458,7 +517,7 @@ export function eligible(r, msg, id, mode, now) {
       !author ||
       (msg.negotiate && author.scope !== "negotiate") ||
       author.status !== "active" ||
-      author.exp <= now ||
+      !currentAccess(author,now) ||
       author.scope === "read"
     )
       return false;
@@ -469,8 +528,8 @@ export function eligible(r, msg, id, mode, now) {
     target &&
     target.site &&
     target.status === "active" &&
-    target.exp > now &&
-    target.until > now &&
+    currentAccess(target,now) &&
+    (target.durable ? target.until===null : target.until > now) &&
     target.start <= msg.seq &&
     matches(target.watch, msg, id)
   );
@@ -705,7 +764,7 @@ export function permitStart(s, a, now) {
 }
 function localChannel(dialog, now) {
   return !dialog ? {} : {channel:{
-    id:dialog.channel,open:!!dialog.ticket && !dialog.closed && dialog.binding?.exp>now
+    id:dialog.channel,open:!!dialog.ticket && !dialog.closed && currentAccess(dialog.binding,now)
   }};
 }
 export function status(s, now) {
@@ -713,16 +772,17 @@ export function status(s, now) {
     origin: s.origin,
     fingerprint: s.key.kid,
     allowed: s.allowed,
-    rooms: s.rooms.map(({ messages, members, ongoing, dialog, ...r }) => ({
-      ...r,...localChannel(dialog,now),
+    rooms: s.rooms.map(({ messages, members, ongoing, dialog, invitation, ...r }) => ({
+      ...(invitation?{invitation:{peer:invitation.peer,scope:invitation.scope}}:{}),
+      ...r,...(r.connection?{connection:connectionView(r.connection)}:{}),...localChannel(dialog,now),
       ...(r.direct ? {ongoing:approvalView(s,{...r,members,ongoing},now)} : {}),
       members: members.map(({ principal, pub, ...m }) => ({
         ...m,
-        expired: m.status === "active" && m.exp <= now,
+        expired: m.status === "active" && !currentAccess(m,now),
       })),
     })),
     links: s.links.map(({ pub, ongoing, dialog, ...l }) => ({
-      ...l,...localChannel(dialog,now), ...(l.direct ? {ongoing:approvalView(s,{...l,ongoing},now)} : {})
+      ...l,...(l.connection?{connection:connectionView(l.connection)}:{}),...localChannel(dialog,now), ...(l.direct ? {ongoing:approvalView(s,{...l,ongoing},now)} : {})
     })),
     subscriptions: s.subs
       .filter((x) => x.exp > now)

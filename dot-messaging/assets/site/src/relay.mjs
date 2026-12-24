@@ -28,7 +28,8 @@ import {
 } from "./rooms.mjs";
 import {servePart,transferPart} from "./files.mjs";
 import {channelAction,channelIncoming,channelRead} from "./channels.mjs";
-import {discardDialog} from "./rooms.mjs";
+import {connectionAction,connectionIncoming} from "./connections.mjs";
+import {discardDialog,currentWatch} from "./rooms.mjs";
 import { audit } from "./store.mjs";
 
 export function relay(ctx) {
@@ -238,8 +239,27 @@ export function relay(ctx) {
           ),
         };
       }, clock());
+    } else if (p.kind==="connection.sync") {
+      out=await change(st=>connectionIncoming(st,p,fingerprint,clock()));
     } else if (p.kind === "file.read") {
       out=await servePart(ctx,p,change);
+    } else if (p.kind==="channel.message" &&
+        s.rooms.some(r=>r.id===room && r.connection?.state==="active")) {
+      // A previously signed but delayed message must not survive a guest
+      // withdrawal, even when the withdrawal packet itself could not arrive.
+      const checkSender=st=>{
+        const r=getRoom(st,room), m=member(r,identifier(d.peer),clock());
+        check(r.connection?.state==="active" && m.site===p.from && m.pub===p.pub &&
+          m.fingerprint===fingerprint && r.dialog?.ticket===d.ticket &&
+          r.dialog.channel===d.channel,"not_peer",403);
+        return r;
+      };
+      await change(st=>{checkSender(st)});
+      await channelAction({db,clock,exchange},"verify_peer",{room,channel:d.channel});
+      out=await db.change(st=>{
+        check(st.key.kid===s.key.kid && p.exp>clock(),"expired",403);
+        return channelIncoming(st,checkSender(st),p.kind,d,clock());
+      },clock());
     } else if (p.kind === "channel.probe") {
       out=await change(st=>{
         const l=st.links.find(x=>x.host===p.from && x.pub===p.pub &&
@@ -257,7 +277,7 @@ export function relay(ctx) {
             x.peer === d.peer,
         );
         check(
-          l && l.mode !== "off" && l.until > clock(),
+          l && l.mode !== "off" && currentWatch(l,clock()),
           "inactive_watch",
           403,
         );
@@ -298,9 +318,9 @@ export function relay(ctx) {
         if (p.kind === "watch") {
           m.watch = watchMode(d.mode);
           m.until =
-            m.watch === "off" ? 0 : Math.min(m.exp, clock() + 7 * 86400000);
-          if (!m.until) discardDialog(st,r);
-          if (!m.until) st.jobs = st.jobs.filter((j) => j.peer !== m.id);
+            m.watch === "off" ? 0 : m.durable ? null : Math.min(m.exp, clock() + 7 * 86400000);
+          if (m.watch==="off" && !r.connection) discardDialog(st,r);
+          if (m.watch==="off") st.jobs = st.jobs.filter((j) => j.peer !== m.id);
           audit(st, "watch/" + m.watch, room, m.id, clock());
           return { until: m.until, mode: m.watch };
         }
@@ -399,15 +419,15 @@ export function relay(ctx) {
         requireOngoing(st,link,a,clock());
       const d = response.data;
       if (kind === "watch") {
-        check(d.mode === a.mode && Number.isSafeInteger(d.until));
+        check(d.mode === a.mode && (Number.isSafeInteger(d.until) || (grant?.durable && d.until===null)));
         link.mode = a.mode;
-        link.until = Math.min(
+        link.until = d.until===null ? null : Math.min(
           d.until,
           clock() + 7 * 86400000,
           grant?.exp ?? Infinity,
         );
         if (link.mode === "off") {
-          discardDialog(st,link);
+          if (!link.connection) discardDialog(st,link);
           st.jobs = st.jobs.filter((j) => j.room !== link.id);
           st.subs = st.subs.filter((x) => x.room !== link.id);
         }
@@ -458,6 +478,7 @@ export function relay(ctx) {
   return {
     request,
     transfer:a=>transferPart(ctx,a,exchange),
+    connection:(op,a)=>connectionAction({db,clock,exchange},op,a),
     channel:(op,a)=>channelAction({db,clock,exchange},op,a),
     incoming,
     remote,

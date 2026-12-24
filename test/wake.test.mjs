@@ -95,3 +95,47 @@ test("reply-capable task must match this grant and cannot silently upgrade a rea
     row.ongoing=null;assert.equal(next({...opt,task:"matching",taskReplyApproval:id}).action,"stop");
   }
 });
+
+test("one task follows the same verified peer from invitation through activation and refresh",()=>{
+  for (const guest of [false,true]) {
+    const {host,link,status,next,plan}=fixture(guest);
+    const row=guest?link:host;
+    const peer=randomUUID(), channel=randomUUID(), scope="post";
+    const opted={durable:true};
+    const member={...host.members[0],id:peer};
+    Object.assign(host,{members:[],locked:false,invitation:{peer,scope}});
+    Object.assign(link,{peer,mode:"mentions",until:null,grant:null});
+    const pending={state:"pending",title:host.title,scope,channel:null};
+    if (guest) link.connection=pending;
+    const first=next(opted);
+    assert.equal(first.action,"subscribe_to_events");
+    assert.deepEqual(first.args.triggers,[{event:"room.message",params:{room:plan.localId,mode:"mentions"}}]);
+    for (const word of [peer,origin,peerSite,peerFingerprint,"channel_status","reply=data.message","Never initiate"])
+      assert.ok(first.args.prompt.includes(word),word);
+    assert.ok(!first.args.prompt.includes(host.title));
+    assert.equal(next({}).action,"stop");
+    delete host.invitation;
+    host.members=[{...member,status:"pending"}];
+    row.connection=pending;
+    assert.deepEqual(next(opted),first);
+    status.subscriptions=[{room:row.id,mode:"mentions",exp:now+1000}];
+    const saved={...opted,fresh:false,task:"matching",taskDurable:true};
+    assert.equal(next({...saved,taskDurable:false}).action,"review");
+    assert.equal(next(saved).action,"ready");
+    row.connection={...pending,state:"active",channel};
+    const grant={exp:null,durable:true,scope};
+    host.members=[{...member,...grant}];
+    link.grant={...grant,topic:host.title};
+    row.channel={open:true,id:channel};
+    assert.deepEqual(next(saved),{action:"ready",until:now+1000});
+    status.subscriptions[0].exp=now;
+    assert.equal(next(saved).action,"review");
+    status.subscriptions[0].exp=now+2000;
+    assert.equal(next(saved).action,"ready");
+    row.mode="off";
+    assert.equal(next(saved).action,"muted");
+    row.mode="mentions";
+    row.connection.state="revoked";
+    assert.equal(next(saved).action,"stop");
+  }
+});

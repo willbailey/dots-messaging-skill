@@ -17,7 +17,7 @@ import {
   getRoom,
   eligible,
   linkGrant,
-  directPeer,
+  directPeer, currentWatch,
 } from "./rooms.mjs";
 import { audit } from "./store.mjs";
 
@@ -83,12 +83,12 @@ export async function webhook(ctx, sub, id, data) {
 function canWatch(s, id, now) {
   if (s.rooms.some((r) => r.id === id)) {
     const r = getRoom(s, id);
-    if (r.direct) directPeer(r, now);
+    if (r.direct && !r.invitation && r.connection?.state!=="pending") directPeer(r, now);
     check(r.mode !== "off", "muted", 403);
   } else {
     const l = getLink(s, id);
-    if (l.direct) linkGrant(l, now);
-    check(l.mode !== "off" && l.until > now, "enable_watch_first", 403);
+    if (l.direct && l.connection?.state!=="pending") linkGrant(l, now);
+    check(l.mode !== "off" && (currentWatch(l,now) || l.connection?.state==="pending"), "enable_watch_first", 403);
   }
 }
 // Only emit fixed vocabulary. Never expose the request, key, query string,
@@ -176,6 +176,11 @@ export async function subscription(ctx, p, owner, remove = false) {
     check(s.owner === owner && s.key.kid === kid, "forbidden", 403);
     canWatch(s, room, clock());
     const prev = s.subs.find((x) => x.id === id);
+    const target=[...s.rooms,...s.links].find(x=>x.id===room);
+    // A retry may refresh its own URL/secret. Do not install a second
+    // owner task for this relationship under a different callback.
+    if (target?.connection || target?.invitation)
+      check(prev || !s.subs.some(x=>x.room===room),"subscription_exists",409);
     check(prev || s.subs.length < 12, "subscription_limit");
     const exp = clock() + Math.min(ttl, 7 * 86400000);
     const sub = {
@@ -208,6 +213,14 @@ export function dispatcher(ctx, network) {
     if (job.remote) {
       const grant = await network.remote(job.room, "check", job);
       if (!grant.eligible || grant.mention !== job.mention) return 403;
+    }
+    if (!job.remote && !job.peer && job.channel) {
+      const {s}=await db.read();
+      const r=getRoom(s,job.room);
+      if (r.connection?.state==="active") {
+        check(r.dialog?.channel===job.channel,"wrong_channel",403);
+        await network.channel("verify_peer",{room:r.id,channel:job.channel});
+      }
     }
     const { s } = await db.read(),
       now = clock();
