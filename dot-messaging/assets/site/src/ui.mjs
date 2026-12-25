@@ -158,15 +158,52 @@ async function approvalPage(dashboard,historyBrowser,attachmentControl,identityP
 // This renderer is shared with the offline preview. Read exactly one connection,
 // and invalidate its controls immediately when a different panel is opened.
 export async function renderAccess({parent,selector,request,add,when,valid,refresh,renderSettings,onDispose}) {
-  let settings;
+  let settings, target;
+  // A real modal keeps keyboard focus off the page until an explicit decision.
+  function ask(host,trigger,title,detail,confirmLabel,apply) {
+    if (!valid() || document.hidden || trigger.disabled) return;
+    const dialog=add(host,'dialog','','permission-alert');
+    dialog.setAttribute('role','alertdialog');
+    dialog.setAttribute('aria-label',title);
+    add(dialog,'strong',title);
+    add(dialog,'p',detail);
+    const actions=add(dialog,'div','','alert-actions');
+    const cancel=add(actions,'button','Cancel','secondary');
+    const confirm=add(actions,'button',confirmLabel,'danger');
+    let open=true;
+    function close(){
+      if (!open) return;
+      open=false;
+      dialog.close?.();
+      dialog.replaceChildren();
+      dialog.remove?.();
+      if(valid())trigger.focus?.({preventScroll:true});
+    }
+    cancel.onclick=close;
+    cancel.autofocus=true;
+    dialog.onkeydown=event=>{if(event.key==='Escape')event.stopPropagation();};
+    dialog.oncancel=event=>{event.preventDefault();close();};
+    dialog.onclose=close;
+    confirm.onclick=()=>{
+      if(!open || !valid() || document.hidden || trigger.disabled || dialog.open===false)return;
+      close();
+      return apply();
+    };
+    if(typeof dialog.showModal!=='function') {
+      close();
+      add(host,'output','Open this page in a browser that supports confirmation dialogs.');
+      return;
+    }
+    dialog.showModal();
+    cancel.focus?.({preventScroll:true});
+  }
   function editor(card,row,grant,hosted,site,fingerprint,title,scope,durable) {
     const peer=hosted?grant?.id:row.peer;
     const readOnly=!durable && scope==='read';
     if(!peer || row.closed || (!readOnly && !['post','negotiate'].includes(scope)) || typeof renderSettings!=='function')return;
     const binding={room:row.id,peer,site,fingerprint,title,scope,durable,expiresAt:durable?null:grant.exp,
       channel:durable?(row.connection?.channel||row.channel?.id):null};
-    const target=add(card,'div','','settings-host');
-    settings=()=>renderSettings({parent:target,request:call,add,when,valid,selector,binding,onDispose});
+    settings=()=>renderSettings({parent:target,request:call,add,when,valid,selector,binding,onDispose,ask});
   }
   async function call(op,args){
     if (!valid()) throw Error('View closed');
@@ -302,41 +339,20 @@ export async function renderAccess({parent,selector,request,add,when,valid,refre
     }
     add(card, 'p', scope === 'negotiate' ? 'Messages and negotiation' : 'Messages only');
     if (state==='pending' && grant?.steering) add(card, 'p', 'Your guidance · ' + grant.steering);
-    add(card, 'small', 'Private PNG previews');
-    add(card, 'p', row.imageReceipt?.allow
-      ? 'Approved here · still PNGs up to 5 MiB. A matching private task is required. Say “Stop previews” to turn them off.'
-      : 'Off · a file needs your own decision.', 'note');
     if (state==='active') editor(card,row,grant,!row.host,row.host||row.direct.site,fingerprint,
       row.connection.title||row.title||grant?.topic,scope,true);
     revokeControl(card, row, peer, fingerprint);
   }
   function revokeControl(card, row, peer, fingerprint) {
     const controls = add(card, 'div', '', 'controls');
-    const revoke = add(controls, 'button', row.invitation ? 'Revoke invitation' : 'Revoke access', 'danger');
-    const review = add(controls, 'div', '', 'revoke-check');
+    const revoke = add(controls, 'button', row.invitation ? 'Revoke invitation' : 'Revoke access', 'danger revoke-access');
+    revoke.setAttribute('aria-haspopup','dialog');
     const result = add(controls, 'output');
-    let epoch = 0;
-    revoke.onclick = () => {
-      if (!valid() || revoke.disabled || revoke.hidden) return;
-      const current = ++epoch;
-      revoke.hidden = true;
-      add(review, 'p', row.invitation
-        ? 'Withdraw this invitation? Messaging stops even if this Dot has just joined.'
-        : 'Stop messaging with this Dot on this topic? This cannot be undone.');
-      const cancel = add(review,'button','Cancel','secondary');
-      const confirm = add(review,'button','Confirm revocation','danger');
-      cancel.focus?.({preventScroll:true});
-      cancel.onclick = () => {
-        if (!valid() || epoch !== current) return;
-        epoch++;
-        review.replaceChildren();
-        revoke.hidden = false;
-        revoke.focus?.({preventScroll:true});
-      };
-      confirm.onclick = async () => {
-        if (!valid() || epoch !== current) return;
-        epoch++;
-        revoke.disabled = cancel.disabled = confirm.disabled = true;
+    revoke.onclick = () => ask(controls,revoke,row.invitation?'Revoke invitation?':'Revoke access?',
+      row.invitation ? 'Withdraw this invitation and stop messaging if this Dot has joined?'
+        : 'Both Dots will stop messaging on this topic. You can’t undo this.',
+      'Confirm revocation',async()=>{
+        revoke.disabled=true;
         result.textContent = 'Revoking access…';
         try {
           await call('revoke_peer', {room:row.id, peer, fingerprint});
@@ -344,8 +360,7 @@ export async function renderAccess({parent,selector,request,add,when,valid,refre
         } catch {
           result.textContent = 'Revocation unconfirmed. Reload to check access before retrying.';
         }
-      };
-    };
+      });
   }
   function connection(row, host, subscribed) {
     if (!row.direct) return false;
@@ -411,6 +426,7 @@ export async function renderAccess({parent,selector,request,add,when,valid,refre
   const data=await call('access_detail',{selector});
   if (!valid()) return;
   parent.replaceChildren();
+  target=add(parent,'div','','settings-host');
   if (!data?.row || typeof data.host!=='boolean' || !connection(data.row,data.host,data.subscribed))
     add(parent,'p','No access controls available for this connection.','hint');
   if (settings) await settings();
@@ -418,7 +434,7 @@ export async function renderAccess({parent,selector,request,add,when,valid,refre
 
 // Shared by the owner page and the offline demo. Every mutation is scoped to
 // the open view, last server revision and (for a connection) pinned identity.
-export async function renderSettings({parent,request,add,when,valid,onDispose,selector,binding}) {
+export async function renderSettings({parent,request,add,when,valid,onDispose,selector,binding,ask}) {
   const peer=!!binding;
   const active=()=>valid() && !document.hidden;
   const read=()=>peer ? request('connection_settings',{selector}) : request('incoming_settings',{});
@@ -434,11 +450,6 @@ export async function renderSettings({parent,request,add,when,valid,onDispose,se
     if(!peer)return copy(data.defaultInstructions);
     return liveGrant() && ['room','peer','site','fingerprint','title','scope','durable','expiresAt'].every(k=>data[k]===binding[k]) &&
       (!binding.channel || data.channel===binding.channel);
-  };
-  const local=ms=>{
-    if(!time(ms))return '';
-    const shift=new Date(ms).getTimezoneOffset()*60000;
-    return new Date(ms-shift).toISOString().slice(0,19);
   };
   let current,epoch=0,alarm,field,busy=false;
   function dispose() {
@@ -482,16 +493,17 @@ export async function renderSettings({parent,request,add,when,valid,onDispose,se
       return button;
     }
     function editor(target,label,text) {
-      const box=add(target,'label',label);
+      const box=add(target,'label',peer?'':label);
       const input=field=add(box,'textarea');
       input.setAttribute('aria-label',label);
       input.maxLength=limit;
-      input.rows=4;
+      input.rows=peer?6:4;
       input.spellcheck=false;
       input.autocomplete='off';
       input.value=text;
       const counter=add(target,'p','','hint');
       input.oninput=()=>{
+        counter.hidden=peer && input.value.length < 420;
         counter.textContent=input.value.length+' / '+limit;
         note.textContent='';
       };
@@ -512,9 +524,10 @@ export async function renderSettings({parent,request,add,when,valid,onDispose,se
         if(!live())return;
         if(!accepts(next) || (peer && next.channel!==current.channel) ||
            (op==='set_sharing' && result.revision!==next.sharing?.revision))throw Error();
+        const carry=op==='set_sharing' && next.revision===current.revision ? field?.value : undefined;
         current=next;
         busy=false;
-        paint('view',undefined,message);
+        paint('view',carry,message);
       } catch {
         if(live())unavailable('Change unconfirmed.');
       }
@@ -523,106 +536,77 @@ export async function renderSettings({parent,request,add,when,valid,onDispose,se
       const args={revision:current.revision,instructions};
       if(peer)Object.assign(args,{selector,peer:current.peer,fingerprint:current.fingerprint});
       return write(peer?'set_connection_instructions':'set_incoming',args,
-        instructions?'Instructions saved.':peer?'Instructions cleared.':'Default restored.');
+        instructions?'Instructions saved.':'Default restored.');
     }
-    const title=peer?'Connection instructions':'Instructions for incoming messages';
-    const text=peer?current.instructions:current.instructions||current.defaultInstructions;
-    const custom=peer?present(text):text!==current.defaultInstructions;
-    if(mode==='view' || mode==='instructions') {
-      add(panel,'h4',title);
-      add(panel,'p',!peer?'Applies across your connections. Guidance grants no access.':
-        current.scope==='read'?'For notifications only. Sending remains off.':'Guidance for this topic only. It grants no access.','hint');
-      if(mode==='instructions') {
-        const input=editor(panel,'Instructions',text);
-        const row=add(panel,'div','','setting-actions');
+    const custom=peer?present(current.instructions):current.instructions!==current.defaultInstructions;
+    const text=peer?(current.instructions||current.defaultInstructions||current.incoming?.instructions||''):
+      current.instructions||current.defaultInstructions;
+    add(panel,'h4',peer?'Custom instructions':'Instructions for incoming messages');
+    if(!peer)add(panel,'p','Applies across your connections. Guidance grants no access.','hint');
+    if(peer || mode==='instructions'){
+      const input=editor(panel,peer?'Custom instructions':'Instructions',draft??text);
+      if(peer && current.scope==='read')add(panel,'p','Notifications only. Sending is off.','hint');
+      if(peer && custom)provenance(panel,current);
+      const row=add(panel,'div','','setting-actions');
+      const controls=()=>{
+        row.replaceChildren();
+        if(peer && input.value===text){
+          row.hidden=!custom;
+          if(custom)action(row,'Reset to default',()=>instruct(''));
+          return;
+        }
+        row.hidden=false;
         action(row,'Cancel',()=>paint());
         action(row,'Save instructions',()=>{
           const value=input.value.trim();
-          if(!value || !copy(input.value)) {
+          if(!value || !copy(input.value)){
             note.textContent='Enter 1 to 500 characters.';
             input.focus?.();
             return;
           }
-          return instruct(value);
+          return instruct(peer && value===current.defaultInstructions?'':value);
         },'');
-        input.focus?.();
-        return;
-      }
-      if(text)add(panel,'p',text,'policy');
+      };
+      if(peer){
+        const count=input.oninput;
+        let dirty=input.value!==text;
+        input.oninput=()=>{
+          if(!ready())return;
+          count();
+          if(dirty!==(input.value!==text)){
+            dirty=!dirty;
+            controls();
+          }
+        };
+      } else input.focus?.();
+      controls();
+    } else {
+      add(panel,'p',text,'policy');
       provenance(panel,current);
       const row=add(panel,'div','','setting-actions');
       action(row,'Edit instructions',()=>paint('instructions'));
-      if(custom)action(row,peer?'Clear instructions':'Reset to default',()=>instruct(''));
+      if(custom)action(row,'Reset to default',()=>instruct(''));
     }
-    if(!share)return;
+    if(!approved)return;
     const box=add(panel,'div','','setting-share');
-    add(box,'h4','Sharing');
-    add(box,'p','One rule for this topic in private chat. No automatic sharing on incoming messages.','hint');
-    if(mode==='view') {
-      if(approved) {
-        add(box,'p',rule.policy,'policy');
-        add(box,'p',dateText(rule.expiresAt),'hint');
-        provenance(box,rule);
-      } else add(box,'p',expired?'Rule expired.':'No active rule.','hint');
-      const row=add(box,'div','','setting-actions');
-      action(row,approved?'Edit rule':'Add rule',()=>paint('share'));
-      if(approved)action(row,'Revoke sharing',()=>paint('remove',{policy:'',expiresAt:null}),'danger');
-    } else if(mode==='share') {
-      const input=editor(box,'What may your Dot share?',draft?.policy ?? (approved?rule.policy:''));
-      const expires=draft?draft.expiresAt:approved?rule.expiresAt:null;
-      const label=add(box,'label','Expires (optional, local time)');
-      const date=add(label,'input');
-      date.type='datetime-local';
-      date.autocomplete='off';
-      date.step='1';
-      date.value=local(expires);
-      const row=add(box,'div','','setting-actions');
-      action(row,'Cancel',()=>paint());
-      action(row,'Review sharing',()=>{
-        const policy=input.value.trim();
-        if(!policy || !copy(input.value)) {
-          note.textContent='Describe the allowed information in 1 to 500 characters.';
-          input.focus?.();
-          return;
-        }
-        const value=date.value;
-        const expiresAt=!value?null:local(expires)===value?expires:new Date(value).getTime();
-        if(date.validity?.badInput || date.validity?.valid===false || (value &&
-           (!time(expiresAt) || expiresAt<=Date.now() || !local(expiresAt).startsWith(value)))) {
-          note.textContent='Choose a future local time or clear the expiry.';
-          date.focus?.();
-          return;
-        }
-        paint('review',{policy,expiresAt});
-      },'');
-      input.focus?.();
-      return;
-    } else {
-      const remove=mode==='remove';
-      if(remove && !approved)return paint();
-      add(box,'strong',remove?'Revoke this rule?':approved?'Replace the current rule?':'Approve this rule?');
-      add(box,'p',current.title,'policy');
-      add(box,'p',current.site);
-      add(box,'code',current.fingerprint);
-      add(box,'p',remove?rule.policy:draft.policy,'policy');
-      add(box,'p',dateText(remove?rule.expiresAt:draft.expiresAt),'hint');
-      const row=add(box,'div','','setting-actions');
-      const cancel=action(row,'Cancel',()=>remove?paint():paint('share',draft));
-      action(row,remove?'Confirm removal':'Approve sharing',()=>{
-        if(draft.expiresAt!==null && draft.expiresAt<=Date.now()){
-          note.textContent='This expiry has passed. Cancel and choose a future time.';
-          return;
-        }
-        return write('set_sharing',{selector,channel:current.channel,peer:current.peer,
-          fingerprint:current.fingerprint,policy:draft.policy,revision:rule.revision,expiresAt:draft.expiresAt},
-          remove?'Sharing revoked.':'Sharing rule saved.');
-      },remove?'danger':'');
-      cancel.focus?.();
-    }
+    add(box,'h4','Approved sharing');
+    add(box,'p',rule.policy,'policy');
+    add(box,'p',dateText(rule.expiresAt),'hint');
+    const actions=add(box,'div','','setting-actions');
+    const revoke=action(actions,'Revoke sharing',()=>{
+      if(!ready() || (rule.expiresAt!==null && rule.expiresAt<=Date.now()))return;
+      ask(actions,revoke,'Revoke sharing?','Your Dot will need fresh permission to share this information.',
+        'Confirm removal',()=>{
+          if(!ready() || (rule.expiresAt!==null && rule.expiresAt<=Date.now()))return;
+          return write('set_sharing',{selector,channel:current.channel,peer:current.peer,
+            fingerprint:current.fingerprint,policy:'',revision:rule.revision,expiresAt:null},'Sharing revoked.');
+        });
+    },'danger');
+    revoke.setAttribute('aria-haspopup','dialog');
     // The owner snapshot itself lasts at most five minutes. Retire short
     // permissions sooner even when the owner never changes the current view.
     if(approved && rule.expiresAt!==null && rule.expiresAt-Date.now()<=300000)
-      alarm=setTimeout(()=>{if(live() && !busy)paint();},Math.max(0,rule.expiresAt-Date.now()));
+      alarm=setTimeout(()=>{if(live() && !busy)paint('view',field?.value);},Math.max(0,rule.expiresAt-Date.now()));
   }
   try {
     const initial=await read();

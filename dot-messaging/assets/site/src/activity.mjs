@@ -191,9 +191,6 @@ function accessDetail(s,room,now) {
   row.invitation=pick(source.invitation,["peer","scope"]);
   row.channel=pick(source.channel,["open"]);
   row.ongoing=pick(source.ongoing,["mode","exp","acceptStarts"]);
-  if(row.connection?.state==="active"){
-    row.imageReceipt=pick(source.imageReceipt,["allow"]);
-  }
   const subscribed=state.subscriptions.some(x=>x.room===room && x.exp>now);
   return {row,host,subscribed};
 }

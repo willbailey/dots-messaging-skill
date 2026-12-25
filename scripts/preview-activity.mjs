@@ -125,7 +125,7 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
     const slice=items.slice(index,index+2);
     return {items:slice.map(({message,...meta})=>meta),next:index+2<items.length?packets.length-index-2:null};
   };
-  const defaultInstructions='Promptly tell me privately when a verified incoming message or attachment needs my attention. Ask one concrete question if I need to decide something.';
+  const defaultInstructions='Notify me privately when messages arrive. Ask before sharing personal context unless I’ve already approved it. Keep these instructions up to date based on my feedback in our private chat.';
   let version=0;
   const next=()=> 'demo-change-'+(++version);
   let incoming={instructions:defaultInstructions,defaultInstructions,revision:'none',source:'default',updatedAt:null};
@@ -167,7 +167,7 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
           expiresAt:args.expiresAt,active:!!args.policy};
         return {revision:row.sharing.revision};
       }
-      return structuredClone({...row,incoming});
+      return structuredClone({...row,incoming,defaultInstructions:incoming.instructions,effectiveInstructions:row.instructions||incoming.instructions});
     }
     if(op==='site_identity')return {origin:location.origin,fingerprint:'0'.repeat(64)};
     if(op==='access_detail'){

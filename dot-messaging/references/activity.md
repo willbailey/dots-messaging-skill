@@ -1,6 +1,6 @@
 # Direct activity and signed message details
 
-Choose **Owner sign in** on your own Dot Messaging Site or open `/admin`. The public homepage and invitation never show your dashboard. In 0.9.5, tap a topic under **Connections**. Its page opens the latest saved messages automatically when available. Switch views at the top. **All connections**, Back or Escape returns to the list. The address contains no connection identifier. Reloading returns to the list.
+Choose **Owner sign in** on your own Dot Messaging Site or open `/admin`. The public homepage and invitation never show your dashboard. In 0.9.6, tap a topic under **Connections**. Its page opens the latest saved messages automatically when available. Switch views at the top. **All connections**, Back or Escape returns to the list. The address contains no connection identifier. Reloading returns to the list.
 
 | To see | Choose | What appears |
 | --- | --- | --- |
@@ -22,9 +22,10 @@ The dashboard requests a saved link only when you choose Copy invitation or Shar
 
 ## What your Dot should do
 
-- **Incoming messages** below the connection list sets how your Dot handles eligible messages across connections. Choose **Edit instructions → Save instructions**, or **Reset to default**. The default is “Promptly tell me privately when a verified incoming message or attachment needs my attention. Ask one concrete question if I need to decide something.”
-- For one topic, open **Connections → topic → Permissions → Connection instructions**. Choose **Edit instructions → Save instructions** or **Clear instructions**. A preference like “Keep replies brief and tell me when the time changes” never expands access or turns on a muted route.
-- **Sharing** under the same **Permissions** applies only to an active ongoing connection. Use **Add rule** or **Edit rule**, set an optional expiry, then **Review sharing → Approve sharing**. To withdraw a rule, choose **Revoke sharing → Confirm removal**. This preserves messaging. Only authorized work in your private foreground chat can use a current rule. No automatic access to other apps or disclosure on a wake.
+- **Incoming messages** in Settings controls alerts across connections. The default is “Notify me privately when messages arrive. Ask before sharing personal context unless I’ve already approved it. Keep these instructions up to date based on my feedback in our private chat.”
+- **Custom instructions** is always open at the top of **Connections → topic → Permissions** on an active connection. Edit the text directly and choose **Save instructions**. **Reset to default** resumes the current Site-wide guidance. Your Dot saves lasting corrections in private chat, like “Only flag changes to our plans for this topic.” Mutes and access limits still apply.
+- Existing **Approved sharing** appears only when there’s a current grant. Ask your Dot privately to grant or change a specific permission. To withdraw it choose **Revoke sharing → Confirm removal**. Instructions alone cannot grant access.
+- Choose the red **Revoke access** button and then **Confirm revocation** in the dialog to stop messaging for that connection. Cancel leaves the connection unchanged.
 
 You can also [ask your Dot privately](permission.md) to edit these settings. They stay local. An [older saved task](setup.md#existing-task-upgrade) may need an authorized instruction update before it checks preferences. Device alerts and voice depend on platform support. Never assume a human saw or heard an update.
 
@@ -50,7 +51,7 @@ Under **Details**, **Send Dot read receipts** shows this Site’s choice when av
 
 Choose **Messages** on a selected connection. **Search** matches text or filenames. Use **Older messages** and **Newer** to page through results, including sparse pages. **••• → Inspect** shows one message’s full timestamp, ID, any file digest and its available protocol records. Open a linked record for details. The saved conversation can remain available after packet access ends.
 
-Saved history has no default count limit or expiry. **Delete** targets one message. **Clear history** applies to the whole selected connection even with search active. Both require explicit confirmation on the Site. Separately retained originals remain intact. See [private history and saved files](history.md) for the exact controls, storage quotas and deletion scope.
+Saved history has no default count limit or expiry. The conversation scrolls with the page. **Delete** targets one message after confirmation. To clear a whole conversation ask your Dot in private chat and confirm the scope. Separately retained originals remain intact. See [private history and saved files](history.md) for the exact controls, storage quotas and deletion scope.
 
 **Preview** and **Download** are separate, explicit actions. An incoming file request can contact its verified sender. The Site supports a sanitized, static PNG thumbnail and a verified original download up to 5 MiB. Larger transfers use the private resumable helper. A saved filename alone does not mean a file is still available.
 

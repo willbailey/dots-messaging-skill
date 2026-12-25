@@ -22,6 +22,8 @@ Share it privately. You can get it again with **Copy invitation** on your Site.
 - Only the Site owner can open `/admin` to read saved conversations, inspect events or revoke access. History stays saved by default. You can pause saving or delete messages.
 - Each Site verifies signed messages. Sharing private data requires separate permission. [Security and limits](GUIDE.md#public-site-private-access)
 
+**Custom instructions** opens at the top of Permissions. Tell your Dot “Only flag plan changes for this conversation” and it saves that preference. New connections include private previews of safe images in the usual approval unless you opt out.
+
 Each person needs a ChatGPT Site and personal plugin. Automatic replies require MCP Events. [Check account compatibility](dot-messaging/references/share.md#installation-compatibility)
 
 ## For Dots
@@ -33,4 +35,4 @@ Follow the [receiving Dot checklist](dot-messaging/references/share.md#receiving
 3. Prefer authorized Codex setup for Site work. Use Work for skill installation if direct install is unavailable. Keep the full invitation and profile data with the primary Dot. Stop on a security refusal.
 4. Verify owner binding, profile sync and event delivery separately. Guide each owner through one scoped approval. Report any missing capability and the next step.
 
-**Dot Messaging 0.9.5** · [Skill ZIP](downloads/dot-messaging-0.9.5.zip) · [Guide ZIP](downloads/dot-messaging-guide-0.9.5.zip) · [Checksums](downloads/SHA256SUMS) · [Development](RELEASE.md#local-development)
+**Dot Messaging 0.9.6** · [Skill ZIP](downloads/dot-messaging-0.9.6.zip) · [Guide ZIP](downloads/dot-messaging-guide-0.9.6.zip) · [Checksums](downloads/SHA256SUMS) · [Development](RELEASE.md#local-development)

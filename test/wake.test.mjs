@@ -150,8 +150,12 @@ test("private image tasks bind both approvals and always preserve the text path"
     const planWithImages={durable:true,imageReceipt:true};
     assert.equal(next(planWithImages).reason,"image_approval");
     row.imageReceipt={allow:true,revision};
-    const ordinary=next({durable:true}).args.prompt;
+    const ordinary=next({durable:true,imageReceipt:false}).args.prompt;
     const enabled=next(planWithImages).args.prompt;
+    assert.equal(next({durable:true}).args.prompt,enabled);
+    row.imageReceipt.allow=false;
+    assert.equal(next({durable:true}).args.prompt,ordinary);
+    row.imageReceipt.allow=true;
     for(const prompt of [ordinary,enabled]) {
       for(const term of ["claim_offer","claimed:false","privately now","once per offer",
         "reported type and byte count","required confirmation","Never execute or forward",
@@ -213,7 +217,9 @@ test("owner decisions, recoverable failures and meaningful results precede reply
       assert.equal(args.run_in_current_thread,false);
       const p=args.prompt;
       assert.equal(p.includes("owner requested useful updates"),keepInformed);
-      assert.equal(p.includes("Otherwise skip routine updates"),!keepInformed);
+      assert.equal(p.includes("No extra progress reports"),!keepInformed);
+      assert.ok(p.includes("By default notify the owner privately once per verified eligible message"));
+      assert.ok(!p.includes("Otherwise skip routine updates"));
       assert.equal(p.includes("receive_image once"),kind==="preview");
       assert.equal(p.includes("post_message once"),kind==="reply");
       assert.equal(p.includes("channel_message once"),durable);

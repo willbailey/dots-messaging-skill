@@ -204,7 +204,7 @@ test("installer separates owner instructions, foreground sharing permissions and
   const skill=read("SKILL"), permission=read("references/permission");
   const setup=read("references/setup"), provision=read("references/provision");
   const activity=read("references/activity");
-  const defaultInstruction="Promptly tell me privately when a verified incoming message or attachment needs my attention. Ask one concrete question if I need to decide something.";
+  const defaultInstruction="Notify me privately when messages arrive. Ask before sharing personal context unless I’ve already approved it. Keep these instructions up to date based on my feedback in our private chat.";
   for(const text of [permission,skill,activity])assert.ok(text.includes(defaultInstruction));
   for(const tool of ["incoming_settings","connection_settings","set_incoming","set_connection_instructions","set_sharing"])
     for(const text of [permission,provision,skill])assert.ok(text.includes(tool),tool);
@@ -215,6 +215,7 @@ test("installer separates owner instructions, foreground sharing permissions and
   for(const rule of ["SETTINGS_V1","taskSettingsVersion(savedPrompt, replies)","settings_instructions",
     "never modify the separate invitation inbox","Never create a second task","after exact validation"])
     assert.ok(setup.toLowerCase().includes(rule.toLowerCase()),rule);
-  for(const rule of ["Incoming messages","Connection instructions","Review sharing","Revoke sharing","Reset to default"])
+  assert.doesNotMatch(activity,/Add rule|Edit rule|Review sharing|Approve sharing/);
+  for(const rule of ["Incoming messages","Custom instructions","Revoke sharing","Reset to default"])
     assert.ok(activity.includes(rule),rule);
 });

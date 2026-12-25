@@ -238,7 +238,9 @@ test("Instructions and timed sharing bind to separate pins, topics and revisions
   assert.deepEqual(await a.browser("connection_settings",{selector}),active);
   const second=await a.tool("connection_settings",{room:other.room});
   assert.equal(second.incoming.instructions,incomingText);
-  noDisclosure({...second,incoming:null});
+  assert.equal(second.defaultInstructions,incomingText);
+  assert.equal(second.effectiveInstructions,incomingText);
+  noDisclosure({...second,incoming:null,defaultInstructions:null,effectiveInstructions:null});
   noDisclosure(await b.tool("connection_settings",{room:link}));
   const activity=await a.browser("activity");
   noDisclosure(activity);
@@ -314,7 +316,9 @@ test("Concurrent chat and Site edits serialize independently, revocation makes c
     assert.notEqual(value.revision,revision);
   }
   await race("set_incoming","instructions",before.incoming.revision);
-  await race("set_connection_instructions","instructions",before.revision);
+  const inherited=await a.tool("connection_settings",{room});
+  assert.notEqual(inherited.revision,before.revision);
+  await race("set_connection_instructions","instructions",inherited.revision);
   await race("set_sharing","policy",before.sharing.revision,{channel});
   const current=await a.tool("connection_settings",{room});
   await a.tool("revoke_peer",local);
@@ -417,7 +421,10 @@ test("A signed wake resolves current private settings through exact message and 
   assert.deepEqual(data,{room,message:id});
   // Existing registration must see both owner edits even though this event predates them.
   await a.tool("set_incoming",{revision:before.incoming.revision,instructions:incomingText});
-  await a.browser("set_connection_instructions",{...web,revision:before.revision,instructions:topicText});
+  await assert.rejects(a.browser("set_connection_instructions",{...web,revision:before.revision,instructions:topicText}),/settings_changed/);
+  const fresh=await a.tool("connection_settings",{room});
+  assert.equal(fresh.effectiveInstructions,incomingText);
+  await a.browser("set_connection_instructions",{...web,revision:fresh.revision,instructions:topicText});
   await a.tool("set_sharing",{...local,channel,policy:sharingText,revision:before.sharing.revision});
   a.restart();
   const read=await a.tool("messages",data);
@@ -443,4 +450,32 @@ test("A signed wake resolves current private settings through exact message and 
   assert.equal(wire.length,count);
   assert.equal(wakes.length,1);
   noDisclosure([wire,wakes,await b.tool("room_status")]);
+});
+
+test("Both owners inherit their own current default, preserve corrections across restart and reset independently",async t=>{
+  const {a,b,pair,wire}=await fixture(t);
+  const {room,link,web,local,selector,title}=await pair();
+  const view=()=>a.tool("connection_settings",{room});
+  const before=await view();
+  const count=wire.length;
+  assert.equal(before.instructions,"");
+  assert.equal(before.effectiveInstructions,before.incoming.defaultInstructions);
+  const saved=await a.tool("set_connection_instructions",{...local,revision:before.revision,instructions:topicText});
+  assert.equal(saved.effectiveInstructions,topicText);
+  assert.deepEqual(saved.sharing,before.sharing);
+  assert.equal(saved.source,"owner_chat");
+  await a.tool("set_incoming",{instructions:incomingText,revision:before.incoming.revision});
+  a.restart();
+  const after=await a.browser("connection_settings",{selector});
+  assert.equal(after.effectiveInstructions,topicText);
+  assert.equal(after.defaultInstructions,incomingText);
+  const reset=await a.browser("set_connection_instructions",{...web,revision:after.revision,instructions:""});
+  assert.equal(reset.instructions,"");
+  assert.equal(reset.effectiveInstructions,incomingText);
+  noDisclosure(await b.tool("connection_settings",{room:link}));
+  const png=await a.tool("set_image_receipt",{...local,title,revision:"none",allow:true});
+  assert.equal(png.allow,true);
+  assert.equal((await a.browser("access_detail",{selector})).row.imageReceipt,undefined);
+  assert.ok((await a.tool("room_status")).rooms.find(r=>r.id===room).imageReceipt.allow);
+  assert.equal(wire.length,count);
 });

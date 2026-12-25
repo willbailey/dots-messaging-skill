@@ -10,16 +10,16 @@ const second={message:randomUUID(),direction:'outgoing',at:now,text:'See you the
 const result={items:[second,first],next:null,count:2,capacity:null,enabled:true};
 const fixture=(api,options={})=>{
   let authed=true;
-  const calls=[],renders=[],controls=[],releases=[],refreshes=[];
+  const calls=[],renders=[],controls=[],releases=[],refreshes=[],scrolls=[];
   const add=(parent,tag,text='',className='')=>{
     const result={tag,textContent:text,className,children:[],setAttribute(k,v){this[k]=v;},
-      replaceChildren(){this.children=[];},set innerHTML(v){assert.fail('HTML injection');}};
+      scrollIntoView(opts){scrolls.push([this,opts]);},replaceChildren(){this.children=[];},set innerHTML(v){assert.fail('HTML injection');}};
     parent?.children.push(result);
     return result;
   };
   const root=add(null,'section');
   // Execute exactly as a standalone browser function, with no module globals.
-  const panel=Function('return ('+historyPanel.toString()+')')();
+  const panel=Function('document','return ('+historyPanel.toString()+')')({createElement:tag=>add(null,tag)});
   const cleanup=panel({parent:root,selector,peerLabel:'Synthetic peer',valid:()=>authed,add,
     when:ms=>new Date(ms).toISOString(),refresh:()=>refreshes.push(true),
     call:async(op,args)=>{calls.push({op,...args});return api(op,args);},
@@ -29,7 +29,7 @@ const fixture=(api,options={})=>{
   const all=()=>tree(root);
   const get=(label,index=0)=>all().filter(n=>n.textContent===label)[index];
   const click=(label,index=0)=>{const el=get(label,index);assert.ok(el?.onclick,label);return el.onclick();};
-  return {all,get,click,calls,controls,releases,renders,cleanup,refreshes,lock:()=>authed=false,
+  return {all,get,click,calls,controls,releases,renders,cleanup,refreshes,scrolls,lock:()=>authed=false,
     strings:()=>all().map(n=>n.textContent).join(' '),input:()=>all().find(n=>n.tag==='input')};
 };
 const settle=()=>new Promise(r=>setImmediate(r));
@@ -58,6 +58,32 @@ test('chat history stays private until opened, uses chronological bubbles and in
   v.cleanup();
   assert.equal(v.strings().trim(),'');
   assert.match(logStyles,/hist-bubble/);
+});
+
+test('the conversation uses document scrolling with no clipped feed or bulk erase controls',async()=>{
+  let opened;
+  const v=fixture((op,{before})=>({...result,next:before?null:89}),{onOpen:task=>{opened=task;}});
+  await opened;
+  const css=logStyles.match(/\.hist-feed\{([^}]*)\}/)?.[1];
+  assert.ok(css);
+  assert.doesNotMatch(css,/height:|overflow|scroll-padding/);
+  const feed=v.all().find(n=>n.className==='hist-feed');
+  assert.equal(feed.tabindex,undefined);
+  assert.ok(!('scrollTop' in feed));
+  assert.deepEqual(v.scrolls,[],'opening keeps the page header in view');
+  await v.click('Older messages');
+  await v.click('Newer');
+  v.input().value='map';
+  await v.click('Search');
+  await v.click('Reset search');
+  assert.deepEqual(v.scrolls.map(([el,position])=>[el.className,position.block]),
+    Array.from({length:4},()=>['hist-search','nearest']));
+  assert.ok(!v.get('Clear history') && !v.get('Clear all history'));
+  assert.ok(!v.calls.some(({op})=>op!=='conversation_history'));
+  const exact=fixture(()=>({...result,items:[first]}),{initialMessage:first.message,onOpen:task=>{opened=task;}});
+  await opened;
+  assert.equal(exact.scrolls[0][0].textContent,'Saved message');
+  assert.ok(exact.get(first.text) && !exact.get(second.text));
 });
 
 test('only a recorded Dot read adds a timestamp to the original message, in the correct direction',async()=>{
@@ -132,11 +158,11 @@ test('linked record opens precisely its message and fetches related packets only
   assert.ok(!mismatch.get(second.text));
 });
 
-test('purge previews exact scope, cancels cleanly, prevents double submits and refreshes without re-reading text',async()=>{
+test('single-message deletion previews exact scope, cancels cleanly, prevents double submits and refreshes without re-reading text',async()=>{
   let complete;
   const v=fixture((op,{message})=>{
     if(op==='conversation_history')return result;
-    if(op==='history_purge')return {revision:message?'one':'all',count:message?1:42,packets:message?2:70};
+    if(op==='history_purge')return {revision:'one',count:1,packets:2};
     if(op==='delete_history')return new Promise(r=>complete=r);
     assert.fail(op);
   });
@@ -148,15 +174,16 @@ test('purge previews exact scope, cancels cleanly, prevents double submits and r
   await v.click('Keep');
   await cancelled.onclick();
   assert.equal(v.calls.length,2);
-  await v.click('Clear history');
-  assert.deepEqual(v.calls.at(-1),{op:'history_purge',selector});
-  assert.match(v.strings(),/42 messages and 70 protocol records/);
+  assert.ok(!v.get('Clear history'));
+  await v.click('Delete');
+  assert.deepEqual(v.calls.at(-1),{op:'history_purge',selector,message:first.message});
+  assert.match(v.strings(),/1 message and 2 protocol records/);
   assert.match(v.strings(),/Separately saved files/);
-  const submit=v.get('Clear all history');
+  const submit=v.get('Delete message');
   const pending=submit.onclick();
   assert.ok(!v.get(first.text));
   await submit.onclick();
-  assert.deepEqual(v.calls.at(-1),{op:'delete_history',selector,revision:'all',confirm:true});
+  assert.deepEqual(v.calls.at(-1),{op:'delete_history',selector,message:first.message,revision:'one',confirm:true});
   assert.equal(v.calls.length,4);
   complete({deleted:true,enabled:true});
   await pending;
@@ -165,6 +192,11 @@ test('purge previews exact scope, cancels cleanly, prevents double submits and r
 });
 
 test('a single purge never expands to a whole connection and changed revisions require a fresh decision',async()=>{
+  const expanded=fixture(op=>op==='conversation_history'?result:{revision:'bad',count:2,packets:8});
+  await expanded.click('View history');
+  await expanded.click('Delete');
+  assert.ok(!expanded.get('Delete message'));
+  assert.equal(expanded.calls.length,2);
   const v=fixture(op=>{
     if(op==='conversation_history') return result;
     if(op==='history_purge') return {revision:'expected',count:1,packets:0};
@@ -190,16 +222,16 @@ test('late message and packet results are discarded, stale confirmation never ac
   resolve(result);
   await opening;
   assert.ok(!a.get(first.text));
-  const b=fixture(op=>op==='conversation_history'?result:op==='history_purge'?{revision:'r',count:2,packets:1}:
+  const b=fixture(op=>op==='conversation_history'?result:op==='history_purge'?{revision:'r',count:1,packets:1}:
     op==='message_protocol'?{items:[{kind:'notice',at:now,direction:'incoming',ref:'p'}],next:null}:wait());
   await b.click('View history');
   await b.click('Inspect');
   const fetching=b.click('notice');
-  await b.click('Clear history');
+  await b.click('Delete',1);
   resolve({body:'private response'});
   await fetching;
   assert.equal(b.renders.length,0);
   b.lock();
-  await b.click('Clear all history');
+  await b.click('Delete message');
   assert.equal(b.calls.at(-1).op,'history_purge');
 });

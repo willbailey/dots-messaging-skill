@@ -5,7 +5,7 @@ import {historySelector} from "./activity.mjs";
 import {boundChannel} from "./channels.mjs";
 import {setSharing} from "./connections.mjs";
 
-const incomingDefault="Promptly tell me privately when a verified incoming message or attachment needs my attention. Ask one concrete question if I need to decide something.";
+const incomingDefault="Notify me privately when messages arrive. Ask before sharing personal context unless I’ve already approved it. Keep these instructions up to date based on my feedback in our private chat.";
 const behaviorFields={
   incoming_settings:[], set_incoming:["instructions","revision"],
   connection_settings:[],
@@ -37,7 +37,10 @@ async function behaviorTarget(s,row,now){
   if(b.durable) boundChannel(s,row,channel,now);
   const binding=await hash(JSON.stringify([s.owner,s.origin,b,channel]));
   const instructions=access.steering??"";
-  const revision=await hash(JSON.stringify([binding,row.instructionEdit?.revision??null,instructions]));
+  const incoming=incomingView(s);
+  // An inherited draft must not overwrite a newer owner preference.
+  const revision=await hash(JSON.stringify([binding,row.instructionEdit?.revision??null,instructions,
+    ...(instructions?[]:[incoming.revision])]));
   const policy=row.sharing, expiresAt=policy?.expiresAt??null;
   const active=!!(b.durable && policy?.policy && (expiresAt===null || expiresAt>now) &&
     (!row.sharingEdit || row.sharingEdit.binding===binding));
@@ -45,8 +48,9 @@ async function behaviorTarget(s,row,now){
     room:row.id,channel,peer:b.peer,site:b.site,fingerprint:b.fingerprint,title:b.title,
     scope:b.scope,expiresAt:b.exp,durable:!!b.durable,canShare:!!b.durable,
     instructions,revision,...editOrigin(row.instructionEdit,!!instructions),
+    defaultInstructions:incoming.instructions,effectiveInstructions:instructions||incoming.instructions,
     sharing:{policy:active?policy.policy:"",active,expiresAt,revision:row.sharingRevision??"none",
-      ...editOrigin(row.sharingEdit,!!policy)},incoming:incomingView(s)
+      ...editOrigin(row.sharingEdit,!!policy)},incoming
   }};
 }
 

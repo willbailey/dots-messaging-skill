@@ -676,9 +676,22 @@ time{font-variant-numeric:tabular-nums}
 .settings .setting-actions button{min-height:2.75rem;padding:.5rem .8rem;font-size:.9rem;margin:0}
 .settings[aria-busy=true] .setting-actions{opacity:.6}
 .settings output:empty{display:none}
-.permissions .revoke-check{display:flex;flex-wrap:wrap;gap:.45rem}
-.permissions .revoke-check p{width:100%;margin:0}
-.permissions .revoke-check button{margin-top:.2rem;min-height:2.75rem;font-size:.9rem;padding:.5rem .8rem}
+.settings-host:empty{display:none}
+.settings-host .settings{border:0;border-bottom:1px solid #e5e5e5;padding:.35rem 0 1rem;margin:0 0 .65rem}
+.settings-host .settings label{margin:.5rem 0 0}
+.settings-host .settings textarea{resize:vertical;field-sizing:content;min-height:7.5rem;line-height:1.5;padding:.85rem;border-color:#d2d2d2}
+.settings-host .settings textarea:focus{border-color:#333;outline:1px solid #333;outline-offset:0}
+.settings-host .setting-actions button.secondary{border:0;padding-inline:0;color:#555;margin-right:.65rem}
+button.revoke-access{color:#ba1b24;background:white;border-color:#ebc3c5;font-weight:600}
+button.revoke-access:not(:disabled):hover{background:#fff3f3;color:#a3131b;border-color:#ba1b24}
+.permission-alert{width:min(22rem,calc(100% - 2.5rem));color:#151515;background:#fff;border:0;border-radius:1.15rem;padding:1.25rem;margin:auto;box-shadow:0 14px 56px #0002}
+.permission-alert::backdrop{background:rgb(0 0 0 / 35%)}
+.permission-alert strong{font-size:1.12rem;letter-spacing:-.02em}
+.permission-alert p{margin:.55rem 0 1.2rem;line-height:1.5}
+.permission-alert .alert-actions{display:flex;flex-wrap:wrap;gap:.6rem;justify-content:flex-end}
+.permission-alert .alert-actions button{margin:0;width:auto;min-height:2.75rem;font-size:.9rem;padding:.65rem .8rem}
+.permission-alert .alert-actions button.danger{color:#fff;background:#bc1a25;border-color:transparent}
+.permission-alert .alert-actions button.danger:hover{background:#a2131b}
 .permissions .badge{font-weight:600;background:#eee;color:#222}
 .permissions p{font-size:.9rem;unicode-bidi:plaintext}
 .permissions code{background:#f6f6f6}

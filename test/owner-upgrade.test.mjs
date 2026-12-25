@@ -393,7 +393,12 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
       assert.ok(incoming.defaultInstructions);
       assert.equal(incoming.instructions,edited?expectedSettings.incoming.instructions:incoming.defaultInstructions);
       const settings=await side.tool("connection_settings",{room:id});
-      if(edited)assert.deepEqual(settings,expectedSettings);
+      if(edited)assert.deepEqual(settings,{
+        ...expectedSettings,
+        effectiveInstructions:expectedSettings.instructions,
+        defaultInstructions:expectedSettings.incoming.instructions,
+        incoming:{...expectedSettings.incoming,defaultInstructions:"Notify me privately when messages arrive. Ask before sharing personal context unless I’ve already approved it. Keep these instructions up to date based on my feedback in our private chat."}
+      });
       if(primary)assert.deepEqual(history.items.filter(i=>i.agentReadAt).map(i=>i.message),[third,first]);
       assert.deepEqual(settings.incoming,incoming);
       assert.deepEqual(await (await side.api({op:"connection_settings",selector})).json(),settings);
@@ -458,3 +463,6 @@ test("0.9.4 ZIP preserves the owner display, current invitation and connections 
 const priorCandidate="release/dot-messaging-0.8.0.zip";
 if(existsSync(priorCandidate))test("prior 0.8.0 candidate also preserves encrypted packets and their saved-message links",
   t=>exercise(t,priorCandidate,"dee38fe4ace1c6ac36e78cef1259657f12013bbeb1ac907a73fb12742df7b7b1",true));
+
+test("0.9.5 preserves instructions, sharing, active image decisions and history when upgrading Permissions",
+  t=>exercise(t,"downloads/dot-messaging-0.9.5.zip","6b577ad6f249efde87af5e3ae573357e35ae21b13be18220c00a3fce25de1253",true,"primary"));

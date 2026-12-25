@@ -107,7 +107,8 @@ try{
   assert.equal((await tool('incoming_settings',{})).instructions,'Tell me about decisions privately.');
   await shot('incoming');
   await button('Reset to default').click();
-  await page.getByText('Promptly tell me privately',{exact:false}).first().waitFor();
+  const guidance='Notify me privately when messages arrive. Ask before sharing personal context unless I’ve already approved it. Keep these instructions up to date based on my feedback in our private chat.';
+  await page.getByText(guidance,{exact:true}).first().waitFor();
   assert.equal((await tool('incoming_settings',{})).instructions,(await tool('incoming_settings',{})).defaultInstructions);
   signedIn=false;
   await page.goto(url);
@@ -203,8 +204,36 @@ try{
   await page.keyboard.press('Enter');
   await connection('Messages');
   assert.equal(await page.locator('.hist-body').count(),7);
+  const feed=page.locator('.hist-feed');
+  async function pageScroll(){
+    const layout=await feed.evaluate(el=>{
+      const css=getComputedStyle(el);
+      const bounds=el.getBoundingClientRect();
+      return {overflow:css.overflowY,maxHeight:css.maxHeight,scrollTop:el.scrollTop,
+        containsAll:Array.from(el.children).every(item=>{
+          const {top,bottom}=item.getBoundingClientRect();
+          return top>=bounds.top-1 && bottom<=bounds.bottom+1;
+        })};
+    });
+    assert.deepEqual(layout,{overflow:'visible',maxHeight:'none',scrollTop:0,containsAll:true});
+    assert.equal(await page.getByRole('button',{name:/^Clear (all )?history$/,includeHidden:true}).count(),0);
+  }
+  await pageScroll();
   await shot('messages');
+  const scroll=await feed.evaluate(el=>{
+    const doc=document.scrollingElement;
+    doc.scrollTop=0;
+    const before=doc.scrollTop;
+    el.querySelectorAll('.hist-body')[6].scrollIntoView({block:'end',behavior:'instant'});
+    const after=doc.scrollTop;
+    const nested=el.scrollTop;
+    doc.scrollTop=0;
+    return {before,after,nested};
+  });
+  assert.ok(scroll.after>scroll.before,'document should scroll to the final message');
+  assert.equal(scroll.nested,0);
   await page.setViewportSize({width:1240,height:860});
+  await pageScroll();
   await shot('messages-desktop');
   await page.setViewportSize({width:390,height:844});
   await page.goBack();
@@ -218,27 +247,53 @@ try{
   await shot('details');
   await nav('Permissions').click();
   await connection('Permissions');
+  const instructions=page.getByRole('textbox',{name:'Custom instructions',exact:true});
+  async function checkPermissions(expected){
+    await instructions.waitFor();
+    assert.ok(await instructions.isEditable());
+    assert.equal(await instructions.inputValue(),expected);
+    assert.equal(await page.locator('.access-panel h4').first().textContent(),'Custom instructions');
+    assert.equal(await instructions.evaluate(el=>el.closest('details, [hidden]')===null &&
+      el.getBoundingClientRect().top>=0 && el.getBoundingClientRect().bottom<=innerHeight),true);
+    assert.equal(await page.locator('.access-panel textarea').count(),1);
+    assert.equal(await page.getByRole('button',{name:/Edit instructions|Add rule|Edit rule|Review sharing|Approve sharing/}).count(),0);
+    assert.doesNotMatch(await page.locator('.access-panel:visible').innerText(),/PNG|file needs your own decision/i);
+  }
+  await checkPermissions('Keep suggestions short and ask me about weather changes.');
+  await button('Reset to default').click();
+  await button('Reset to default').waitFor({state:'hidden'});
+  await checkPermissions(guidance);
   await shot('permissions');
-  await button('Edit instructions').click();
-  await page.locator('.settings textarea').fill('Keep answers brief.');
+  await page.setViewportSize({width:1240,height:860});
+  await checkPermissions(guidance);
+  await shot('permissions-desktop');
+  await page.setViewportSize({width:390,height:844});
+  await instructions.fill('Keep answers brief.');
   await button('Save instructions').click();
-  await page.getByText('Keep answers brief.',{exact:true}).first().waitFor();
-  await button('Add rule').click();
-  await page.locator('.settings textarea').fill('Only share lunch availability for our planning in private chat.');
-  await button('Review sharing').click();
-  await button('Approve sharing').scrollIntoViewIfNeeded();
-  await shot('review');
-  await button('Approve sharing').click();
-  await button('Revoke sharing').click();
-  await button('Confirm removal').click();
-  await button('Add rule').waitFor();
+  await button('Reset to default').waitFor();
+  await checkPermissions('Keep answers brief.');
+  assert.equal(await button('Revoke sharing').count(),0);
+  const revoke=button('Revoke access');
+  const [red,green,blue]=await revoke.evaluate(el=>getComputedStyle(el).color.match(/\d+/g).map(Number));
+  assert.ok(red>green && red>blue,'Revoke access should be red');
+  const modal=page.getByRole('alertdialog');
+  await revoke.click();
+  await modal.waitFor();
+  assert.equal(await modal.evaluate(el=>el.matches('dialog:modal')),true);
+  assert.ok(await modal.getByRole('button',{name:'Confirm revocation'}).isVisible());
+  await shot('revoke');
+  await page.keyboard.press('Escape');
+  await modal.waitFor({state:'hidden'});
+  assert.equal(await button('Confirm revocation').count(),0);
+  assert.ok(await revoke.isEnabled());
+  assert.equal(await instructions.inputValue(),'Keep answers brief.');
   await button('All connections').click();
   await overview();
   await weekend.click();
   await connection('Messages');
   await nav('Permissions').click();
   await connection('Permissions');
-  await page.getByText('Keep answers brief.',{exact:true}).first().waitFor();
+  await checkPermissions('Keep answers brief.');
   await nav('Messages').click();
   await connection('Messages');
   await page.locator('.hist-body').first().waitFor();
@@ -249,7 +304,6 @@ try{
   await search.press('Enter');
   await button('Reset search').waitFor();
   assert.equal(await page.locator('.hist-body').count(),1);
-  const feed=page.locator('.hist-feed');
   const more=feed.getByRole('button',{name:'Message actions',exact:true});
   const erase=feed.getByRole('button',{name:'Delete',exact:true});
   assert.equal(await erase.count(),0);
@@ -275,9 +329,7 @@ try{
   assert.equal(await more.nth(1).getAttribute('aria-expanded'),'true');
   assert.equal(await erase.count(),1);
   await more.nth(1).click();
-  await button('Clear history').click();
-  await button('Clear all history').waitFor();
-  await button('Keep').click();
+  await pageScroll();
   assert.equal(await page.locator('.hist-body').count(),7);
   await nav('Events').click();
   await connection('Events');
@@ -301,6 +353,22 @@ try{
   await page.locator('.channel').filter({hasText:'Book club'}).click();
   await page.getByText('No messages saved here yet.',{exact:true}).waitFor();
   assert.doesNotMatch(await page.locator('main').textContent(),samplePrivate);
+  await nav('Permissions').click();
+  await button('Revoke sharing').waitFor();
+  await checkPermissions(guidance);
+  const approved=page.getByText('Share only the title of the book we chose for the next meeting.',{exact:true}).first();
+  assert.ok(await approved.isVisible());
+  await button('Revoke sharing').click();
+  await modal.waitFor();
+  assert.equal(await modal.evaluate(el=>el.matches('dialog:modal')),true);
+  assert.ok(await modal.getByRole('button',{name:'Confirm removal'}).isVisible());
+  await button('Confirm removal').scrollIntoViewIfNeeded();
+  await shot('review');
+  await button('Confirm removal').click();
+  await approved.waitFor({state:'detached'});
+  assert.equal(await button('Revoke sharing').count(),0);
+  assert.equal(await button('Add rule').count(),0);
+  assert.equal(await instructions.inputValue(),guidance);
   await button('All connections').click();
   await overview();
   assert.deepEqual(errors,[]);

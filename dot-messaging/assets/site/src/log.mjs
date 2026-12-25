@@ -57,6 +57,7 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
   }
   async function browse(query='',cursors=[],target=null) {
     if (!ready()) return;
+    const navigating=!content.hidden;
     const key=++epoch;
     const before=cursors.at(-1);
     toggle.textContent='Hide history';
@@ -105,10 +106,7 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
       const count=page.items.length;
       const nav=add(content,'div','','hist-actions hist-nav');
       const feed=add(content,'ol','','hist-feed');
-      feed.setAttribute('tabindex','0');
       feed.setAttribute('aria-label',query?'Matching messages in this page':'Saved messages, oldest to newest');
-      const footer=add(content,'div','','hist-actions');
-      const confirmArea=add(content,'div','','hist-confirm');
       let active=null;
       function collapse() {
         if (!active) return;
@@ -130,32 +128,27 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
         return ()=>active===context && current(key);
       }
       async function purge(button,panel,message) {
-        const single=message!==undefined;
+        if (!isId(message)) return;
         const still=focusPanel(button,panel,'Cancel');
         if (!still) return;
         panel.className='hist-purge';
         panel.setAttribute('role','group');
-        const title=single?'Delete this saved message?':'Clear this connection’s history?';
+        const title='Delete this saved message?';
         panel.setAttribute('aria-label',title);
         add(panel,'p','Checking what would be deleted…');
-        const args=single?{selector,message}:{selector};
+        const args={selector,message};
         try {
           const plan=await call('history_purge',args);
           if (!still()) return;
-          if (typeof plan?.revision!=='string' || !plan.revision || !number(plan.count) ||
-              !number(plan.packets) || (single && plan.count!==1)) throw Error('Unavailable');
+          if (typeof plan?.revision!=='string' || !plan.revision ||
+              !number(plan.packets) || plan.count!==1) throw Error('Unavailable');
           panel.replaceChildren();
-          if (!plan.count && !plan.packets) {
-            add(panel,'p','No saved messages or packets to delete.');
-            return;
-          }
           add(panel,'strong',title);
-          add(panel,'p','This permanently removes '+qty(plan.count,'message')+' and '+
-            qty(plan.packets,'protocol record')+(single?'':' across the entire connection, including other pages and search results')+
+          add(panel,'p','This permanently removes 1 message and '+qty(plan.packets,'protocol record')+
             ' from your Site. Separately saved files and the other Site’s copies stay intact.');
           const buttons=add(panel,'div','','hist-actions');
           const cancel=action(buttons,'Keep',()=>{if (still()) {collapse();move(button);}});
-          action(buttons,single?'Delete message':'Clear all history',async()=>{
+          action(buttons,'Delete message',async()=>{
             if (!still()) return;
             // Invalidate this entire view before sending the irreversible
             // request. Ignore detached controls and never retry on error.
@@ -173,7 +166,7 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
             }
             writing=false;
             if (!current(key)) return;
-            close(single?'Saved message deleted.':'Saved history cleared.');
+            close('Saved message deleted.');
             await refresh();
           },'danger hist-erase');
           move(cancel);
@@ -319,16 +312,15 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
           query?(before?'No more matches.':'No matching messages.'):'No messages saved here yet.';
         add(feed,'li',label,'hist-empty');
       }
-      if (before) action(footer,'Newer',()=>browse(query,cursors.slice(0,-1)));
+      if (before) action(add(content,'div','','hist-actions'),'Newer',()=>browse(query,cursors.slice(0,-1)));
       if (!target && page.next!==null) action(nav,'Older messages',()=>browse(query,[...cursors,page.next]));
-      if (!target) {
-        const clear=action(footer,'Clear history',btn=>purge(btn,confirmArea),'danger hist-clear');
-        clear.setAttribute('aria-expanded','false');
+      // Keep the connection header in view on entry. After a page replacement,
+      // anchor to the search bar, never to the full (potentially tall) list.
+      if (!onOpen || target) move(title);
+      else if (navigating) {
+        title.focus?.({preventScroll:true});
+        search.scrollIntoView?.({block:'nearest'});
       }
-      confirmArea.hidden=true;
-      if(!query && !target) feed.scrollTop=feed.scrollHeight;
-      if (!onOpen) move(title);
-      else if (query || cursors.length) move(feed);
     } catch {
       if (current(key)) close('Saved messages unavailable. Refresh to check access.');
     }
@@ -368,8 +360,7 @@ export const logStyles=`
 .hist-content .hist-search{gap:.5rem}
 .hist-content .hist-search input{border:0;border-radius:.8rem;background:#f4f4f4;padding:.5rem .8rem;font-size:1rem;letter-spacing:-.015em}
 .overview .hist-search .hist-submit{background:transparent;border:none;color:#333;padding:.5rem .1rem .5rem .25rem}
-.overview .hist-panel .hist-clear{color:#666;background:none;border:0;font-size:.84rem;font-weight:500;padding-right:0}
-.overview .hist-panel .hist-clear:hover,.overview .hist-search .hist-submit:hover{background:transparent;text-decoration:underline;color:#171717}
+.overview .hist-search .hist-submit:hover{background:transparent;text-decoration:underline;color:#171717}
 
 .hist-bar,.hist-line,.hist-actions,.hist-search{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .65rem}
 .hist-line,.hist-bar{justify-content:space-between}
@@ -379,7 +370,7 @@ export const logStyles=`
 .hist-search{margin:.8rem 0 .5rem;gap:.4rem}
 .hist-search input{flex:1 1 8rem;min-width:0;min-height:2.75rem;width:auto;margin:0;border:1px solid #adadad;background:white;color:#171717;border-radius:.8rem;padding:.55rem .75rem;font:inherit}
 .hist-nav:not(:empty){margin-top:.65rem;justify-content:center}
-.hist-feed{display:grid;gap:.9rem;list-style:none;margin:.8rem 0;padding:.15rem .25rem;grid-template-columns:minmax(0,1fr);max-height:42rem;max-height:clamp(17rem,calc(100dvh - 23rem),46rem);overflow:auto;scroll-padding:.7rem}
+.hist-feed{display:grid;gap:.9rem;list-style:none;margin:.8rem 0;padding:.15rem .25rem;grid-template-columns:minmax(0,1fr)}
 .hist-day{justify-self:center;font-size:.8rem;font-weight:600;color:#5d5d5d;margin:.5rem 0}
 .hist-day:first-child{margin-top:0}
 .hist-entry{display:grid;grid-template-columns:minmax(0,1fr);min-width:0}
@@ -402,7 +393,6 @@ export const logStyles=`
 .hist-details{padding:.2rem .1rem .75rem}
 .hist-attachment{min-width:0;max-width:100%}
 .hist-panel .wire{margin:.55rem 0;overflow-wrap:anywhere}
-.hist-panel .hist-clear{margin-left:auto}
 .overview .hist-panel .hist-packet{display:block;width:100%;margin:.5rem 0;text-align:left;font:600 .86rem ui-monospace,monospace;overflow-wrap:anywhere}
 .hist-packet .hist-line{font:400 .8rem/1.5 system-ui,sans-serif;margin-top:.25rem}
 .hist-purge{border:1px solid #8b8b8b;background:#f5f5f5;color:#202020;padding:.85rem;border-radius:.85rem;margin-top:.7rem}

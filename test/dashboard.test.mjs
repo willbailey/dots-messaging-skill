@@ -6,6 +6,7 @@ import {grantBinding} from '../dot-messaging/assets/site/src/rooms.mjs';
 import {hash, uid} from '../dot-messaging/assets/site/src/security.mjs';
 
 const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+const peerDefault='Notify me privately when messages arrive. Ask before sharing personal context unless I’ve already approved it. Keep these instructions up to date based on my feedback in our private chat.';
 const title = '<img src=x onerror="alert(1)"> & other plans';
 function snapshot(now = Date.now()) {
   return {asOf:now,channels:[
@@ -29,6 +30,8 @@ async function view(data, query, preview) {
           children.map(n=>n.querySelector?.(selector)).find(Boolean);
       },
       focus(){this.focused=true;},
+      showModal(){assert.equal(this.tag,'dialog');assert.ok(!this.open);this.open=true;},
+      close(){this.open=false;this.onclose?.();},
       replaceChildren(...nodes) { children.splice(0,children.length,...nodes); },
       setAttribute(k,v){this[k]=v;},insertBefore(){},
       set innerHTML(s){assert.fail('untrusted HTML')}, textContent:''};
@@ -383,7 +386,7 @@ test('history remains readable without a limit editor for existing capped and un
     assert.ok(!v.get('Connection details') && !v.get('View history'));
     assert.equal(v.all().find(n=>n.className==='event-journal').hidden,true);
     assert.ok(v.get('A saved message'));
-    assert.ok(v.get('Delete') && v.get('Clear history'));
+    assert.ok(v.get('Delete') && !v.get('Clear history') && !v.get('Clear all history'));
     assert.deepEqual(v.calls.slice(2),[readHistory]);
     await v.get('Details').onclick();
     assert.ok(v.get('Connection details'));
@@ -518,7 +521,7 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   await v.get('Save instructions').onclick();
   assert.ok(v.get('Summarize any changes.'));
   await v.get('Reset to default').onclick();
-  assert.match(v.strings(),/Promptly tell me privately/);
+  assert.ok(v.get(peerDefault));
   await v.get('Incoming messages').onclick();
   await v.get('Your Site and fingerprint').onclick();
   assert.ok(v.get('https://dot.birch.example'));
@@ -527,27 +530,33 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   await v.openDetails(1);
   assert.ok(v.get('Send Dot read receipts · Off'));
   assert.ok(v.get('Version unknown'));
+  await v.get('Permissions').onclick();
+  assert.equal(v.get('Permissions').tag,'button');
+  const custom=()=>v.all().find(n=>n.tag==='textarea' && n['aria-label']==='Custom instructions');
+  assert.ok(v.get('Custom instructions'));
+  assert.equal(custom().value,peerDefault);
+  const shared='Share only the title of the book we chose for the next meeting.';
+  assert.ok(v.get(shared));
+  v.get('Revoke sharing').onclick();
+  await v.get('Confirm removal').onclick();
+  assert.ok(!v.get(shared));
+  assert.ok(!v.get('Add rule'));
   v.get('All connections').onclick();
   await v.channel().onclick();
   await v.get('Permissions').onclick();
-  assert.equal(v.get('Permissions').tag,'button');
-  assert.ok(v.get('Connection instructions'));
-  v.get('Add rule').onclick();
-  v.all().find(n=>n.tag==='textarea').value='Share only the selected trail.';
-  v.get('Review sharing').onclick();
-  await v.get('Approve sharing').onclick();
-  assert.ok(v.get('Share only the selected trail.'));
-  v.get('Revoke sharing').onclick();
-  await v.get('Confirm removal').onclick();
-  assert.ok(!v.get('Share only the selected trail.'));
+  assert.ok(custom().value.length>0);
+  assert.ok(!v.get('Approved sharing') && !v.get('Add rule'));
   v.get('Revoke access').onclick();
+  const modal=v.all().find(n=>n.tag==='dialog' && n.open);
+  assert.equal(modal?.role,'alertdialog');
   assert.ok(v.get('Confirm revocation'));
   v.get('Cancel').onclick();
+  assert.equal(modal.open,false);
   assert.ok(!v.get('Confirm revocation'));
-  assert.equal(v.get('Revoke access').hidden,false);
+  assert.ok(!v.get('Revoke access').hidden);
   assert.ok(v.get('a'.repeat(64)));
   await v.get('Details').onclick();
-  assert.ok(!v.get('Revoke access') && !v.get('Connection instructions'));
+  assert.ok(!v.get('Revoke access') && !v.get('Custom instructions') && !custom());
   assert.ok(v.get('Last read receipt from peer Dot'));
   assert.ok(v.get('Send Dot read receipts · On') && !v.get('Send Dot read receipts · Off'));
   assert.match(v.strings(),/Peer reports v\d+\.\d+\.\d+/);
@@ -590,9 +599,8 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   await v.get('Delete').onclick();
   assert.ok(v.get('Delete message'));
   v.get('Keep').onclick();
-  await v.get('Clear history').onclick();
-  assert.ok(v.get('Clear all history'));
-  v.get('Keep').onclick();
+  assert.ok(!v.get('Clear history') && !v.get('Clear all history'));
+  assert.equal(v.all().find(n=>n.className==='hist-feed').scrollTop,undefined);
   assert.equal(messages().length,7);
   assert.equal(v.calls.length,0);
 });
@@ -706,7 +714,6 @@ test('the favicon follows the validated owner avatar and is removed on hide, exp
   }
 });
 
-const guidance='Send a private note when something needs a decision.';
 const site='https://test.apricot.chatgpt.site',pin='d'.repeat(64),audience='peer-local';
 async function settingsPage({scope='post',durable=true,override,fail}={}) {
   const snapshotData=withHistory(), now=snapshotData.asOf;
@@ -714,11 +721,14 @@ async function settingsPage({scope='post',durable=true,override,fail}={}) {
   Object.assign(snapshotData.channels[0],{durable,scope,expiresAt:grant.exp});
   const row={id:'local-room',title,direct:{site,fingerprint:pin},members:[grant],mode:'all',
     connection:durable?{title,scope,state:'active',channel:'channel-0'}:undefined};
-  const incoming={instructions:guidance,defaultInstructions:guidance,source:'default',revision:'none',updatedAt:null};
+  const incoming={instructions:peerDefault,defaultInstructions:peerDefault,source:'default',revision:'none',updatedAt:null};
   const local={room:row.id,channel:durable?'channel-0':null,peer:audience,site,fingerprint:pin,
     scope,title,durable,expiresAt:grant.exp,instructions:'Suggest quiet outings.',source:'owner_chat',revision:'r-initial',
     updatedAt:now-3600000,canShare:durable,sharing:{active:false,policy:'',revision:'none',expiresAt:null},
-    incoming,...override};
+    defaultInstructions:peerDefault,incoming,...override};
+  function localResponse(){
+    return Response.json({...local,effectiveInstructions:local.instructions||local.defaultInstructions});
+  }
   let writes=0;
   const v=await view(snapshotData,async args=>{
     const error=fail?.(args);
@@ -729,9 +739,11 @@ async function settingsPage({scope='post',durable=true,override,fail}={}) {
       case 'access_detail': return Response.json({row,host:true,subscribed:true});
       case 'incoming_settings':return Response.json(incoming);
       case 'set_incoming':return Response.json(Object.assign(incoming,changed(),
-        {instructions:args.instructions||guidance}));
-      case 'connection_settings':return Response.json(local);
-      case 'set_connection_instructions':return Response.json(Object.assign(local,changed(),{instructions:args.instructions}));
+        {instructions:args.instructions||peerDefault}));
+      case 'connection_settings':return localResponse();
+      case 'set_connection_instructions':
+        Object.assign(local,changed(),{instructions:args.instructions});
+        return localResponse();
       case 'set_sharing': {
         local.sharing={policy:args.policy,active:!!args.policy,expiresAt:args.expiresAt,...changed()};
         return Response.json({revision:local.sharing.revision});
@@ -740,8 +752,7 @@ async function settingsPage({scope='post',durable=true,override,fail}={}) {
     }
   });
   const edit=label=>v.all().find(x=>x.tag==='textarea' && x['aria-label']===label);
-  const expiry=()=>v.all().find(x=>x.type==='datetime-local');
-  return {...v,local,edit,expiry,permissions:async()=>{
+  return {...v,local,edit,permissions:async()=>{
     await v.channel().onclick();
     await v.get('Permissions').onclick();
   }};
@@ -755,12 +766,12 @@ test('incoming settings stay private until opened, honor the 500 character limit
   assert.equal(trigger['aria-expanded'],'false');
   await trigger.onclick();
   assert.deepEqual(v.calls.at(-1),{op:'incoming_settings'});
-  assert.ok(v.get(guidance));
+  assert.ok(v.get(peerDefault));
   assert.equal(trigger['aria-expanded'],'true');
   assert.ok(!v.get('Reset to default'));
   v.get('Edit instructions').onclick();
   const field=v.edit('Instructions');
-  assert.equal(field.value,guidance);
+  assert.equal(field.value,peerDefault);
   assert.equal(field.maxLength,500);
   const save=v.get('Save instructions');
   for(const text of ['   ','q'.repeat(501)]){
@@ -776,15 +787,68 @@ test('incoming settings stay private until opened, honor the 500 character limit
   assert.equal(field.value,'');
   await v.get('Reset to default').onclick();
   assert.deepEqual(v.calls.at(-1),{op:'set_incoming',revision:'v-1',instructions:''});
-  assert.ok(v.get(guidance));
+  assert.ok(v.get(peerDefault));
   assert.ok(!v.get('Reset to default'));
   v.get('Edit instructions').onclick();
   const abandoned=v.edit('Instructions'),stale=v.get('Save instructions');
   await trigger.onclick();
   assert.equal(abandoned.value,'');
-  assert.ok(!v.get(guidance));
+  assert.ok(!v.get(peerDefault));
   await stale.onclick();
   assert.equal(v.calls.length,5);
+});
+
+test('Permissions opens directly on the editable default without writing any preferences or grants',async()=>{
+  const v=await settingsPage({override:{instructions:'',source:'default'}});
+  await v.permissions();
+  const nodes=v.all();
+  const field=v.edit('Custom instructions');
+  assert.equal(nodes.find(n=>n.tag==='h4').textContent,'Custom instructions');
+  assert.equal(field.value,peerDefault);
+  assert.ok(!field.hidden && !field.disabled && !field.readOnly);
+  assert.equal(nodes.filter(n=>n.tag==='textarea').length,1);
+  for (const label of [pin,'Revoke access']) {
+    assert.ok(nodes.indexOf(field)<nodes.indexOf(v.get(label)),label);
+  }
+  assert.ok(!v.get('Edit instructions') && !v.get('Reset to default'));
+  assert.doesNotMatch(v.strings(),/PNG|file needs your own decision/i);
+  for(const bad of ['   ','x'.repeat(501)]){
+    field.value=bad;
+    field.oninput();
+    await v.get('Save instructions')?.onclick();
+  }
+  assert.equal(v.calls.length,5);
+  assert.equal(v.local.instructions,'');
+  const draft='<img src=x> Alert me for every update.';
+  field.value=draft;
+  field.oninput();
+  const save=v.get('Save instructions');
+  assert.ok(!save.hidden && !save.disabled);
+  await Promise.all([save.onclick(),save.onclick()]);
+  assert.deepEqual(v.calls.slice(5),[{op:'set_connection_instructions',selector,peer:audience,
+    fingerprint:pin,revision:'r-initial',instructions:draft}]);
+  assert.equal(v.edit('Custom instructions').value,draft);
+  assert.ok(!v.all().some(n=>n.tag==='img'));
+  assert.equal(v.local.sharing.active,false);
+});
+
+test('leaving Permissions discards a draft and invalidates its save control',async()=>{
+  for(const action of ['details','hide','switch']){
+    const v=await settingsPage();
+    await v.permissions();
+    const field=v.edit('Custom instructions');
+    field.value='Unsaved private instructions';
+    field.oninput();
+    const save=v.get('Save instructions');
+    if(action==='details')await v.get('Details').onclick();
+    if(action==='hide'){v.doc.hidden=true;v.hooks.visibilitychange();}
+    if(action==='switch')v.get('All connections').onclick();
+    assert.equal(field.value,'');
+    assert.ok(!v.edit('Custom instructions'));
+    await save.onclick();
+    assert.equal(v.calls.length,5);
+    assert.equal(v.local.instructions,'Suggest quiet outings.');
+  }
 });
 
 test('peer guidance changes only the pinned local context, independently of sharing and the Site-wide rule',async()=>{
@@ -792,81 +856,90 @@ test('peer guidance changes only the pinned local context, independently of shar
     const v=await settingsPage({scope,durable});
     await v.permissions();
     assert.deepEqual(v.calls.slice(2),[readHistory,{op:'access_detail',selector},{op:'connection_settings',selector}]);
-    assert.ok(v.get('Connection instructions'));
+    assert.ok(v.get('Custom instructions'));
     assert.doesNotMatch(v.strings(),/Active here · until revoked|Messaging · Until revoked/i);
-    if(scope==='read')assert.match(v.strings(),/notifications only/);
-    assert.equal(!!v.get('Add rule'),durable);
-    assert.ok(!v.get(guidance));
-    v.get('Edit instructions').onclick();
-    const field=v.edit('Instructions');
+    if(scope==='read')assert.match(v.strings(),/notifications only/i);
+    assert.ok(!v.get('Add rule') && !v.get('Approved sharing'));
+    assert.ok(!v.get(peerDefault));
+    const field=v.edit('Custom instructions');
     assert.equal(field.value,'Suggest quiet outings.');
+    assert.equal(field.maxLength,500);
+    assert.ok(!v.get('Edit instructions'));
+    assert.ok(!v.all().some(n=>n.tag==='button' && n.textContent==='Save instructions' && !n.hidden));
     field.value='Avoid noisy venues.';
+    field.oninput();
     await v.get('Save instructions').onclick();
     const target={op:'set_connection_instructions',selector,peer:audience,fingerprint:pin};
     assert.deepEqual(v.calls.at(-1),{...target,revision:'r-initial',instructions:'Avoid noisy venues.'});
-    assert.ok(v.get('Avoid noisy venues.'));
-    await v.get('Clear instructions').onclick();
+    assert.equal(v.edit('Custom instructions').value,'Avoid noisy venues.');
+    await v.get('Reset to default').onclick();
     assert.deepEqual(v.calls.at(-1),{...target,revision:'v-1',instructions:''});
-    assert.ok(!v.get('Avoid noisy venues.'));
-    assert.ok(!v.get('Clear instructions'));
+    assert.equal(v.edit('Custom instructions').value,peerDefault);
+    assert.ok(!v.get('Reset to default'));
     assert.equal(v.calls.length,7);
   }
 });
 
-test('sharing requires review of this exact peer, topic, rule and expiry, then rereads after approve and revoke',async()=>{
-  const v=await settingsPage();
+function activeShare(){
+  return {active:true,policy:'Only available meeting times. <script>never run</script>',
+    expiresAt:Date.now()+3600000,revision:'r-sharing'};
+}
+
+test('existing sharing is visible below instructions and only revocable for this exact approved peer',async()=>{
+  const sharing=activeShare();
+  const v=await settingsPage({override:{sharing}});
   await v.permissions();
-  v.get('Add rule').onclick();
-  const text='Only available meeting times. <script>never run</script>';
-  const field=v.edit('What may your Dot share?');
-  assert.equal(field.maxLength,500);
-  field.value=text;
-  const review=v.get('Review sharing');
-  v.expiry().value='2001-10-11T11:30';
-  review.onclick();
-  assert.ok(!v.get('Approve sharing'));
-  assert.match(v.strings(),/future local time/);
-  const future=new Date();
-  future.setFullYear(future.getFullYear()+1,5,15);
-  future.setHours(14,0,0,0);
-  v.expiry().value=future.getFullYear()+'-06-15T14:00';
-  review.onclick();
-  assert.equal(v.calls.length,5);
-  assert.equal(v.get(text).tag,'p');
-  assert.equal(v.all().filter(n=>n.textContent===text).length,1);
-  assert.ok(!v.all().some(n=>n.tag==='script'));
-  const card=v.all().find(n=>n.className==='setting-share');
-  assert.ok([site,title,pin,text].every(t=>card.children.some(n=>n.textContent===t)));
+  assert.equal(v.get(sharing.policy).tag,'p');
+  assert.equal(v.all().filter(n=>n.textContent===sharing.policy).length,1);
+  assert.ok(!v.all().some(n=>n.tag==='script' || n.type==='datetime-local'));
+  assert.equal(v.all().filter(n=>n.tag==='textarea').length,1);
+  assert.ok(v.all().indexOf(v.edit('Custom instructions'))<v.all().indexOf(v.get('Approved sharing')));
   assert.match(v.strings(),/Expires /);
-  const canceled=v.get('Approve sharing');
-  v.get('Cancel').onclick();
-  await canceled.onclick();
-  assert.equal(v.calls.length,5);
-  assert.equal(v.edit('What may your Dot share?').value,text);
-  v.get('Review sharing').onclick();
-  const approve=v.get('Approve sharing');
-  await Promise.all([approve.onclick(),approve.onclick()]);
-  const target={op:'set_sharing',selector,peer:audience,fingerprint:pin,channel:'channel-0'};
-  const read={op:'connection_settings',selector};
-  assert.deepEqual(v.calls.slice(5),[{...target,revision:'none',policy:text,expiresAt:future.getTime()},read]);
-  assert.equal(v.all().filter(n=>n.textContent===text).length,1);
-  v.get('Edit rule').onclick();
-  assert.equal(v.edit('What may your Dot share?').value,text);
-  v.expiry().value='';
-  v.get('Review sharing').onclick();
-  assert.ok(v.get('Until revoked'));
-  await v.get('Approve sharing').onclick();
-  assert.deepEqual(v.calls.slice(7),[{...target,revision:'v-1',policy:text,expiresAt:null},read]);
+  assert.doesNotMatch(v.strings(),/Add rule|Edit rule|Review sharing|Approve sharing|What may your Dot share/);
+  const field=v.edit('Custom instructions');
+  field.value='Ask before proposing changes.';
+  field.oninput();
+  await v.get('Save instructions').onclick();
+  assert.equal(v.local.sharing,sharing);
+  assert.deepEqual(v.calls.slice(5),[{op:'set_connection_instructions',selector,peer:audience,
+    fingerprint:pin,revision:'r-initial',instructions:'Ask before proposing changes.'}]);
+  assert.ok(v.get(sharing.policy));
   v.get('Revoke sharing').onclick();
   const stale=v.get('Confirm removal');
+  const modal=v.all().find(n=>n.tag==='dialog' && n.open);
+  assert.equal(modal?.role,'alertdialog');
   v.get('Cancel').onclick();
+  assert.equal(modal.open,false);
   await stale.onclick();
-  assert.equal(v.calls.length,9);
+  assert.equal(v.calls.length,6);
   v.get('Revoke sharing').onclick();
-  await v.get('Confirm removal').onclick();
-  assert.deepEqual(v.calls.slice(9),[{...target,revision:'v-2',policy:'',expiresAt:null},read]);
-  assert.ok(v.get('Add rule'));
-  assert.ok(!v.get(text));
+  const confirm=v.get('Confirm removal');
+  await Promise.all([confirm.onclick(),confirm.onclick()]);
+  const target={op:'set_sharing',selector,peer:audience,fingerprint:pin,channel:'channel-0'};
+  assert.deepEqual(v.calls.slice(6),[{...target,revision:'r-sharing',policy:'',expiresAt:null},
+    {op:'connection_settings',selector}]);
+  assert.ok(!v.get('Add rule') && !v.get('Approved sharing') && !v.get('Revoke sharing'));
+  assert.ok(!v.get(sharing.policy));
+  assert.equal(v.edit('Custom instructions').value,'Ask before proposing changes.');
+});
+
+test('revoking a sharing rule keeps an unsaved instruction draft only while its source revision is current',async()=>{
+  for(const concurrent of [true,false]){
+    const sharing=activeShare();
+    const v=await settingsPage({override:{sharing}});
+    await v.permissions();
+    const input=v.edit('Custom instructions');
+    input.value='Tell me about schedule changes.';
+    input.oninput();
+    if(concurrent)Object.assign(v.local,{revision:'newer',instructions:'My latest preference.'});
+    v.get('Revoke sharing').onclick();
+    await v.get('Confirm removal').onclick();
+    assert.equal(v.edit('Custom instructions').value,concurrent?'My latest preference.':'Tell me about schedule changes.');
+    assert.equal(input.value,'');
+    assert.equal(v.local.sharing.active,false);
+    assert.equal(v.local.instructions,concurrent?'My latest preference.':'Suggest quiet outings.');
+    assert.deepEqual(v.calls.slice(5).map(a=>a.op),['set_sharing','connection_settings']);
+  }
 });
 
 test('expired, unbound or inactive rules stay hidden and settings failures leave revocation usable',async()=>{
@@ -876,7 +949,7 @@ test('expired, unbound or inactive rules stay hidden and settings failures leave
     await v.permissions();
     assert.ok(!v.get(policy));
     assert.ok(!v.get('Revoke sharing'));
-    assert.ok(v.get('Add rule'));
+    assert.ok(!v.get('Add rule') && !v.get('Approved sharing'));
   }
   for (const mismatch of [{channel:'wrong'},{fingerprint:'b'.repeat(64)},{title:'different'},{scope:'read'},null]) {
     const v=await settingsPage({override:mismatch,fail:args=>!mismatch && args.op==='connection_settings' &&
@@ -884,13 +957,13 @@ test('expired, unbound or inactive rules stay hidden and settings failures leave
     await v.permissions();
     assert.match(v.strings(),/Instructions unavailable/);
     assert.ok(!v.get('Add rule'));
-    assert.ok(!v.get('Edit instructions'));
+    assert.ok(!v.get('Edit instructions') && !v.get('Save instructions') && !v.edit('Custom instructions'));
     assert.ok(v.get('Revoke access'));
   }
   const v=await settingsPage({fail:args=>args.op==='set_connection_instructions' &&
     Response.json({error:'changed'},{status:409})});
   await v.permissions();
-  const clear=v.get('Clear instructions');
+  const clear=v.get('Reset to default');
   await clear.onclick();
   await clear.onclick();
   assert.match(v.strings(),/Change unconfirmed/);
@@ -898,14 +971,13 @@ test('expired, unbound or inactive rules stay hidden and settings failures leave
   assert.equal(v.calls.length,6);
 });
 
-test('switching connections, leaving Permissions and hiding invalidate approvals and stale responses',async()=>{
+test('switching connections, leaving Permissions and hiding invalidate sharing revocations and stale responses',async()=>{
   for (const action of ['switch','details','hide']) {
-    const v=await settingsPage();
+    const sharing=activeShare();
+    const v=await settingsPage({override:{sharing}});
     await v.permissions();
-    v.get('Add rule').onclick();
-    v.edit('What may your Dot share?').value='Only the current book title.';
-    v.get('Review sharing').onclick();
-    const actionButton=v.get('Approve sharing');
+    v.get('Revoke sharing').onclick();
+    const actionButton=v.get('Confirm removal');
     if(action==='switch'){
       v.get('All connections').onclick();
       await v.channel(1).onclick();
@@ -914,7 +986,7 @@ test('switching connections, leaving Permissions and hiding invalidate approvals
     if(action==='hide'){v.doc.hidden=true;v.hooks.visibilitychange();}
     await actionButton.onclick();
     assert.equal(v.calls.length,5);
-    assert.ok(!v.get('Only the current book title.'));
+    assert.ok(!v.get(sharing.policy));
   }
   let finish;
   const v=await settingsPage({fail:args=>args.op==='connection_settings' && new Promise(done=>finish=done)});
@@ -924,5 +996,5 @@ test('switching connections, leaving Permissions and hiding invalidate approvals
   await v.get('Details').onclick();
   finish(Response.json(v.local));
   await pending;
-  assert.ok(!v.get('Suggest quiet outings.'));
+  assert.ok(!v.get('Suggest quiet outings.') && !v.edit('Custom instructions'));
 });

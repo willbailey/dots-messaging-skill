@@ -36,6 +36,8 @@ async function render({state}, options={}) {
     const element = {
       tag, children, setAttribute(k,v){this[k]=v;}, append(child) { children.push(child); },
       get firstChild() { return children[0]; },
+      showModal(){assert.equal(this.tag,'dialog');assert.ok(!this.open);this.open=true;},
+      close(){this.open=false;this.onclose?.();},
       replaceChildren() { children.length = 0; },
       set innerHTML(_) { assert.fail("Never render untrusted markup"); }
     };
@@ -72,6 +74,7 @@ async function render({state}, options={}) {
       return Response.json({room:row.id,peer:row.peer||grant.id,site:row.host||grant.site,
         fingerprint:row.fingerprint||grant.fingerprint,title:row.title||grant.topic,scope:grant.scope,
         durable,expiresAt:grant.exp,channel:durable?row.channel?.id:null,
+        defaultInstructions:"Notify me privately.",effectiveInstructions:grant.steering||"Notify me privately.",
         instructions:grant.steering||"",revision:"instructions",source:"legacy",canShare:durable,
         sharing:{active:!!row.sharing,revision:"sharing",expiresAt:null,policy:row.sharing?.policy||""}});
     }
@@ -169,7 +172,8 @@ test("expired, unapproved, mismatched, read-only and closed rows expose no send 
     const ui=await render(f);
     assert.equal(ui.find("select"),undefined);
     if(f.member.scope==="read" || f.link.grant?.scope==="read"){
-      assert.ok(ui.button("Edit instructions"));
+      assert.equal(ui.find("textarea")?.["aria-label"],"Custom instructions");
+      assert.ok(!ui.button("Edit instructions"));
       assert.ok(!ui.button("Add rule"));
       assert.ok(!ui.button("Approve ongoing access"));
       assert.deepEqual(ui.calls,settingsLookup);
@@ -228,10 +232,13 @@ function durableFixture(host, state) {
 async function confirmRevocation(ui,button){
   const before=ui.calls.length;
   button.onclick();
-  assert.equal(button.hidden,true);
+  assert.ok(!button.hidden);
+  const modal=ui.nodes.find(n=>n.tag==='dialog' && n.open);
+  assert.equal(modal?.role,'alertdialog');
   const stale=ui.button("Confirm revocation");
   ui.button("Cancel").onclick();
-  assert.equal(button.hidden,false);
+  assert.ok(!button.hidden);
+  assert.equal(modal.open,false);
   button.onclick();
   await stale.onclick();
   assert.equal(ui.calls.length,before);
@@ -251,6 +258,11 @@ test("either owner sees durable status without extra permission prompts or expir
     assert.equal(ui.find("select"), undefined);
     assert.equal(ui.find("input"), undefined);
     assert.deepEqual(ui.calls,state==="active"?settingsLookup:lookup);
+    if(state==="active"){
+      assert.equal(ui.find("textarea")?.["aria-label"],"Custom instructions");
+      assert.equal(ui.find("textarea").value,"<script>test</script>");
+      assert.equal(ui.find("script"),undefined);
+    }else assert.equal(ui.find("textarea"),undefined);
     if (state === "revoked") {
       assert.match(copy,/Access revoked/);
       assert.equal(ui.find("button"), undefined);
@@ -277,8 +289,9 @@ test("only the owner sees an active connection’s private sharing rule as inert
       if (state !== "active") continue;
       assert.equal(visible[0].tag,"p");
       assert.equal(ui.find("a"),undefined);
-      assert.ok(ui.nodes.some(n=>n.textContent?.includes("No automatic sharing")));
-      assert.deepEqual(ui.nodes.filter(n=>n.tag==="button").map(n=>n.textContent),["Revoke access","Edit instructions","Clear instructions","Edit rule","Revoke sharing"]);
+      assert.ok(!ui.button("Add rule") && !ui.button("Edit rule") && !ui.button("Approve sharing"));
+      assert.deepEqual(ui.nodes.filter(n=>n.tag==="button"&&!n.hidden).map(n=>n.textContent).sort(),
+        ["Revoke access","Reset to default","Revoke sharing"].sort());
       const visitor = await render(f,{session:{owner:false}});
       assert.deepEqual(visitor.calls,[session]);
       assert.ok(!visitor.nodes.some(n=>n.textContent===policy));
@@ -379,7 +392,8 @@ test("read receipt consent is displayed on an active pair and changed only in pr
     if(state==="active"){
       assert.ok(copy.includes("To change read receipts"));
       assert.ok(copy.includes("ask your Dot in private chat"));
-      assert.deepEqual(ui.nodes.filter(n=>n.tag==="button").map(n=>n.textContent),["Revoke access","Edit instructions","Clear instructions","Add rule"]);
+      assert.deepEqual(ui.nodes.filter(n=>n.tag==="button"&&!n.hidden).map(n=>n.textContent).sort(),
+        ["Revoke access","Reset to default"].sort());
     }else assert.doesNotMatch(copy,/read receipts/i);
     assert.deepEqual(ui.calls,state==='active'?settingsLookup:lookup);
     const outside=await render(f,{session:{owner:false}});
@@ -387,14 +401,14 @@ test("read receipt consent is displayed on an active pair and changed only in pr
   }
 });
 
-test("only the owner sees the local preview choice without previewing any peer content",async()=>{
+test("Permissions omits image preview controls and makes no file requests regardless of saved preview consent",async()=>{
   for (const host of [true,false]) {
     const f=durableFixture(host,"active");
     const copy=ui=>ui.nodes.map(n=>n.textContent).join(" ");
-    assert.match(copy(await render(f)),/Off · a file needs/);
+    assert.doesNotMatch(copy(await render(f)),/PNG|a file needs|preview/i);
     f.row.imageReceipt={allow:true,revision:randomUUID()};
     const owner=await render(f);
-    assert.match(copy(owner),/still PNGs up to 5 MiB/);
+    assert.doesNotMatch(copy(owner),/PNG|a file needs|preview/i);
     assert.ok(!copy(owner).includes(f.row.imageReceipt.revision));
     assert.deepEqual(owner.calls,settingsLookup);
     assert.doesNotMatch(copy(await render(f,{session:{owner:false}})),/PNG previews/);

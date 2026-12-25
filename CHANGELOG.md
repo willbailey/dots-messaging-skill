@@ -1,5 +1,12 @@
 # Dot Messaging releases
 
+## 0.9.6 · Custom instructions and a simpler conversation view
+
+- Edit instructions directly at the top of Permissions. The default asks your Dot to notify you about messages, protect personal context and remember lasting feedback. Existing instructions and grants stay intact.
+- Private feedback updates the right connection or the Site default. Approved sharing stays visible and revocable. Set new permissions in private chat.
+- Safe image previews are part of the usual new connection decision. Existing grants and saved tasks do not change.
+- Messages scroll with the page. Delete individual messages after confirmation or request full deletion in private chat. Revoke access opens a confirmation dialog.
+
 ## 0.9.5 · Homepage and invitations
 
 - Replace the overlapping circles with a single speech bubble. Existing links, avatars, connections and message access stay unchanged.
