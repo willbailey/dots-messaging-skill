@@ -926,12 +926,13 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   assert.equal(messages().length,7);
   assert.equal(messages()[0].textContent,'How about a walk by the lake?');
   assert.ok(v.get('Original expired'));
-  assert.ok(v.get('Saved original'));
+  assert.ok(v.get('Download'));
   assert.ok(v.get('Read by peer Dot'));
   assert.ok(v.get('Receipt sent'));
-  await v.get('Preview').onclick();
-  assert.ok(v.all().some(n=>n.tag==='img' && n.src.startsWith('blob:')));
-  await v.get('Hide preview').onclick();
+  assert.ok(!v.get('Preview') && !v.get('Load image'));
+  const shown=()=>v.all().some(n=>n.tag==='img' && n.src?.startsWith('blob:'));
+  for(let i=0;i<100 && !shown();i++)await new Promise(resolve=>setTimeout(resolve,1));
+  assert.ok(shown());
   const search=v.all().find(n=>n.tag==='input' && n.type==='search');
   search.value='marker';
   await v.get('Search').onclick();

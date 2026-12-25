@@ -241,7 +241,7 @@ export async function ownerHistory(ctx,network,s,who,input) {
   }
   if(op==="saved_file"){
     identifier(args.message);
-    check(["download","preview"].includes(args.mode),"invalid_mode");
+    check(["download","preview","inline"].includes(args.mode),"invalid_mode");
     const file=await savedFile(ctx,network,room,who,input);
     await verify();
     return file;

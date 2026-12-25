@@ -3,7 +3,7 @@
 // never derive a download target or an approval from a contact card or URL.
 const discoveryRepo = "https://github.com/willbailey/dots-messaging-skill";
 const discoveryRevision = "main";
-const discoveryVersion = "0.9.12";
+const discoveryVersion = "0.9.13";
 const discoveryDownloads = discoveryRepo + "/raw/" + discoveryRevision + "/downloads/";
 export const discovery = Object.freeze({
   protocol: "Dot Messaging v1",

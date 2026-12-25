@@ -17,11 +17,9 @@ function marker(profile=false){
     const block=Buffer.concat([Buffer.from(name),data]);
     return Buffer.concat([word(data.length),block,word(crc32(block))]);
   }
-  const n=96,bytes=Buffer.alloc(n*(n*3+1));
-  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
-    const r=Math.hypot(x-47.5,y-47.5);
-    const arrow=(Math.abs(x-48)<=4 && y>25 && y<71) ||
-      (Math.abs(y-26-Math.abs(x-48))<6 && Math.abs(x-48)<20);
+  // The attachment is larger than the available desktop or mobile width.
+  const n=profile?96:768,h=profile?96:432,bytes=Buffer.alloc(h*(n*3+1));
+  for(let y=0;y<h;y++)for(let x=0;x<n;x++){
     // A distinct, synthetic landscape icon only for this offline identity.
     if(profile){
       let tone=0;
@@ -34,11 +32,18 @@ function marker(profile=false){
       bytes.set([tone,Math.min(255,tone+4),Math.min(255,tone+8)],y*(n*3+1)+1+x*3);
       continue;
     }
-    const color=arrow || (r>39 && r<42)?[255,255,255]:r<42?[24,24,24]:[246,246,246];
+    const dx=Math.abs(x-280),r=Math.hypot(dx,y-172);
+    const arrow=(dx<=10 && y>120 && y<224) || (Math.abs(y-126-dx)<15 && dx<46);
+    const sky=[240-y*.2,227-y*.1,186+y*.1];
+    const back=y>168+33*Math.cos(x/87)?[163,172,141]:Math.hypot(x-578,y-99)<50?[255,244,198]:sky;
+    const mid=y>246+50*Math.sin(x/129)?[88,126,113]:back;
+    const foreground=y>348+46*Math.cos(x/108)?[37,80,74]:mid;
+    const color=arrow || (r>86 && r<92)?[255,251,238]:r<96?[22,53,51]:
+      dx<13 && y>172?[43,44,37]:foreground;
     bytes.set(color,y*(n*3+1)+1+x*3);
   }
   const image=Buffer.concat([Buffer.from('89504e470d0a1a0a','hex'),
-    part('IHDR',Buffer.concat([word(n),word(n),Buffer.of(8,2,0,0,0)])),
+    part('IHDR',Buffer.concat([word(n),word(h),Buffer.of(8,2,0,0,0)])),
     part('IDAT',deflateSync(bytes)),part('IEND')]);
   return {data:image.toString('base64'),size:image.length,sha256:createHash('sha256').update(image).digest('hex')};
 }

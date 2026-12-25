@@ -433,6 +433,20 @@ try{
   await search.press('Enter');
   await button('Reset search').waitFor();
   assert.equal(await page.locator('.hist-body').count(),1);
+  const inline=feed.getByRole('img',{name:'Attached image: trail-marker.png'});
+  await inline.waitFor();
+  assert.ok(await inline.evaluate(async el=>{await el.decode();return el.naturalWidth===768 && el.src.startsWith('blob:');}));
+  assert.equal(await feed.getByRole('button',{name:/[Pp]review|Load image/}).count(),0);
+  assert.equal(await feed.getByRole('button',{name:'Download'}).count(),1);
+  for (const width of [320,1240,390]) {
+    await page.setViewportSize({width,height:844});
+    assert.ok(await inline.evaluate(el=>{
+      const bounds=el.getBoundingClientRect(),bubble=el.closest('.hist-bubble').getBoundingClientRect();
+      return bounds.left>=bubble.left && bounds.right<=bubble.right && bounds.width>150 &&
+        Math.abs(bounds.height-bounds.width*el.naturalHeight/el.naturalWidth)<1;
+    }));
+    await shot('image-inline-'+width);
+  }
   const more=feed.getByRole('button',{name:'Message actions',exact:true});
   const erase=feed.getByRole('button',{name:'Delete',exact:true});
   assert.equal(await erase.count(),0);

@@ -8,7 +8,7 @@ const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADUlEQVR42
 const response=bytes=>({sha256:createHash('sha256').update(bytes).digest('hex'),data:bytes.toString('base64')});
 const meta={size:png.length,sha256:response(png).sha256,name:'synthetic.png',mime:'image/png'};
 
-function panel(api,{attachment=meta,status=file}={}) {
+function panel(api,{attachment=meta,status=file,direction='outgoing',observe}={}) {
   const calls=[],links=[],blobs=new Map(), selector='fake-selector',message=randomUUID();
   const add=(parent,tag,textContent='',className='')=>{
     const el={tag,textContent,className,children:[],setAttribute(k,v){this[k]=v;},
@@ -21,31 +21,32 @@ function panel(api,{attachment=meta,status=file}={}) {
   };
   let valid=true;
   const root=add(null,'div');
-  const browser=Function('URL','return ('+attachmentControl.toString()+')')({
+  const browser=Function('URL','IntersectionObserver','return ('+attachmentControl.toString()+')')({
     createObjectURL(blob){const url='blob:'+randomUUID();blobs.set(url,blob);return url;},
     revokeObjectURL(url){assert.ok(blobs.delete(url));}
-  });
-  const cleanup=browser({parent:root,item:{message,file:status,attachment},selector,add,
+  },observe);
+  let pending;
+  const cleanup=browser({parent:root,item:{message,file:status,attachment,direction},selector,add,
+    schedule:load=>pending=load(),
     valid:()=>valid,call:async(op,input)=>{calls.push({op,...input});return api(input);}});
   const tree=el=>[el,...el.children.flatMap(tree)];
   const all=()=>tree(root);
   const click=text=>all().find(el=>el.textContent===text).onclick();
-  return {calls,all,click,blobs,links,cleanup,selector,message,lock:()=>valid=false,
+  return {calls,all,click,blobs,links,cleanup,selector,message,lock:()=>valid=false,ready:()=>pending,
     text:()=>all().map(el=>el.textContent).join(' ')};
 }
 
-test('a click requests only the selected file and mode, paints a verified Blob and releases every URL',async()=>{
+test('a retained image renders inline with no click and the separate download verifies the original',async()=>{
   const v=panel(()=>response(png));
   try {
-    assert.equal(v.calls.length,0);
-    assert.equal(v.all().some(el=>el.tag==='img'),false);
-    await v.click('Preview');
-    assert.deepEqual(v.calls,[{op:'saved_file',selector:v.selector,message:v.message,mode:'preview'}]);
+    await v.ready();
+    assert.deepEqual(v.calls,[{op:'saved_file',selector:v.selector,message:v.message,mode:'inline'}]);
+    assert.equal(v.links.length,0);
+    assert.deepEqual(v.all().filter(el=>el.tag==='button').map(el=>el.textContent),['Download']);
     const img=v.all().find(el=>el.tag==='img');
     assert.match(img.src,/^blob:/);
     assert.equal(v.blobs.get(img.src).type,'image/png');
-    await v.click('Hide preview');
-    assert.equal(v.blobs.size,0);
+    assert.equal(img.alt,'Attached image: synthetic.png');
     assert.equal(v.calls.length,1);
     await v.click('Download');
     assert.equal(v.links.length,1);
@@ -57,12 +58,64 @@ test('a click requests only the selected file and mode, paints a verified Blob a
     assert.equal(v.blobs.get(href).type,'application/octet-stream');
     assert.deepEqual(Buffer.from(await v.blobs.get(href).arrayBuffer()),png);
     assert.ok(!v.all().some(el=>el.tag==='a'));
-    await v.click('Preview');
     assert.equal(v.blobs.size,2);
   } finally {v.cleanup();}
   assert.equal(v.blobs.size,0);
   assert.equal(v.text(),'');
   assert.match(savedFileStyles,/saved-file-picture/);
+});
+
+test('an available image loads once near the viewport and disconnects on removal',async()=>{
+  let seen,stops=0;
+  class Observe {
+    constructor(fn){seen=fn;}
+    observe(node){assert.ok(node);}
+    disconnect(){stops++;}
+  }
+  const make=()=>panel(()=>response(png),{status:{...file,state:'available'},observe:Observe});
+  const v=make();
+  try {
+    seen([{isIntersecting:false}]);
+    assert.equal(v.calls.length,0);
+    seen([{isIntersecting:true}]);
+    seen([{isIntersecting:true}]);
+    await v.ready();
+    assert.equal(stops,1);
+    assert.deepEqual(v.calls.map(c=>c.mode),['inline']);
+    const img=v.all().find(el=>el.tag==='img');
+    assert.ok(img.src.startsWith('blob:'));
+    img.onerror();
+    assert.equal(v.blobs.size,0);
+    assert.match(v.text(),/Image unavailable/);
+  } finally {v.cleanup();}
+  const stale=make();
+  stale.cleanup();
+  seen([{isIntersecting:true}]);
+  assert.equal(stops,2);
+  assert.equal(stale.calls.length,0);
+});
+test('a remote offer requires one explicit Load image action and never starts a download',async()=>{
+  const v=panel(()=>response(png),{direction:'incoming',status:{...file,state:'check'}});
+  try {
+    assert.equal(v.calls.length,0);
+    await v.click('Load image');
+    assert.deepEqual(v.calls,[{op:'saved_file',selector:v.selector,message:v.message,mode:'preview'}]);
+    assert.equal(v.blobs.size,1);
+    assert.equal(v.links.length,0);
+    assert.ok(v.all().find(el=>el.textContent==='Load image').hidden);
+    await v.click('Load image');
+    assert.equal(v.calls.length,1);
+  } finally {v.cleanup();}
+  for(const forged of [
+    {direction:'incoming'}, {status:{...file,state:'check'}}, {status:{...file,state:'unknown'}},
+    {status:{...file,preview:false}},{attachment:{...meta,mime:'image/jpeg'}},
+    {attachment:{...meta,size:5*1024*1024+1}},{attachment:{...meta,name:'no.png.bin'}}
+  ]){
+    const u=panel(()=>assert.fail('unexpected request'),forged);
+    assert.equal(u.calls.length,0);
+    assert.ok(!u.text().includes('Load image'));
+    u.cleanup?.();
+  }
 });
 
 test('opaque downloads cannot choose an executable name and invalid responses produce no Blob or peer error',async()=>{
@@ -74,12 +127,14 @@ test('opaque downloads cannot choose an executable name and invalid responses pr
     await v.click('Download');
     assert.match(v.links[0].download,/^attachment-[0-9a-f]{12}\.bin$/);
   } finally {v.cleanup();}
-  for(const broken of [()=>response(raw),()=>({...response(png),sha256:'0'.repeat(64)}),
+  const tooWide=Buffer.from(png);
+  tooWide.writeUInt32BE(769,16);
+  for(const broken of [()=>response(raw),()=>response(tooWide),()=>({...response(png),sha256:'0'.repeat(64)}),
     ()=>{throw Error('sensitive ticket');},()=>({data:'%'})]) {
     const ui=panel(broken);
     try {
-      await ui.click('Preview');
-      assert.match(ui.text(),/Couldn’t verify/);
+      await ui.ready();
+      assert.match(ui.text(),/Image unavailable/);
       await ui.click('Download');
       assert.doesNotMatch(ui.text(),/sensitive ticket|script/);
       assert.equal(ui.links.length,0);
@@ -97,7 +152,7 @@ test('unavailable, oversized and expired files never auto-fetch, double clicks a
   }
   let respond;
   const ui=panel(()=>new Promise(resolve=>{respond=resolve;}));
-  const pending=ui.click('Preview');
+  const pending=ui.ready();
   await ui.click('Download');
   assert.equal(ui.calls.length,1);
   ui.lock();

@@ -39,7 +39,8 @@ async function fixture(t) {
     const env = {ROOM_ORIGIN:site, ROOM_SEAL:randomBytes(32).toString("base64"),
       ROOM_SETUP:"private-enroll", DB:database()};
     t.after(() => env.DB.sql.close());
-    const app = application({directOnly:direct, clock:()=>now, send});
+    const start = () => application({directOnly:direct, clock:()=>now, send});
+    let app = start();
     function call(data = query, user = owner, path = "/api", source = site) {
       const headers = {"Content-Type":"application/json"};
       if (user) headers["oai-authenticated-user-id"] = user;
@@ -71,7 +72,8 @@ async function fixture(t) {
       assert.equal((await db.read()).revision, before);
       return data;
     }
-    const worker = {site, owner, call, tool, fingerprint, rpc, db, view,get:path=>app.fetch(new Request(site+path),env)};
+    const worker = {site, owner, call, tool, fingerprint, rpc, db, view,get:path=>app.fetch(new Request(site+path),env),
+      restart(){ app=start(); }};
     peers.set(site + "/invite",worker);
     peers.set(site + "/room/v1", worker);
     return worker;
@@ -460,7 +462,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
       delivery:{mode:"webhook",url:"https://connectors.api.openai.com/webhook/mcp-events/synthetic",secret:"whsec_"+randomBytes(32).toString("base64")}});
     assert.ok(reg.result?.id);
     const view=(await side.view()).channels[0];
-    assert.equal(view.peerSoftware.version,"0.9.12");assert.ok(!view.agentRead);
+    assert.equal(view.peerSoftware.version,"0.9.13");assert.ok(!view.agentRead);
   }
   const consent={peer,room:link,site:host.site,fingerprint:host.fingerprint,title:topic,allow:true};
   const {id}=await host.tool("channel_message",{room,channel,clientId:uuid(),text:"Synthetic greeting",turn:1});
@@ -482,7 +484,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
   const sent=frames.filter(x=>JSON.parse(x.body).kind==="agent.read");
   assert.equal(sent.length,1);
   const receipt=JSON.parse(sent[0].body);
-  assert.equal(receipt.software,"0.9.12");
+  assert.equal(receipt.software,"0.9.13");
   assert.deepEqual(receipt.data,{room,peer,channel,message:id});
   assert.ok(!sent[0].body.includes("greeting"));
   assert.equal((await host.call(sent[0],null,"/room/v1",null)).status,409);
@@ -499,7 +501,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
     for(const ref of records){
       const detail=await (await side.call({op:"protocol_detail",ref:ref.ref})).json();
       assert.equal(detail.format,"exact");
-      assert.equal(JSON.parse(detail.packet.body).software,"0.9.12");
+      assert.equal(JSON.parse(detail.packet.body).software,"0.9.13");
       assert.deepEqual(JSON.parse(detail.packet.body).data,receipt.data);
     }
     const current=await side.tool("channel_status",{room:local,channel});
@@ -584,6 +586,228 @@ test("lost receipt response reconciles once, stale or unrelated IDs and wrong si
   assert.equal((await host.call(packet,null,"/room/v1",null)).status,403);
   assert.equal(callbacks.length,0);
 });
+// The Sites, signed delivery, event callback and exact MCP read are real local
+// paths. Only the private messaging runtime's outcome and opaque ID are simulated.
+const alertBody = "I accept this one test attachment. Which day works for the workshop?";
+async function noticeFixture(t,{toHost=false,ordered=false,readReceipt=false}={}) {
+  const f=await fixture(t), {host,guest,invite,callbacks,frames}=f;
+  const {room,join}=await invite(), {link,peer,approve}=await join(), {channel}=await approve();
+  if(!ordered) assert.equal((await guest.tool("sync_peer",{room:link,preferPeer:true})).transport,"p2p");
+  const [recipient,local,sender,remote]=toHost?[host,room,guest,link]:[guest,link,host,room];
+  const subscription={name:"room.message",arguments:{room:local,mode:"mentions"},ttlMs:2*86400000,
+    delivery:{mode:"webhook",url:"https://connectors.api.openai.com/webhook/mcp-events/synthetic",
+      secret:"whsec_"+randomBytes(32).toString("base64")}};
+  assert.ok((await recipient.rpc("events/subscribe",subscription)).result.id);
+  if(readReceipt) await recipient.tool("set_read_receipts",{room:local,peer,site:sender.site,
+    fingerprint:sender.fingerprint,title:topic,allow:true});
+  const {id}=await sender.tool("channel_message",{room:remote,channel,clientId:uuid(),text:alertBody,turn:1});
+  const ref={room:local,message:id};
+  assert.deepEqual(callbacks.map(e=>e.data),[ref]);
+  const event={...ref,eventId:callbacks[0].eventId};
+  const read=async()=>{
+    const result=await recipient.tool("messages",ref);
+    const messages=result.untrusted??result.untrustedPeerData.untrusted;
+    assert.equal(messages[0].id,id);
+    assert.equal(messages[0].text,alertBody);
+  };
+  const pending=async()=>(await recipient.tool("pending_owner_notices",{})).items;
+  const queue=()=>recipient.tool("queue_owner_notice",event);
+  const claim=()=>recipient.tool("claim_owner_notice",{...ref,privateTurn:true});
+  const finish=(attempt,outcome,receipt)=>recipient.tool("finish_owner_notice",{...ref,attempt,outcome,receipt,...(outcome==="accepted"?{materialComplete:true}:{})});
+  async function snapshot() {
+    const {s}=await recipient.db.read();
+    return {frames:frames.length,callbacks:callbacks.length,peerRevision:(await sender.db.read()).revision,
+      key:s.key,owner:s.owner,subs:s.subs,jobs:s.jobs,grants:s.grants,allowed:s.allowed,
+      channels:[...s.rooms,...s.links].map(r=>({id:r.id,connection:r.connection,mode:r.mode,members:r.members,
+        grant:r.grant,readReceipts:r.readReceipts,peer:r.dialog.peer,count:r.dialog.count}))};
+  }
+  return {...f,recipient,sender,peer,remote,channel,subscription,ref,event,read,pending,queue,claim,finish,snapshot};
+}
+
+for(const [toHost,ordered] of [[false,false],[true,false],[false,true],[true,true]])
+  test("private owner notice requires the exact inbound event and authenticated fetch on "+
+    (ordered?"ordered":"P2P")+" delivery to "+(toHost?"host":"guest"),async t=>{
+    const {recipient,sender,remote,ref,event,read,pending,queue,setup}=await noticeFixture(t,{toHost,ordered});
+    assert.deepEqual(await pending(),[]);
+    await fails(recipient,"queue_owner_notice",event,"not_eligible");
+    await read();
+    for(const extra of [{eventId:uuid()},{room:remote},{message:uuid()}])
+      await fails(recipient,"queue_owner_notice",{...event,...extra},"not_eligible");
+    if(!ordered) await sender.tool("messages",{...ref,room:remote});
+    await fails(sender,"queue_owner_notice",{...event,room:remote},"not_eligible");
+    const args={name:"queue_owner_notice",arguments:{...event,text:alertBody}};
+    assert.equal((await recipient.rpc("tools/call",args)).error.code,-32602);
+    const res=await Promise.all([queue(),queue()]);
+    assert.deepEqual(res.map(x=>x.queued).sort(),[false,true]);
+    const items=await pending();
+    assert.deepEqual(items.map(({room,message,state})=>({room,message,state})),[{...ref,state:"pending"}]);
+    const journal=(await recipient.db.read()).s.ownerAlerts;
+    assert.ok(journal);
+    const serialized=JSON.stringify([items,journal,res]);
+    for(const sensitive of [alertBody,privateCanary,topic,sender.site,recipient.owner,"whsec_"])
+      assert.ok(!serialized.includes(sensitive));
+    const group=await setup("shared",false);
+    const tools=(await group.rpc("tools/list",{})).result.tools;
+    const params={pending_owner_notices:{},queue_owner_notice:event,
+      claim_owner_notice:{...ref,privateTurn:true},finish_owner_notice:{...ref,attempt:uuid(),outcome:"rejected"}};
+    for(const [name,a] of Object.entries(params)){
+      assert.ok(!tools.some(x=>x.name===name));
+      const rpc={id:1,jsonrpc:"2.0",method:"tools/call",params:{name,arguments:a}};
+      assert.equal((await recipient.call(rpc,null,"/mcp")).status,401);
+      assert.equal((await (await recipient.call(rpc,sender.owner,"/mcp")).json()).error.code,-32001);
+      assert.equal((await recipient.call({op:name,...a})).status,403);
+    }
+    assert.deepEqual((await sender.tool("pending_owner_notices",{})).items,[]);
+    assert.deepEqual(await pending(),items);
+  });
+
+test("private owner notice survives mixed-turn rejection, restart and retry failure without repeating any peer operation",async t=>{
+  const {recipient,ref,advance,read,pending,queue,claim,finish,frames,snapshot}=await noticeFixture(t,{readReceipt:true});
+  await read();
+  assert.ok((await recipient.tool("ack_message",ref)).acknowledged);
+  assert.equal(frames.filter(p=>JSON.parse(p.body).kind==="agent.read").length,1);
+  const before=await snapshot();
+  assert.deepEqual(await queue(),{queued:true,state:"pending"});
+  await fails(recipient,"claim_owner_notice",{...ref,privateTurn:false});
+  const racers=await Promise.all([claim(),claim()]);
+  assert.equal(racers.filter(x=>x.claimed).length,1);
+  const first=racers.find(x=>x.claimed).attempt;
+  assert.match(first,/^[a-f0-9-]{36}$/);
+  assert.equal((await pending())[0].state,"sending");
+  await fails(recipient,"finish_owner_notice",{...ref,attempt:first,outcome:"accepted",materialComplete:true});
+  await fails(recipient,"finish_owner_notice",{...ref,attempt:uuid(),outcome:"rejected"});
+  let attempt=first;
+  for(const delay of [60_000,300_000,1_800_000]){
+    assert.equal((await finish(attempt,"rejected")).state,"backoff");
+    recipient.restart();
+    assert.equal((await pending())[0].state,"backoff");
+    assert.equal((await queue()).queued,false);
+    advance(delay-1);
+    assert.equal((await claim()).claimed,false);
+    advance(1);
+    const next=await claim();
+    assert.equal(next.claimed,true);
+    assert.notEqual(next.attempt,attempt);
+    attempt=next.attempt;
+  }
+  const receipt="synthetic-dm:"+uuid();
+  await fails(recipient,"finish_owner_notice",{...ref,attempt:first,outcome:"accepted",materialComplete:true,receipt});
+  assert.deepEqual(await finish(attempt,"accepted",receipt),{state:"accepted"});
+  recipient.restart();
+  assert.deepEqual(await finish(attempt,"accepted",receipt),{state:"accepted"});
+  await fails(recipient,"finish_owner_notice",{...ref,attempt,outcome:"accepted",materialComplete:true,receipt:uuid()});
+  assert.deepEqual(await pending(),[]);
+  assert.equal((await claim()).claimed,false);
+  assert.equal((await queue()).queued,false);
+  assert.ok(!JSON.stringify([(await recipient.db.read()).s,await recipient.view()]).includes(receipt));
+  assert.deepEqual(await snapshot(),before);
+});
+
+for(const lost of [false,true])test("private owner notice "+(lost?"expired lease":"uncertain send")+
+  " never retries, but a matching late native receipt can reconcile it",async t=>{
+  const {recipient,read,queue,claim,finish,pending,advance,snapshot}=await noticeFixture(t,{toHost:true});
+  await read();
+  const before=await snapshot();
+  await queue();
+  const {attempt}=await claim();
+  if(!lost) assert.equal((await finish(attempt,"uncertain")).state,"uncertain");
+  recipient.restart();
+  advance(60_001);
+  assert.equal((await pending())[0].state,"uncertain");
+  assert.equal((await queue()).queued,false);
+  assert.equal((await claim()).claimed,false);
+  assert.equal((await finish(attempt,"rejected")).state,"uncertain");
+  assert.equal((await claim()).claimed,false);
+  assert.equal((await finish(attempt,"accepted",uuid())).state,"accepted");
+  assert.deepEqual(await pending(),[]);
+  assert.deepEqual(await snapshot(),before);
+});
+
+test("private owner notice holds after bounded confirmed rejections, expires even with an active subscription",async t=>{
+  const {recipient,ref,advance,pending,read,queue,claim,finish}=await noticeFixture(t);
+  await read();
+  await queue();
+  for(const delay of [60_000,300_000,1_800_000,0]){
+    const {attempt}=await claim();
+    assert.ok(attempt);
+    assert.equal((await finish(attempt,"rejected")).state,delay?"backoff":"held");
+    advance(delay);
+  }
+  assert.equal((await pending())[0].state,"held");
+  assert.equal((await claim()).claimed,false);
+  advance(86_400_000);
+  assert.equal((await recipient.tool("room_status",{})).subscriptions.length,1);
+  assert.deepEqual(await pending(),[]);
+  await fails(recipient,"claim_owner_notice",{...ref,privateTurn:true},"not_eligible");
+});
+
+test("private owner notice survives subscription renewal but never cancellation and identical re-registration",async t=>{
+  const {recipient,subscription,read,queue,pending,advance,ref,event}=await noticeFixture(t);
+  await read();
+  await queue();
+  const id=(await recipient.tool("room_status",{})).subscriptions[0].id;
+  const renewed={...subscription,delivery:{...subscription.delivery,secret:"whsec_"+randomBytes(32).toString("base64")}};
+  advance(1000);
+  assert.equal((await recipient.rpc("events/subscribe",renewed)).result.id,id);
+  recipient.restart();
+  assert.equal((await pending())[0].state,"pending");
+  assert.deepEqual((await recipient.rpc("events/unsubscribe",renewed)).result,{});
+  assert.equal((await recipient.rpc("events/subscribe",renewed)).result.id,id);
+  assert.deepEqual(await pending(),[]);
+  await fails(recipient,"queue_owner_notice",event,"not_eligible");
+  await fails(recipient,"claim_owner_notice",{...ref,privateTurn:true},"not_eligible");
+});
+
+test("private owner notice binds callback, claim and native receipt to one exact message",async t=>{
+  const {recipient,sender,remote,channel,ref,read,event,queue,pending,claim,finish,callbacks}=await noticeFixture(t);
+  await read();
+  await queue();
+  const {id}=await sender.tool("channel_message",{room:remote,channel,clientId:uuid(),turn:2,reply:ref.message,
+    initiate:true,text:"Second synthetic notice"});
+  const other={...ref,message:id};
+  assert.deepEqual(callbacks[1].data,other);
+  await recipient.tool("messages",other);
+  await fails(recipient,"queue_owner_notice",{...other,eventId:event.eventId},"not_eligible");
+  await recipient.tool("queue_owner_notice",{...other,eventId:callbacks[1].eventId});
+  assert.equal((await pending()).length,2);
+  const {attempt}=await claim(), receipt=uuid();
+  await fails(recipient,"finish_owner_notice",{...other,attempt,outcome:"accepted",materialComplete:true,receipt},"not_eligible");
+  for(const invalid of [alertBody,"","x".repeat(181),"https://example.invalid/",ref.message,
+      ref.room,event.eventId,channel,attempt])
+    await fails(recipient,"finish_owner_notice",{...ref,attempt,outcome:"accepted",materialComplete:true,receipt:invalid},"not_eligible");
+  assert.equal((await finish(attempt,"accepted",receipt)).state,"accepted");
+  const second=await recipient.tool("claim_owner_notice",{...other,privateTurn:true});
+  const args={...other,attempt:second.attempt,outcome:"accepted",materialComplete:true};
+  await fails(recipient,"finish_owner_notice",{...args,receipt},"not_eligible");
+  assert.equal((await pending())[0].message,id);
+  assert.equal((await recipient.tool("finish_owner_notice",{...args,receipt:uuid()})).state,"accepted");
+  assert.deepEqual(await pending(),[]);
+  assert.equal(callbacks.length,2);
+});
+
+for(const stop of ["mute","revoke","unsubscribe","message deletion","history purge","key mismatch"])
+test("private owner notice suppresses retry after "+stop,async t=>{
+  const {recipient,sender,remote,ref,event,read,pending,queue,claim,finish,peer,subscription,advance,snapshot}=await noticeFixture(t);
+  await read();
+  await queue();
+  const {attempt}=await claim();
+  await finish(attempt,"rejected");
+  if(stop==="mute") await recipient.tool("watch",{room:ref.room,mode:"off"});
+  if(stop==="revoke") await sender.tool("revoke_peer",{room:remote,peer,fingerprint:recipient.fingerprint});
+  if(stop==="unsubscribe") assert.deepEqual((await recipient.rpc("events/unsubscribe",subscription)).result,{});
+  if(stop==="message deletion") await recipient.tool("delete_history",ref);
+  if(stop==="history purge") await recipient.tool("delete_history",{room:ref.room});
+  if(stop==="key mismatch") await recipient.db.change(s=>{s.links[0].pub="different-key";});
+  recipient.restart();
+  advance(60_001);
+  const before=await snapshot();
+  assert.deepEqual(await pending(),[]);
+  await fails(recipient,"queue_owner_notice",event,"not_eligible");
+  await fails(recipient,"claim_owner_notice",{...ref,privateTurn:true},"not_eligible");
+  await fails(recipient,"finish_owner_notice",{...ref,attempt,outcome:"accepted",materialComplete:true,receipt:uuid()},"not_eligible");
+  assert.deepEqual(await snapshot(),before);
+});
+
 test("audit is bounded, newest first, deduped by delivery job and safe on unknown or stale data",async t => {
   const {invite,host,clock,advance} = await fixture(t);
   const {room,join} = await invite();
@@ -882,4 +1106,44 @@ test("legacy connections use retained creation records first and stable reverse 
   state.rooms.push(row("fifth"));
   assert.deepEqual(ids(),["fifth","fourth","third","first"]);
   assert.deepEqual(state.rooms.map(c=>c.id),["first","third","fifth"]);
+});
+
+test("a private receipt alone cannot settle a file decision that omitted the sender's question",async t=>{
+  const {read,queue,claim,recipient,ref,pending,snapshot}=await noticeFixture(t);
+  await read();
+  const before=await snapshot();
+  await queue();
+  recipient.restart();
+  const {attempt}=await claim();
+  const partial={...ref,attempt,outcome:"accepted",receipt:"dm:"+uuid()};
+  await fails(recipient,"finish_owner_notice",partial,"not_eligible");
+  await fails(recipient,"finish_owner_notice",{...partial,materialComplete:false},"not_eligible");
+  assert.equal((await pending())[0].state,"sending");
+  await recipient.tool("finish_owner_notice",{...ref,attempt,outcome:"uncertain"});
+  recipient.restart();
+  assert.equal((await pending())[0].state,"uncertain");
+  assert.equal((await claim()).claimed,false);
+  assert.deepEqual(await snapshot(),before);
+});
+
+for(const resize of [false,true])test("private owner notices respect FIFO history erasure on "+(resize?"resize":"insertion"),async t=>{
+  const {recipient,sender,remote,channel,ref,read,queue,pending,callbacks}=await noticeFixture(t);
+  const room=ref.room;
+  const limit=async()=>{
+    const {revision}=await recipient.tool("history_limit",{room,capacity:1});
+    await recipient.tool("set_history_limit",{room,capacity:1,revision,confirmEviction:true});
+  };
+  await read();
+  await queue();
+  if(!resize)await limit();
+  const {id}=await sender.tool("channel_message",{room:remote,channel,clientId:uuid(),turn:2,reply:ref.message,
+    initiate:true,text:"New sample update"});
+  const other={room,message:id};
+  await recipient.tool("messages",other);
+  await recipient.tool("queue_owner_notice",{...other,eventId:callbacks[1].eventId});
+  if(resize)await limit();
+  recipient.restart();
+  assert.deepEqual((await pending()).map(n=>n.message),[id]);
+  await fails(recipient,"claim_owner_notice",{...ref,privateTurn:true},"not_eligible");
+  assert.equal(callbacks.length,2);
 });

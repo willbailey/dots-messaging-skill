@@ -2584,6 +2584,85 @@ async function filePeers(){
   assert.equal(r.transport,"p2p");
   return p;
 }
+
+test("one ordinary post decision each supports text, file and image offers both ways without granting receipt",async()=>{
+  const {host,guest,channel,w}=await filePeers();
+  const settings=async()=>Promise.all([host,guest].map(side=>side.call("connection_settings")));
+  const before=await settings();
+  for(const local of before) {
+    assert.equal(local.scope,"post");
+    assert.equal(local.sharing.active,false);
+  }
+  const first=await host.send(host.post(channel,1));
+  let last=first.id;
+  for(const [sender,recipient,turn,name,mime,bytes] of [
+    [guest,host,2,"demo.txt","text/plain",Buffer.from("Synthetic sample")],
+    [host,guest,3,"demo.png","image/png",testPng()]
+  ]) {
+    const meta={...manifest(bytes,name),mime};
+    const limits=await sender.call("attachment_limits",{channel});
+    assert.ok(limits.negotiated && limits.maxBytes>=bytes.length);
+    const spec={room:sender.room,channel,...meta};
+    await assert.rejects(sender.server.tool("begin_attachment",spec,recipient.server.owner));
+    const ticket=await sender.call("begin_attachment",spec);
+    const args=sender.post(channel,turn,last,{attachment:ticket.attachment});
+    await assert.rejects(sender.send(args),/upload_incomplete/);
+    await successfulChunk(sender,ticket,0,bytes);
+    const {id}=await sender.send(args);
+    assert.equal((await sender.send(args)).id,id);
+    assert.equal(w.events.length,turn);
+    const event=w.events.at(-1).data;
+    assert.deepEqual(event,{room:recipient.room,message:id});
+    const read=await recipient.server.tool("messages",event);
+    const [msg]=read.untrusted??read.untrustedPeerData.untrusted;
+    assert.equal(msg.text,args.text);
+    assert.deepEqual(msg.attachment,{attachment:ticket.attachment,...meta});
+    const ref={...event,channel};
+    const claim=await recipient.call("claim_offer",ref);
+    assert.ok(claim.claimed && !claim.eligible && claim.question);
+    assert.equal(await receivePreview(recipient,ref,uuid()),null);
+    // The recipient declines the file. Only a manifest crossed the wire.
+    assert.deepEqual(await recipient.call("cancel_attachment",{channel,attachment:ticket.attachment}),{cancelled:true});
+    assert.deepEqual(await recipient.call("claim_offer",ref),{claimed:false});
+    assert.equal(pullCount(w),0);
+    assert.ok(!JSON.stringify([w.packets,w.events]).includes(ticket.token));
+    last=id;
+  }
+  const reply=await guest.send(guest.post(channel,4,last));
+  assert.equal((await host.head()).last,reply.id);
+  assert.equal(w.events.length,4);
+  assert.deepEqual(await settings(),before);
+  for(const side of [host,guest]) {
+    assert.equal((await side.record()).imageReceipt,undefined);
+    assert.deepEqual((await side.call("retained_originals")).items,[]);
+  }
+});
+
+test("declining previews leaves offers available while explicit local limits and owner instructions survive reconnect",async()=>{
+  const {host,guest,channel,w}=await filePeers();
+  const off=await guest.server.tool("set_image_receipt",imageConsent(guest,false));
+  const bytes=testPng(), message=await sendImage(host,channel,bytes);
+  const ref={room:guest.room,channel,message};
+  const claim=await guest.call("claim_offer",ref);
+  assert.ok(claim.claimed && !claim.eligible);
+  assert.equal(await receivePreview(guest,ref,off.revision),null);
+  assert.equal(pullCount(w),0);
+  const {peer,fingerprint,revision}=await guest.call("connection_settings");
+  const instructions="Only send text. Never offer or open files on this connection.";
+  await guest.call("set_connection_instructions",{peer,fingerprint,revision,instructions});
+  guest.server.env.ROOM_FILE_MAX_BYTES="0";
+  guest.server.restart();
+  await guest.call("sync_peer",{preferPeer:true});
+  assert.deepEqual((await guest.record()).imageReceipt,off);
+  assert.equal((await guest.call("connection_settings")).effectiveInstructions,instructions);
+  await assert.rejects(host.call("attachment_limits",{channel}),/peer_storage_unavailable/);
+  await assert.rejects(host.call("begin_attachment",{channel,...manifest(bytes)}),/peer_storage_unavailable/);
+  const reply=await guest.send(guest.post(channel,2,message));
+  assert.equal((await host.head()).last,reply.id);
+  assert.ok(!JSON.stringify(w.packets).includes(instructions));
+  assert.equal(pullCount(w),0);
+});
+
 test("P2P generic file limits, cancellation, refusal and continued chat need no new grant",async()=>{
   const {host,guest,channel,w}=await filePeers();
   guest.server.env.ROOM_FILE_MAX_BYTES="5242881";
@@ -2977,4 +3056,40 @@ test("saved file Site requests fail closed after expiry, corruption and deletion
   assert.ok(!(await view.read()).ok);
   assert.equal(removed,true);
   assert.equal((await pair.sender.call("retained_originals")).items.length,1);
+});
+
+test("message viewer renders a 3,444,402-byte local PNG inline without contacting the peer or enabling remote pulls",async()=>{
+  const {w,host,guest,activate}=await durablePair();
+  const channel=await activate();
+  guest.server.env.BUCKET=fileBucket();
+  const base=testPng(801,1074);
+  const n=3444402-base.length-12;
+  assert.ok(n>24);
+  const body=Buffer.alloc(4+n,65);
+  body.write("tEXtLabel\0synthetic-metadata");
+  const number=i=>{const b=Buffer.alloc(4);b.writeUInt32BE(i);return b;};
+  const input=Buffer.concat([base.subarray(0,33),number(n),body,number(crc32(body)),base.subarray(33)]);
+  assert.equal(input.length,3444402);
+  const message=await sendImage(host,channel,input);
+  await guest.call("messages",{message});
+  const local=await siteFile(host,message),remote=await siteFile(guest,message);
+  assert.equal(local.item.file.state,"available");
+  assert.equal(remote.item.file.state,"check");
+  const initial=w.packets.length;
+  for(const other of [null,guest.server.owner])
+    assert.ok(!(await local.read("inline",{},other)).ok);
+  assert.equal((await remote.read("inline")).status,403);
+  const picture=await siteBytes(await local.read("inline"));
+  assert.equal(picture.readUInt32BE(20),768);
+  assert.equal(picture.includes("synthetic-metadata"),false);
+  assert.deepEqual(await siteBytes(await local.read()),input);
+  assert.equal(w.packets.length,initial);
+  assert.equal(pullCount(w),0);
+  const [part]=host.server.env.BUCKET.data.values();
+  part[2]^=1;
+  assert.ok(!(await local.read("inline")).ok);
+  part[2]^=1;
+  w.time+=16*60000;
+  assert.ok(!(await local.read("inline")).ok);
+  assert.equal(w.events.length,1);
 });

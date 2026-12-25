@@ -199,13 +199,14 @@ export function ownerArchive(db,key,home,read,change) {
       if(excess<=0) continue;
       const dropped=new Set([...added].slice(0,Math.max(0,added.size-cap)));
       const ids=new Map();
-      for(const item of [...(s.protocol??[]),...(s.files??[]).filter(f=>f.delayed)])
+      for(const item of [...(s.protocol??[]),...(s.ownerAlerts??[]),...(s.files??[]).filter(f=>f.delayed)])
         if(item.room===room && item.message) ids.set(await tagOf(bucket,item.message),item.message);
       if(ids.size) {
         const filter="sealed IS NOT NULL AND seq<=(SELECT seq FROM owner_history WHERE bucket=? AND sealed IS NOT NULL ORDER BY seq DESC LIMIT 1 OFFSET ?)";
         for(const tag of await matches([...ids.keys()],filter,[bucket,Math.max(0,cap-added.size)])) dropped.add(tag);
         const remove=new Set([...dropped].map(tag=>ids.get(tag)).filter(Boolean));
         if(s.protocol) s.protocol=s.protocol.filter(p=>p.room!==room || !remove.has(p.message));
+        if(s.ownerAlerts)s.ownerAlerts=s.ownerAlerts.filter(n=>n.room!==room || !remove.has(n.message));
         if(s.files) s.files=s.files.filter(f=>!f.delayed || f.room!==room || !remove.has(f.message));
       }
       policy.roll=(policy.roll??0)+1;
@@ -365,6 +366,8 @@ export function ownerArchive(db,key,home,read,change) {
       if (s.protocol) s.protocol=s.protocol.filter(p=>p.room!==room ||
         (a.message!==undefined && p.message!==a.message));
       if (a.message===undefined) delete policy.hasProtocol;
+      if(s.ownerAlerts)s.ownerAlerts=s.ownerAlerts.filter(n=>n.room!==room ||
+        (a.message!==undefined && n.message!==a.message));
       policy.erasures=(policy.erasures??0)+1;
       pendingHistory(s).push({room,message:a.message,remove:true});
       return {deleted:true,enabled:policy.enabled};

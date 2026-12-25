@@ -30,6 +30,7 @@ for (const file of [
   "transition",
   "peers",
   "receipts",
+  "alerts",
   "relay",
   "events",
   "activity",

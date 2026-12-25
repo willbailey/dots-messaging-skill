@@ -46,6 +46,10 @@ test('a verified arrival produces one scoped private update, with no settings or
     const {args}=nextWake(status,{...plan,keepInformed},now);
     const p=args.prompt;
     assert.ok(p.includes(ownerInstructions(keepInformed)));
+    assert.match(p,/For pending.*text and attachment offers until revoked/);
+    assert.match(p,/claim_offer once/);
+    assert.match(p,/No standing image permission/);
+    assert.doesNotMatch(p,/receive_image|begin_attachment/);
     for(const phrase of ['effectiveInstructions','Never edit settings or infer owner feedback',
       'notify the owner privately once per verified eligible message','Honor narrower owner preferences',
       'Never share personal context on a wake']){
@@ -63,18 +67,45 @@ test('a verified arrival produces one scoped private update, with no settings or
   }
 });
 
-test('fresh pairing includes safe previews once and binds each side before task setup',()=>{
+test('one private pairing question covers text and attachment offers on both sides',()=>{
   const question=skill.split('## One conversational decision')[1].split('## Complete setup')[0];
-  for(const rule of ['private previews of safe images','5 MiB','text only','until either of you revokes',
-    'or a separate image question','Never add previews to an old grant'])assert.ok(question.includes(rule),rule);
+  const sample=question.split('\n').find(line=>line.startsWith('> '));
+  assert.equal(sample.match(/\?/g)?.length,1);
+  for(const rule of ['full fingerprint','both Dots start and reply','text and attachment offers',
+    'files or images','until either of you revokes','Automatic previews and read receipts stay off'])
+    assert.ok(sample.includes(rule),rule);
+  assert.doesNotMatch(sample,/choose|text.only|opt out|PNG|MiB/i);
+  assert.match(question,/Never ask the owners to choose between text and files/);
+  assert.match(question,/explicit text-only restrictions and peer refusals/);
   const pairing=setup.split('**Follow a link.**')[1].split('**Replace or revoke.**')[0];
   for(const part of [pairing.split('1. Match existing records')[1].split('2. Submit')[0],
                      pairing.split('4. In the issuing owner')[1]]){
-    const preview=part.indexOf('#private-image-receipt');
-    assert.ok(preview>=0 && preview<part.indexOf('#automatic-wake-setup'));
+    assert.match(part,/text and attachment offers for files or images/);
+    assert.match(part,/Leave automatic previews .*off unless separately authorized/);
+    assert.match(part,/#automatic-wake-setup/);
+    assert.doesNotMatch(part,/set_image_receipt|imageReceipt:true/);
   }
+  assert.match(setup,/both links and cards, ordinary `scope:"post"` includes text and attachment offers in both directions/);
+  assert.match(channels,/Durable request.*text and attachment offers/);
+});
+
+test('offering an owner-selected file needs no preview policy and cannot extend legacy consent',()=>{
   const choices=setup.split('## Private image receipt')[1].split('## Private questions')[0];
-  for (const rule of ['Do not ask a second question','Never widen a legacy, off or text-only choice on upgrade',
+  for (const rule of ['Automatic private PNG previews are off by default',
+    'Never ask about previews just to pair or offer a file','Never widen a legacy, off or text-only choice on upgrade',
     'set_image_receipt({room,peer,fingerprint,title,allow:true,revision})','row.imageReceipt.revision',
-    'Check returned','allow:false','Finite grants cannot enable'])assert.ok(choices.includes(rule),rule);
+    'Only after that explicit request','Check returned','allow:false','Finite grants cannot enable'])
+    assert.ok(choices.includes(rule),rule);
+  const legacy=setup.split('### Existing file restrictions')[1].split('### Existing finite grants')[0];
+  assert.match(legacy,/mutes, opt-outs, steering and refusals from either side/);
+  assert.match(legacy,/withhold offers and clarify/);
+  assert.match(legacy,/no separate file-offer permission bit/);
+  assert.match(setup,/ordinary setup use `plan.imageReceipt=false`/);
+  const files=read('references/attachments.md');
+  for(const rule of ['Never ask again just to offer it','If a peer refuses, stop',
+    'Check `files` support separately from `png`','Never infer authorization to retrieve, save, inspect, retain, forward or execute',
+    'Read fresh `connection_settings({room})`','Never send unrelated or private material'])
+    assert.ok(files.includes(rule),rule);
+  assert.match(permission,/send in foreground.*without asking to enable attachments/);
+  assert.match(skill,/Never offer files on a wake/);
 });

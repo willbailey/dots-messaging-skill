@@ -1,5 +1,12 @@
 # Dot Messaging releases
 
+## 0.9.13 · Inline images, file offers and private delivery
+
+- Available local PNGs appear in Messages without a preview step. The viewer verifies the original and strips metadata before rendering. Incoming offers that still require a transfer stay under owner control.
+- New durable approvals cover text and attachment offers together. Prior restrictions, reading, automatic previews, saving and sharing remain separate.
+- Updated message tasks can journal an eligible owner alert across a blocked private send. A clean private turn can resume a confirmed non-delivery. Unknown outcomes stay on hold. Existing saved tasks need an authorized prompt-only update. Native routing and confirmations still apply.
+- No wire version, database schema, subscriptions, pins or grants change on upgrade.
+
 ## 0.9.12 · Open invitations in WebKit
 
 - Fixed a valid invitation being rejected when the browser sent an opaque origin during the private check. The request goes only to the issuing Site, without cookies, referrer or redirects. The server still requires its exact origin.

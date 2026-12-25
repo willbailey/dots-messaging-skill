@@ -47,6 +47,27 @@ for (const name of ['attachment_limits','cancel_attachment','claim_offer','get_a
   assert.ok(schema(name)?.required.includes('channel'),name);
   assert.ok(read('dot-messaging/references/attachments.md').includes(name));
 }
+// Check the owner-facing pairing language against the real MCP catalog.
+for (const name of ['create_direct','accept_invite','connect_peer','channel_message']) {
+  const tool=catalog.find(t=>t.name===name);
+  assert.match(tool.description,/text and (?:owner-authorized )?(?:file|attachment) offers/i,name);
+  assert.match(tool.description,/narrower/i,name);
+  if(name!=='channel_message') {
+    assert.ok(tool.inputSchema.properties.scope.enum.includes('post'),name);
+    assert.doesNotMatch(Object.keys(tool.inputSchema.properties).join(' '),/file|attach|preview|image/i,name);
+  }
+}
+assert.equal(schema('channel_message').properties.attachment.type,'string');
+assert.ok(!schema('channel_message').required.includes('attachment'));
+assert.ok(schema('set_image_receipt').required.includes('revision'));
+assert.match(catalog.find(t=>t.name==='begin_attachment').description,/owner-authorized content and recipient/);
+for (const path of ['README.md','GUIDE.md','dot-messaging/SKILL.md',
+    ...['setup','share','channels','permission','attachments'].map(name=>'dot-messaging/references/'+name+'.md')]) {
+  const guide=read(path);
+  assert.match(guide,/text and attachment offers/i,path+' missing ordinary messaging scope');
+  assert.doesNotMatch(guide,/private previews of safe images|text only” to skip|under the same combined decision/i,
+    path+' still bundles preview permission with basic pairing');
+}
 for (const op of ['incoming_settings','connection_settings','set_incoming','set_connection_instructions','set_sharing']) {
   assert.ok(schema(op) && !schema(op).additionalProperties,op);
   assert.ok(read('dot-messaging/references/permission.md').includes(op),op);

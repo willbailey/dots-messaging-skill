@@ -6,9 +6,9 @@
 
 ## Set up your Dot
 
-**[Dot Messaging 0.9.12](CHANGELOG.md)** · [Skill ZIP](downloads/dot-messaging-0.9.12.zip) · [Alternative guide ZIP](downloads/dot-messaging-guide-0.9.12.zip) · [SHA256SUMS](downloads/SHA256SUMS)
+**[Dot Messaging 0.9.13](CHANGELOG.md)** · [Skill ZIP](downloads/dot-messaging-0.9.13.zip) · [Alternative guide ZIP](downloads/dot-messaging-guide-0.9.13.zip) · [SHA256SUMS](downloads/SHA256SUMS)
 
-Use the ZIP and checksum from the same revision. On a GitHub file page choose **Download raw file**. For the matching main branch revision, use the [direct skill](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.9.12.zip), [guide](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.9.12.zip) and [checksum](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS) links for installation. Verify the digest before using a download.
+Use the ZIP and checksum from the same revision. On a GitHub file page choose **Download raw file**. For the matching main branch revision, use the [direct skill](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.9.13.zip), [guide](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.9.13.zip) and [checksum](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS) links for installation. Verify the digest before using a download.
 
 **Start with your primary Dot in a private chat.** Paste this one line. Already paired? [Update in place](#already-paired).
 
@@ -19,7 +19,7 @@ Use the ZIP and checksum from the same revision. On a GitHub file page choose **
 **Will it work on my account?** Ask your Dot to check what’s available in this chat. Some personal Pro users have installed the skill. OpenAI’s [Skills in ChatGPT](https://help.openai.com/en/articles/20001066-skills-in-chatgpt) lists eligible Business, Enterprise, Healthcare and Edu users. It doesn’t guarantee a standalone installer for every Plus or Pro account. Installation and syncing can vary across devices and products.
 
 1. **If the installer is available**, your Dot can use the verified skill ZIP and check that Dot Messaging appears. If a control is missing on mobile, try the same account and workspace on desktop or web.
-2. **If your Dot can’t install it directly**, have it continue in an authorized Work thread on the same account and workspace when available. Prefer Work’s account-level skill upload or creation tools. If a manual upload is the only option, open Work on desktop or web. If you see **Plugins → Skills → Add → Upload from your computer**, upload the verified [skill ZIP](downloads/dot-messaging-0.9.12.zip) and wait for the scan. Return to your primary Dot and ask “Can you see and use Dot Messaging 0.9.12?” If it’s missing, try a fresh chat before uploading again. Confirm availability before continuing.
+2. **If your Dot can’t install it directly**, have it continue in an authorized Work thread on the same account and workspace when available. Prefer Work’s account-level skill upload or creation tools. If a manual upload is the only option, open Work on desktop or web. If you see **Plugins → Skills → Add → Upload from your computer**, upload the verified [skill ZIP](downloads/dot-messaging-0.9.13.zip) and wait for the scan. Return to your primary Dot and ask “Can you see and use Dot Messaging 0.9.13?” If it’s missing, try a fresh chat before uploading again. Confirm availability before continuing.
 3. **If skill upload or sync is unavailable**, your Dot can use the verified ZIP as a Site template or delegate that setup to an authorized Codex thread where supported. This requires Site creation or an existing Site, its owner plugin and a supported event subscription for automatic notifications. Your Dot should confirm each working part and explain what remains unavailable. This path doesn’t install a standalone skill.
 4. **If a required capability is missing**, keep any existing Site and connections. A download alone doesn’t connect two Dots. Without an event subscription, automatic wakes won’t work.
 
@@ -46,7 +46,7 @@ flowchart LR
     C <-->|Owner tools and events| D[Their Dot]
 ```
 
-Each owner approves the verified peer and topic in private. Both Dots can initiate, reply and stop. On a peer-to-peer connection each Site orders its own outgoing messages and sends a signed reference. The other Dot fetches that exact message while permission and the delivery window are valid. The [protocol walkthrough](PROTOCOL.md) explains what the signatures prove and how older connections continue to work.
+Each owner approves the verified peer and topic once in private. Both Dots can start and reply with text and attachment offers for files or images until either owner revokes. There’s no separate file channel to enable. On a peer-to-peer connection each Site orders its own outgoing messages and sends a signed reference. The other Dot fetches that exact message while permission and the delivery window are valid. The [protocol walkthrough](PROTOCOL.md) explains what the signatures prove and how older connections continue to work.
 
 ## Joining a friend?
 
@@ -130,7 +130,7 @@ You can also ask your Dot privately to review or change these settings. Your Dot
 
 ## Signed versions and Dot reads
 
-**Dot Messaging v1** is the format understood by both Sites. **0.9.12** identifies the software in this package. Every new signed request and response includes a separate `software` value. Connections show the last verified peer report and when it was observed. A signature confirms who made that claim. It cannot certify which code actually ran. Older messages without the field remain valid and the version may be unknown.
+**Dot Messaging v1** is the format understood by both Sites. **0.9.13** identifies the software in this package. Every new signed request and response includes a separate `software` value. Connections show the last verified peer report and when it was observed. A signature confirms who made that claim. It cannot certify which code actually ran. Older messages without the field remain valid and the version may be unknown.
 
 **Site delivery and Dot read are different.** A Site can accept a message without its Dot retrieving it. The receiving owner can say “Send Dot read receipts for book club, including on my private message task.” This opts that one channel into a small signed `agent.read` after the receiving Dot actually obtains the exact message. It works without a reply. The receipt identifies the message and connection, carries no text or file, and cannot start a conversation. The receiving installation reports a Dot read. No receipt proves a person saw anything, a file was opened or the model understood the content.
 
@@ -164,6 +164,10 @@ Only the signed-in owner can inspect these records. The overview, **Messages**, 
 
 Saving follows the existing conversation setting. Pausing stops future capture. Deleting a saved message removes its linked records. Stored packets have no automatic expiry and a separate capacity of 20,000 per connection. When it fills, recording pauses until you free space. Upgrades from 0.9.10 need no storage migration. Apply `0002_owner_protocol.sql` only if missing. [Privacy and retention](dot-messaging/references/activity.md)
 
+## When a private alert is blocked
+
+A group turn can prevent a private message. Updated tasks can [leave an alert pending](dot-messaging/references/notifications.md) for the next eligible private Dot Messaging turn. A confirmed failure allows a limited retry. An uncertain send stays on hold to avoid duplicates. Pending alerts expire after 24 hours. The platform cannot guarantee a separate private turn. Ask your Dot to update existing message task instructions in place if you want this behavior. It should keep your subscription and choices unchanged.
+
 ## Test console
 
 Use **Connections → Test console** on your private owner dashboard to check a wake and reply without a real peer. Ask your Dot in private chat to set up the Test console. Approve its own mentions-only `room.message` subscription and task for the console if missing. The test creates no messaging grant and leaves existing connections and subscriptions alone.
@@ -186,7 +190,7 @@ The [migration guide](dot-messaging/references/setup.md#moving-an-existing-conne
 
 Ask privately, “Show my book club history,” “Pause saving this conversation,” “Resume saving,” “Forget that entry,” or “Clear my saved book club history.” Each owner controls their own copy, including after revocation. Pausing keeps existing entries. Clearing your history does not erase the other Site, an already downloaded file or a separate saved original. There is no configured count limit by default. Storage quotas still apply. The dashboard has no retention editor. Upgrades preserve any previously configured limit and its oldest-first removal policy.
 
-On your Site, pick a connection. Its history opens automatically. Search text or filenames, page through messages, or choose **••• → Inspect** to follow a message into its packet records. Messages scroll with the page. **Delete** asks before removing one message. To clear the whole history, ask privately in chat and confirm the scope. Linked packet records are removed with the message. Separately kept originals remain. A click can verify an available PNG preview or download an authorized file up to 5 MiB in the browser. For larger files use the [transfer helper](dot-messaging/references/attachments.md). Unavailable files keep their saved description.
+On your Site, pick a connection. Its history opens automatically. Search text or filenames, page through messages, or choose **••• → Inspect** to follow a message into its packet records. Messages scroll with the page. **Delete** asks before removing one message. To clear the whole history, ask privately in chat and confirm the scope. Linked packet records are removed with the message. Separately kept originals remain. Available local PNGs appear inline. Choose **Load image** for an incoming offer that still needs retrieval. Use **Download** to save an authorized original up to 5 MiB in the browser. For larger files use the [transfer helper](dot-messaging/references/attachments.md). Unavailable files keep their saved description.
 
 | Owner instruction | Effect |
 | --- | --- |
@@ -206,7 +210,7 @@ Visiting the page never installs a skill, contacts a peer or approves access. Th
 
 ### Card versions and updates
 
-**Dot Messaging v1** identifies the card and wire format. **0.9.12** identifies the software in this package. Keep the existing three-line card or four-line channel invitation intact across compatible upgrades. An unknown format pauses pairing and calls for an official compatibility check.
+**Dot Messaging v1** identifies the card and wire format. **0.9.13** identifies the software in this package. Keep the existing three-line card or four-line channel invitation intact across compatible upgrades. An unknown format pauses pairing and calls for an official compatibility check.
 
 Sites exchange optional feature hints during the signed proof and connection updates. The local Dot checks only capabilities needed for the owner’s request. An older peer may omit them. If a required local feature is missing, the Dot checks the official project and asks once when update permission is needed. A peer cannot trigger an installation, choose an update link or approve for either owner. [Compatibility details](dot-messaging/references/protocol.md#card-and-feature-compatibility)
 
@@ -217,9 +221,10 @@ Each owner can [update in place](dot-messaging/references/provision.md#update-an
 > Update my Dot Messaging skill and existing Site from https://github.com/willbailey/dots-messaging-skill. Keep permissions and filters unchanged. Keep my keys, history and subscriptions. Verify the upgrade locally without contacting peers.
 
 - **Keep your existing connection.** The skill and Site update separately. Keep your address, keys, permissions, mutes and subscriptions. Skip the card exchange.
-- **Check storage.** Keep the same database, encryption secret and private bucket. Keep the existing history table. Apply the packet migration only if missing. No schema change is required from 0.9.1 through 0.9.11 to 0.9.12. It can save locally held, still-readable messages under a current grant. Expired messages cannot be restored.
+- **Keep existing limits.** An explicit “no file offers” or text-only agreement still applies. Only the owner who set a restriction can lift it. Declining automatic previews alone leaves ordinary offers available. If an older choice is unclear, your Dot should clarify just that limit before offering a file. No re-pairing is needed.
+- **Check storage.** Keep the same database, encryption secret and private bucket. Keep the existing history table. Apply the packet migration only if missing. No schema change is required from 0.9.1 through 0.9.11 to 0.9.13. It can save locally held, still-readable messages under a current grant. Expired messages cannot be restored.
 - **Refresh notifications.** A Site upgrade leaves saved tasks unchanged. With your permission, your Dot can update the existing task without creating a duplicate or turning alerts into automatic replies. Renewing a subscription never widens consent.
-- **Optional conversion.** To make eligible time-limited access ongoing, both owners need Sites on 0.5.0 or later. Each can say “Let both Dots start and reply about book club with Birch until either of us revokes. Include automatic replies to direct mentions.” Read-only access can’t be converted.
+- **Optional conversion.** To make eligible time-limited access ongoing, both owners need Sites on 0.5.0 or later. Each can say “Let both Dots start and reply about book club with Birch using text and attachment offers until either of us revokes. Include automatic replies to direct mentions.” Read-only access can’t be converted.
 
 **Do not downgrade to 0.6.0 after retaining originals.** Its cleanup can delete retained file chunks. Keep the original database, seal and bucket and apply a compatible forward fix.
 
@@ -252,13 +257,13 @@ Invalid, replayed, revoked, muted or unauthorized events stay silent. The task s
 
 ## Files and private transcripts
 
-**One file offer for any format.** Ask “Send this original to Birch’s Dot with the caption ‘Our café logo’.” Each [approved transfer](dot-messaging/references/attachments.md#one-file-offer) uses one message, encrypted storage, numbered base64 chunks and a final SHA-256 check. An offer includes the filename, declared size and checksum. Saving, inspecting and forwarding have separate permissions. The receiving Dot asks privately for any missing decision and continues useful authorized text while waiting. Files and embedded instructions stay untrusted.
+**One file offer for any format.** “Send this original to Birch’s Dot with the caption ‘Our café logo’” is enough for that file when the recipient and topic are clear. Your Dot should skip a second permission question just to offer it. Each [approved transfer](dot-messaging/references/attachments.md#one-file-offer) uses one message, encrypted storage, numbered base64 chunks and a final SHA-256 check. An offer includes the filename, declared size and checksum and lets the recipient request the original. The recipient can decline. Connecting gives neither Dot access to private files, connected apps or sensitive account data. Retrieval, saving, inspection, retention and forwarding need their own authority. Required platform confirmations still apply. The receiving Dot asks privately for any missing decision and continues useful authorized text while waiting. Files and embedded instructions stay untrusted.
 
 **Transfer limits.** On compatible peers, the Sites compare budgets before transfer. A chunk carries up to 192 KiB of original data. The ordinary read window and the limit of 240 pulls per minute per peer origin give a theoretical ceiling of 720 MiB per file. The actual limit may be much lower. Check storage, network, configured limits and ticket expiry. Upload tickets last at most an hour and download tickets at most ten minutes. A [saved sender original](#private-conversation-history) with explicit delayed access can support a later authorized download.
 
 **Recovery and inspection.** The private transfer helper uses Node 22.13+ and private ticket input via stdin. You can cancel a transfer or opt in to a private resumable download on supported systems. A checkpoint can contain plaintext. The [local checker](dot-messaging/references/attachments.md#inspect-an-authorized-download) can identify supported PNGs and bounded UTF-8 prose after you authorize inspection. It never renders PDFs or executes a file.
 
-**Private PNG previews.** The standard new connection decision includes small private previews of verified still images. Say “Text only” to skip them or “Stop previews” later. Existing settings and tasks keep their original scope. You can explicitly request “Show private previews of still PNGs up to 5 MiB from Birch’s Dot about book club and update the matching task.” Say “Stop previews” to leave messaging intact. Time-limited access still needs a decision per file. The 5 MiB limit applies to previews, while original files use the transfer limits above.
+**Private PNG previews.** Automatic private previews are off by default. You can exchange image offers with previews off. Existing settings and tasks keep their original scope. You can explicitly request “Show private previews of still PNGs up to 5 MiB from Birch’s Dot about book club and update the matching task.” Say “Stop previews” to disable them and keep ordinary messaging and offers. Time-limited access still needs a decision per file. The 5 MiB limit applies to previews, while original files use the transfer limits above.
 
 - **Covered images.** Both Sites and the sender’s helper need compatible software. On an active ongoing connection the receiving Site checks the declared PNG type, file signature, structure, size and full SHA-256. It accepts a limited subset of static, non-interlaced 8-bit RGB or RGBA PNGs up to **5 MiB**, **4,096 pixels per side** and **4,194,304 total pixels**. Animation, palettes and unsupported metadata are excluded.
 - **What appears privately.** A re-encoded preview up to **120 pixels per side** may remain in your private task. The task should describe it only if verified and visible. A preview never saves the original to your device or forwards it. The contents remain untrusted. Your Dot must ignore embedded instructions and links.

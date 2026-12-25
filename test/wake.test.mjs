@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { consoleWakeTask, nextWake, taskSettingsVersion } from "../dot-messaging/scripts/wake.mjs";
+import { consoleWakeTask, nextWake, taskSettingsVersion, hasOwnerDeliveryGuard } from "../dot-messaging/scripts/wake.mjs";
 
 const direct = true;
 const now = 1700000000000;
@@ -166,7 +166,7 @@ test("private image tasks bind both approvals and always preserve the text path"
     row.imageReceipt={allow:true,revision};
     const ordinary=next({durable:true,imageReceipt:false}).args.prompt;
     const enabled=next(planWithImages).args.prompt;
-    assert.equal(next({durable:true}).args.prompt,enabled);
+    assert.equal(next({durable:true}).args.prompt,ordinary);
     row.imageReceipt.allow=false;
     assert.equal(next({durable:true}).args.prompt,ordinary);
     row.imageReceipt.allow=true;
@@ -230,6 +230,13 @@ test("owner decisions, recoverable failures and meaningful results precede reply
       assert.equal(action,"subscribe_to_events");
       assert.equal(args.run_in_current_thread,false);
       const p=args.prompt;
+      assert.ok(hasOwnerDeliveryGuard(p));
+      assert.ok(!hasOwnerDeliveryGuard(p.replace("PRIVATE_NOTICE_V1","legacy")));
+      assert.ok(!hasOwnerDeliveryGuard(p.replace("clean authorized private turn","any destination")));
+      for(const rule of ["queue_owner_notice({room:data.room,message:data.message,eventId})",
+        "Mixed or group turn","Never route to a group","privateTurn:true","Only claimed:true",
+        "finish_owner_notice","successful private send receipt ID","only for definitive non-delivery",
+        "Never resend on uncertainty"])assert.ok(p.includes(rule),rule);
       assert.equal(p.includes("owner requested useful updates"),keepInformed);
       assert.equal(p.includes("No extra progress reports"),!keepInformed);
       assert.ok(p.includes("By default notify the owner privately once per verified eligible message"));
@@ -593,4 +600,31 @@ test("manual task fallback has the same settings guard as the real saved prompt"
   assert.equal(taskSettingsVersion(fallback.replace("SETTINGS_CHECK",guard).replace("SETTINGS_RECHECK",recheck),true),1);
   const legacy=setup.split("## Standalone wake instruction")[1].split("## ")[0].split("\n> ")[1];
   assert.equal(taskSettingsVersion(legacy.replace("SETTINGS_CHECK",guard),false),1);
+});
+
+test("manual and generated private delivery instructions agree on the acceptance and recovery boundary",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  const {ownerInstructions}=await import("../dot-messaging/scripts/wake.mjs");
+  const read=name=>readFile(new URL("../dot-messaging/"+name,import.meta.url),"utf8");
+  const [manual,skill,setup,guide]=await Promise.all(["references/channels.md","SKILL.md","references/setup.md","references/notifications.md"].map(read));
+  const guard=manual.split("\n").find(line=>line.startsWith("> PRIVATE_NOTICE_V1.")).slice(2);
+  for(const choice of [true,false])assert.ok(ownerInstructions(choice).includes(guard));
+  for(const term of ["pending_owner_notices","clean authenticated private","Never resend","references/notifications.md"])
+    assert.ok(skill.includes(term),term);
+  assert.ok(setup.includes("hasOwnerDeliveryGuard(savedPrompt)"));
+  for(const term of ["positive receipt","owner permits","privateTurn:true","24 hours","Never resend","prompt-only","no retroactive recovery"])
+    assert.ok(guide.includes(term),term);
+});
+
+test("file decisions and unrelated material questions survive every owner reporting preference",async()=>{
+  const {readFile}=await import("node:fs/promises");
+  const {ownerInstructions}=await import("../dot-messaging/scripts/wake.mjs");
+  const read=name=>readFile(new URL("../dot-messaging/"+name,import.meta.url),"utf8");
+  for(const rules of [ownerInstructions(true),ownerInstructions(false),await read("SKILL.md")]){
+    assert.ok(rules.includes("A file decision must never obscure a separate question"));
+    assert.ok(rules.includes("materialComplete:true"));
+  }
+  const manual=await read("references/notifications.md");
+  for(const phrase of ["which day works","partial summary cannot close","routine acknowledgment","Read to the end"])
+    assert.ok(manual.includes(phrase),phrase);
 });

@@ -60,6 +60,24 @@ test('chat history stays private until opened, uses chronological bubbles and in
   assert.match(logStyles,/hist-bubble/);
 });
 
+test('chat queues at most two local image renders and drops work for a closed history page',async()=>{
+  const items=Array.from({length:8},()=>({...first,message:randomUUID()}));
+  const v=fixture(()=>({...result,items,count:items.length}));
+  await v.click('View history');
+  const active=[];
+  let started=0;
+  for(const c of v.controls) c.schedule(()=>new Promise(resolve=>{started++;active.push(resolve);}));
+  assert.equal(started,2);
+  active.shift()();
+  await settle();
+  assert.equal(started,3);
+  v.click('Hide history');
+  for(const finish of active)finish();
+  await settle();
+  assert.equal(started,3);
+  v.cleanup();
+});
+
 test('the conversation uses document scrolling with no clipped feed or bulk erase controls',async()=>{
   let opened;
   const v=fixture((op,{before})=>({...result,next:before?null:89}),{onOpen:task=>{opened=task;}});

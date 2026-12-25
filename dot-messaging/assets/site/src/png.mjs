@@ -14,12 +14,22 @@ function pngRequire(ok) {
   if (!ok) throw new Error("unsupported_png");
 }
 export function pngParse(bytes) {
+  return pngRaster(bytes,false);
+}
+// Only the owner's local viewer can discard these CRC-checked ancillary
+// chunks. Never decompress profiles/text, parse EXIF, or follow metadata.
+// Animation and transparency directives are intentionally absent.
+const pngDiscardable = new Set([
+  "caBX","eXIf","iCCP","iTXt","tEXt","zTXt","tIME","sBIT","bKGD",
+  "sRGB","gAMA","cHRM","pHYs","cICP","mDCV","cLLI"
+]);
+function pngRaster(bytes,inline) {
   pngRequire(bytes instanceof Uint8Array && bytes.length<=5*1024*1024 &&
     pngMagic.every((v,i)=>bytes[i]===v));
   const view = new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   const u32 = pos => view.getUint32(pos);
   const optional = new Set(), parts = [];
-  let width, height, channels, size=0, count=0, pos=8;
+  let width, height, channels, size=0, count=0, pos=8, ended=false;
   for (;;) {
     pngRequire(++count<=4096 && pos+12<=bytes.length);
     const n = u32(pos), start = pos+8, end = start+n;
@@ -36,11 +46,16 @@ export function pngParse(bytes) {
         !bytes[start+10] && !bytes[start+11] && !bytes[start+12]);
       channels=color===2 ? 3 : 4;
     } else if (tag==="IDAT") {
+      pngRequire(!ended);
       parts.push(bytes.subarray(start,end));
       size+=n;
     } else if (tag==="IEND") {
       pngRequire(n===0 && pos===bytes.length && size>=8);
       break;
+    } else if (inline) {
+      pngRequire(pngDiscardable.has(tag));
+      // No metadata may split the consecutive IDAT sequence.
+      if (parts.length) ended=true;
     } else {
       // No palettes, text, EXIF, embedded profiles, animation or unknown
       // extensions. Allow only fixed sRGB data and bounded pixel density.
@@ -149,9 +164,15 @@ export async function pngEncode(w,h,raw) {
   return out;
 }
 export async function safePng(bytes) {
-  const {width,height,channels,data}=pngParse(bytes);
-  // Keep base64 previews below 58 KiB, retaining only two source scanlines.
-  const scale=Math.min(1,120/Math.max(width,height));
+  // Keep automated previews below 58 KiB in base64.
+  return pngPreview(pngParse(bytes),120);
+}
+export async function inlinePng(bytes) {
+  return pngPreview(pngRaster(bytes,true),768);
+}
+async function pngPreview({width,height,channels,data},edge) {
+  // Retain only two source scanlines and the bounded opaque RGB output.
+  const scale=Math.min(1,edge/Math.max(width,height));
   const w=Math.max(1,Math.round(width*scale)), h=Math.max(1,Math.round(height*scale));
   const raw=new Uint8Array(h*(1+w*3));
   let row=new Uint8Array(1+width*channels), prev=new Uint8Array(row.length);

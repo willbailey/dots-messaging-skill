@@ -1,5 +1,5 @@
 import { check, uid, identifier, bounded, utf, decode, encode, rate, consume, hash } from "./security.mjs";
-import { safePng } from "./png.mjs";
+import { inlinePng } from "./png.mjs";
 import { audit } from "./store.mjs";
 import { getRoom, getLink, visible, retention } from "./rooms.mjs";
 import { boundChannel } from "./channels.mjs";
@@ -614,19 +614,24 @@ export async function savedFile(ctx,network,room,who,{message,mode}) {
   const {db,bucket,clock}=ctx;
   const {s}=await db.read();
   check(who && s?.directOnly && s.owner===who,"owner_required",403);
-  check(mode==="preview" || mode==="download","invalid_mode");
+  check(["download","preview","inline"].includes(mode),"invalid_mode");
   const item=await db.historyItem(room,identifier(message));
   check(item?.room===room && item.message===message && item.attachment,"file_unavailable",404);
   const {request,original,binding,preview}=savedSource(ctx,s,item,clock());
   check(request.size<=browserFileLimit,"use_transfer_helper",413);
-  check(mode!=="preview" || preview,"unsupported_png",415);
+  // A page render can read an existing local original only. Never fall
+  // through to a remote request on an incoming offer, even after a race.
+  const automatic=mode==="inline", render=mode!=="download";
+  check(!automatic || !!original,"local_original_required",403);
+  check(!render || preview,"unsupported_png",415);
   const guard=st=>{
     check(st?.directOnly && st.owner===who && savedSource(ctx,st,item,clock()).binding===binding,
       "file_changed",409);
   };
   await db.change(st=>{
     guard(st);
-    rate(st,"browser_file",clock(),6);
+    if(automatic) rate(st,"local_thumbnail",clock(),30);
+    else rate(st,"browser_file",clock(),6);
   },clock());
   const bytes=new Uint8Array(request.size), proofs=[];
   let ticket;
@@ -665,11 +670,11 @@ export async function savedFile(ctx,network,room,who,{message,mode}) {
     }
     check(await rawHash(bytes)===request.sha256,"digest_mismatch",403);
     let output=bytes;
-    if (mode==="preview") {
-      try { output=(await safePng(bytes)).preview; }
+    if (render) {
+      try { output=(await inlinePng(bytes)).preview; }
       catch { check(false,"unsupported_png",415); }
     }
-    const sha256=mode==="preview"?await rawHash(output):request.sha256;
+    const sha256=render?await rawHash(output):request.sha256;
     check(JSON.stringify(await db.historyItem(room,message))===JSON.stringify(item),"history_changed",409);
     await db.change(st=>{
       if (ticket) {
@@ -677,7 +682,7 @@ export async function savedFile(ctx,network,room,who,{message,mode}) {
         for (const proof of proofs) consume(st,proof,clock());
         release(st);
       } else guard(st);
-      audit(st,mode==="preview"?"saved_file_preview":"saved_file_download",room,message,clock());
+      if(!automatic) audit(st,render?"saved_file_preview":"saved_file_download",room,message,clock());
     },clock());
     ticket=null;
     return {data:encode(output),sha256};

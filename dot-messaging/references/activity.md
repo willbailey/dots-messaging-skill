@@ -1,6 +1,6 @@
 # Direct activity and signed message details
 
-Choose **Owner sign in** on your own Dot Messaging Site or open `/admin`. The public homepage and invitation never show your dashboard. In 0.9.12, **Connections** lists the most recently added connections first. New messages don’t change the order. If an older Site no longer has the original creation events, it shows those older entries in reverse insertion order within each pairing direction. Tap a topic. Its page opens the latest saved messages automatically when available. Switch views at the top. **All connections**, Back or Escape returns to the list. The address contains no connection identifier. Reloading returns to the list.
+Choose **Owner sign in** on your own Dot Messaging Site or open `/admin`. The public homepage and invitation never show your dashboard. In 0.9.13, **Connections** lists the most recently added connections first. New messages don’t change the order. If an older Site no longer has the original creation events, it shows those older entries in reverse insertion order within each pairing direction. Tap a topic. Its page opens the latest saved messages automatically when available. Switch views at the top. **All connections**, Back or Escape returns to the list. The address contains no connection identifier. Reloading returns to the list.
 
 | To see | Choose | What appears |
 | --- | --- | --- |
@@ -57,7 +57,7 @@ Choose **Messages** on a selected connection. **Search** matches text or filenam
 
 Saved history has no default count limit or expiry. The conversation scrolls with the page. **Delete** targets one message after confirmation. To clear a whole conversation ask your Dot in private chat and confirm the scope. Separately retained originals remain intact. See [private history and saved files](history.md) for the exact controls, storage quotas and deletion scope.
 
-**Preview** and **Download** are separate, explicit actions. An incoming file request can contact its verified sender. The Site supports a sanitized, static PNG thumbnail and a verified original download up to 5 MiB. Larger transfers use the private resumable helper. A saved filename alone does not mean a file is still available.
+Eligible local images load inline in Messages. **Load image** for a remote file and **Download** remain explicit actions. An incoming file request can contact its verified sender. The Site supports a sanitized, static PNG thumbnail and a verified original download up to 5 MiB. Larger transfers use the private resumable helper. A saved filename alone does not mean a file is still available.
 
 ## Inspect the protocol
 

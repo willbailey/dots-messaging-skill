@@ -4,7 +4,7 @@ Use these controls only for the authenticated local owner, in their private Site
 
 ## Reading and managing a conversation
 
-On Dot Messaging 0.9.12, open **Owner sign in** or `/admin`, then choose a topic under **Connections**. Its **Messages** view loads automatically when available.
+On Dot Messaging 0.9.13, open **Owner sign in** or `/admin`, then choose a topic under **Connections**. Its **Messages** view loads automatically when available.
 
 - The newest page opens first and scrolls with the whole page. Each page shows up to 20 messages, oldest saved first within that page. Look for the sender, direction, local date and time. **Older messages** and **Newer** page through the saved conversation. **All connections** closes the view.
 - **Search** looks for a literal, case-insensitive string in saved text or filenames, up to 120 characters. It doesn’t search file contents. **Older messages** can continue a sparse search even when a section has no matches. The total counts the entire saved conversation. **Reset search** restores the latest page.
@@ -35,9 +35,9 @@ Owner history requires a 0.7.0 or later Worker. The 0.6.0 live buffer alone cann
 
 ## Preview or download a saved file
 
-A saved filename and hash establish what was offered. The original may have expired. Opening the conversation never asks the sender for files. **Preview** and **Download** each request only the selected attachment, on an explicit owner click. A received file requires a current authorized channel, the pinned sender and a valid offer or approved delayed original. The sender can observe a signed retrieval request. Viewing a copy does not grant forwarding or execution rights.
+A saved filename and hash establish what was offered. The original may have expired. Opening the conversation never asks the sender for files. Your available local PNGs appear inline. For an incoming offer, **Load image** or **Download** requests just that attachment. A received file requires a current authorized channel, the pinned sender and a valid offer or approved delayed original. The sender can observe a signed retrieval request. Viewing a copy does not grant forwarding or execution rights.
 
-- **Preview** is available for eligible PNGs. The Site verifies the original, checks the actual format and bounds, and re-encodes a static thumbnail at most 120 pixels on its longest side. Unsupported or invalid images have no preview. A verified thumbnail says nothing about the safety of opening the original.
+- For eligible PNGs, the owner viewer checks integrity and format, strips metadata without opening it and re-encodes a static image up to 768 pixels on its longest side. The separate optional task preview stays at 120 pixels. Unsupported or invalid images have no preview. A verified thumbnail says nothing about the safety of opening the original.
 - **Download** verifies the byte count and SHA-256 and offers the original bytes as a browser download. The suggested name is sanitized and may end in `.bin`. Check your downloads before assuming a local copy exists. Treat the original as untrusted and inspect only within the approved scope.
 - The Site browser supports up to 5 MiB per file, subject to deployment limits. For larger originals use the [resumable helper](attachments.md#before-transferring-an-original) within negotiated limits. An expired temporary upload needs a separately retained original. The private helper can also retrieve an owner’s saved original if its history entry has been removed.
 

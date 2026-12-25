@@ -11,9 +11,22 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
   content.hidden=true;
   let epoch=0, disposed=false, writing=false;
   const cleanups=[];
+  // Keep large, authenticated image reads bounded across the whole view,
+  // including while a previous page is being replaced by search results.
+  const pendingImages=[];
+  let reading=0;
+  function drainImages() {
+    while (reading<2 && pendingImages.length) {
+      const {key,load}=pendingImages.shift();
+      if (!current(key)) continue;
+      reading++;
+      load().finally(()=>{ reading--; drainImages(); });
+    }
+  }
   const isId=value=>typeof value==='string' &&
     /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value);
   function resetContent() {
+    pendingImages.length=0;
     content.replaceChildren();
     for (const release of cleanups.splice(0)) {
       try { release(); } catch { /* Continue clearing every private object URL. */ }
@@ -206,12 +219,15 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
         const file=item.attachment;
         const hasFile=typeof file?.name==='string' && number(file.size);
         if (hasFile) {
-          const label=add(bubble,'div','','hist-file');
+          const slot=add(bubble,'div','','hist-attachment');
+          const label=add(slot,'div','','hist-file');
           add(label,'bdi',file.name);
-          add(label,'span',' · '+file.size.toLocaleString()+' bytes');
+          const size=file.size>=1e6?(file.size/1e6).toLocaleString(undefined,{maximumFractionDigits:1})+' MB':
+            file.size>=1000?Math.round(file.size/1000).toLocaleString()+' KB':file.size.toLocaleString()+' bytes';
+          add(label,'span',' · '+size).title=file.size.toLocaleString()+' bytes';
           if(typeof attachmentControl==='function') {
-            const slot=add(bubble,'div','','hist-attachment');
-            const release=attachmentControl({parent:slot,item,selector,call,add,valid:()=>current(key)});
+            const release=attachmentControl({parent:slot,item,selector,call,add,valid:()=>current(key),
+              schedule:load=>{pendingImages.push({key,load}); drainImages();}});
             if (typeof release==='function') cleanups.push(release);
           }
         }
@@ -382,7 +398,8 @@ export const logStyles=`
 .hist-bubble .hist-read{margin-top:.45rem;color:#474747}
 .hist-empty{padding:.85rem .9rem;background:#f6f6f6;border-radius:.95rem}
 .hist-body,.hist-file{display:block;white-space:pre-wrap;unicode-bidi:plaintext;margin-top:.55rem}
-.hist-file{font-size:.88rem;color:#4c4c4c}
+.hist-file{min-width:0;font-size:.8rem;color:#4c4c4c}
+.hist-file span{white-space:nowrap}
 .hist-details{border-top:1px solid #dedede;margin-top:.75rem}
 .hist-details code{padding:0;user-select:all}
 .hist-actions{gap:.5rem}
@@ -391,7 +408,8 @@ export const logStyles=`
 .overview .hist-entry>.hist-actions>button{background:transparent;border-color:transparent;font-size:.84rem;font-weight:530;padding:.25rem .65rem}
 .overview .hist-entry>.hist-actions>button:hover{text-decoration:underline}
 .hist-details{padding:.2rem .1rem .75rem}
-.hist-attachment{min-width:0;max-width:100%}
+.hist-attachment{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:.65rem;min-width:0;max-width:100%;margin-top:.5rem}
+.hist-attachment .hist-file{grid-row:2;grid-column:1;margin:0}
 .hist-panel .wire{margin:.55rem 0;overflow-wrap:anywhere}
 .overview .hist-panel .hist-packet{display:block;width:100%;margin:.5rem 0;text-align:left;font:600 .86rem ui-monospace,monospace;overflow-wrap:anywhere}
 .hist-packet .hist-line{font:400 .8rem/1.5 system-ui,sans-serif;margin-top:.25rem}

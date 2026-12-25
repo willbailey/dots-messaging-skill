@@ -11,6 +11,7 @@ import {
   Fault,
 } from "./security.mjs";
 import {currentNotice} from "./notices.mjs";
+import {trackOwnerEvent} from "./alerts.mjs";
 import {connectionView,withdraw,decide} from "./connections.mjs";
 
 // Null has no special meaning on legacy state. Only explicit, locally
@@ -572,6 +573,7 @@ export function enqueueLocal(s, room, msg, now, remote = false) {
         sender: msg.from,
         attempt: 0,
       });
+      trackOwnerEvent(s,s.jobs.at(-1),now);
     }
 }
 export function post(s, r, actor, a, now, peerStart = false, once = false) {
