@@ -1,6 +1,6 @@
 import test from "node:test";
 import {sign} from "../dot-messaging/assets/site/src/security.mjs";
-import {invitationPage} from "../dot-messaging/assets/site/src/invitepage.mjs";
+import {inviteJs} from "../dot-messaging/assets/site/src/invitepage.mjs";
 import {invitationWake} from "../dot-messaging/scripts/wake.mjs";
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID as uuid } from "node:crypto";
@@ -187,7 +187,7 @@ const inviteTitle="Weekend books";
 async function newLink(side,singleUse=false){
   const {revision,inviteRevision}=await side.tool("profile_status",{});
   const profile=await side.tool("sync_dot_profile",{origin:side.site,fingerprint:side.fingerprint,revision,
-    inviteRevision,intent:"refresh",name:"Synthetic Dot",appearance:"keep"});
+    inviteRevision,intent:"refresh",name:"Synthetic Dot",appearance:"png",avatar:syntheticIcon(2).toString("base64")});
   assert.equal(profile.saved,true);
   const made=await side.call({op:"invite_create",singleUse,replace:false});
   assert.equal(made.status,200);
@@ -225,7 +225,7 @@ test("invitation page isolates its public profile and protects edits, tokens, ro
   for(const state of [(await host.db.read()).s,await host.view(),await host.tool("room_status",{})])
     assert.ok(!JSON.stringify(state).includes(token));
   const publicCall=d=>host.call(d,null,"/invite");
-  assert.deepEqual(await (await publicCall(resolve)).json(),{name:"Synthetic Dot",avatar:null});
+  assert.deepEqual(await (await publicCall(resolve)).json(),{name:"Synthetic Dot",avatar:syntheticIcon(2).toString("base64")});
   assert.equal((await host.call(resolve,null,"/invite",guest.site)).status,403);
   assert.equal((await publicCall({...resolve,token:"a".repeat(43)})).status,404);
   assert.equal((await publicCall({...resolve,fingerprint:guest.fingerprint})).status,404);
@@ -322,11 +322,17 @@ test("one human link, separate signed inbox wake, bilateral approval, active mes
     assert.equal((await side.call(a,null)).status,401);
     assert.equal((await side.call(a,"other")).status,403);
     assert.equal((await (side===host?guest:host).call(a)).status,404);
-    const pre=await get("history_limit",{capacity:1});
+    // Retired browser controls cannot change or preview the retention policy,
+    // even when replaying a valid preview from the authenticated owner plugin.
+    assert.ok(!(await side.call({op:"history_limit",selector,capacity:1})).ok);
+    const pre=await side.tool("history_limit",{room:id,capacity:1});
     assert.equal(pre.evict,1);
-    const edit={capacity:1,revision:pre.revision};
-    assert.ok(!(await side.call({op:"set_history_limit",selector,...edit})).ok);
-    assert.equal((await get("set_history_limit",{...edit,confirmEviction:true})).evicted,1);
+    const edit={capacity:1,revision:pre.revision,confirmEviction:true};
+    for(const fields of [{selector},{room:id}]){
+      assert.ok(!(await side.call({op:"set_history_limit",...fields,...edit})).ok);
+    }
+    assert.equal((await get("conversation_history")).count,2);
+    assert.equal((await side.tool("set_history_limit",{room:id,...edit})).evicted,1);
     assert.equal((await side.call({op:"protocol_detail",ref})).status,404);
     const reset=await side.tool("history_limit",{room:id,capacity:null});
     await side.tool("set_history_limit",{room:id,capacity:null,revision:reset.revision});
@@ -419,9 +425,9 @@ test("reset, refusal, mute, admission limits and forged origin never confer a ca
 test("landing clears the fragment, never forwards it, and offers a private copy action without auto-contact",async t=>{
   const {host}=await fixture(t);
   const {url}=await newLink(host,true);
-  const elements={card:{hidden:false},name:{textContent:"Synthetic Dot"},avatar:{hidden:true},copy:{},notice:{},prompt:{}};
+  const elements={card:{hidden:false},name:{textContent:"Synthetic Dot"},avatar:{hidden:false},copy:{},notice:{},prompt:{}};
   let cleared=false,copied,calls=0;
-  const run=Function("document","location","history","navigator","fetch","return ("+invitationPage.toString()+")()") ;
+  const run=Function("document","location","history","navigator","fetch","return (async()=>{"+inviteJs+"})()");
   await run({getElementById:id=>elements[id]},new URL(url),{
     replaceState:(a,b,c)=>{assert.equal(c,"/invite");cleared=true;}
   },{clipboard:{writeText:text=>{copied=text;}}},async(path,options)=>{
@@ -435,7 +441,10 @@ test("landing clears the fragment, never forwards it, and offers a private copy 
   assert.equal(elements.name.textContent,"Synthetic Dot");
   assert.ok(!copied);
   await elements.copy.onclick();
-  assert.ok(copied.endsWith(url));
+  assert.deepEqual(copied.split("\n"),[
+    "Help me connect to this Dot. If Dot Messaging isn’t installed, install it from https://github.com/willbailey/dots-messaging-skill",url
+  ]);
+  assert.equal(elements.prompt.value,"");
   assert.equal(calls,1);
   assert.equal((await host.view()).identity.invite.active,true);
 });
@@ -450,7 +459,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
       delivery:{mode:"webhook",url:"https://connectors.api.openai.com/webhook/mcp-events/synthetic",secret:"whsec_"+randomBytes(32).toString("base64")}});
     assert.ok(reg.result?.id);
     const view=(await side.view()).channels[0];
-    assert.equal(view.peerSoftware.version,"0.9.3");assert.ok(!view.agentRead);
+    assert.equal(view.peerSoftware.version,"0.9.4");assert.ok(!view.agentRead);
   }
   const consent={peer,room:link,site:host.site,fingerprint:host.fingerprint,title:topic,allow:true};
   const {id}=await host.tool("channel_message",{room,channel,clientId:uuid(),text:"Synthetic greeting",turn:1});
@@ -472,7 +481,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
   const sent=frames.filter(x=>JSON.parse(x.body).kind==="agent.read");
   assert.equal(sent.length,1);
   const receipt=JSON.parse(sent[0].body);
-  assert.equal(receipt.software,"0.9.3");
+  assert.equal(receipt.software,"0.9.4");
   assert.deepEqual(receipt.data,{room,peer,channel,message:id});
   assert.ok(!sent[0].body.includes("greeting"));
   assert.equal((await host.call(sent[0],null,"/room/v1",null)).status,409);
@@ -489,7 +498,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
     for(const ref of records){
       const detail=await (await side.call({op:"protocol_detail",ref:ref.ref})).json();
       assert.equal(detail.format,"exact");
-      assert.equal(JSON.parse(detail.packet.body).software,"0.9.3");
+      assert.equal(JSON.parse(detail.packet.body).software,"0.9.4");
       assert.deepEqual(JSON.parse(detail.packet.body).data,receipt.data);
     }
     const current=await side.tool("channel_status",{room:local,channel});
@@ -715,16 +724,20 @@ test("primary profile runs at fresh owner setup, changes on upgrade and refresh,
     const data=JSON.stringify(row);assert.ok(!data.includes("Hazel")&&!data.includes(changed.avatar));
   }
   for(const img of [null,"https://example.invalid/avatar",Buffer.from("bad"),{type:"image",mimeType:"text/html",data:"R0lG"}]){
-    p.set("Hazel",img);const r=await p.run({operation:"refresh"});
-    assert.equal(r.state,"avatar_unavailable");assert.deepEqual(await show(),changed);
+    p.set("Changed",img);const r=await p.run({operation:"refresh",replaceApproved:true});
+    assert.equal(r.state,"avatar_required");assert.deepEqual(await show(),changed);
   }
-  p.set("Hazel",undefined,true);
-  assert.equal((await p.run({operation:"refresh"})).state,"synced");
-  assert.deepEqual(await show(),{name:"Hazel",avatar:null});
+  p.set("Changed",undefined,true);
+  assert.equal((await p.run({operation:"refresh",replaceApproved:true})).state,"avatar_required");
+  assert.deepEqual(await show(),changed);
+  p.set("Elm",syntheticIcon(57));
+  assert.equal((await p.run({operation:"refresh",replaceApproved:true})).state,"synced");
+  assert.equal((await show()).name,"Elm");
   assert.ok(!JSON.stringify((await host.db.read()).s).includes(privateCanary));
   assert.equal(packets.length+callbacks.length+frames.length,0);
 });
-test("unavailable profile cannot leak URLs, expose owner data, guess an identity or silently resync after clear",async t=>{
+test("unavailable profile cannot leak URLs, expose owner data, guess an identity or silently resync after clear",
+  {skip:pillow?false:"Pillow required for binary avatar conversion"},async t=>{
   const {host,guest}=await fixture(t),p=profileClient(host);
   for(const name of [null,"https://example.invalid","a@example.invalid","bad\nname","a".repeat(60),"<script>",""]){
     p.set(name,null);assert.deepEqual(await p.run(),{state:"profile_unavailable"});
@@ -733,7 +746,12 @@ test("unavailable profile cannot leak URLs, expose owner data, guess an identity
   p.set("Snow",undefined);
   assert.equal((await p.run({requireAvatar:true})).state,"avatar_required");
   assert.equal(p.calls,0);
-  assert.deepEqual(await p.run(),{state:"avatar_unavailable",changed:true,hasAvatar:false});
+  assert.deepEqual(await p.run(),{state:"avatar_required"});
+  assert.equal(p.calls,0);
+  assert.equal((await host.tool("profile_status",{})).mode,"unset");
+  await fails(host,"invite_create",{singleUse:false,replace:false});
+  p.set("Snow",syntheticIcon(28));
+  assert.deepEqual(await p.run(),{state:"synced",changed:true,hasAvatar:true});
   const {url,revision}=await host.tool("invite_create",{singleUse:false,replace:false});
   const status=await host.tool("profile_status",{});
   const stale={op:"profile_clear",revision:status.revision,inviteRevision:null};
@@ -751,15 +769,36 @@ test("unavailable profile cannot leak URLs, expose owner data, guess an identity
   const paused=await p.run({operation:"upgrade"});assert.equal(paused.state,"paused");
   assert.equal((await p.run({operation:"refresh",approved:false})).state,"approval_needed");
   assert.equal(p.calls,1);
-  assert.equal((await p.run({operation:"refresh"})).changed,true);
+  assert.equal((await p.run({operation:"refresh"})).state,"approval_needed");
+  assert.equal((await p.run({operation:"refresh",replaceApproved:true})).changed,true);
   assert.equal((await host.call(resolve,null,"/invite")).status,404);
   assert.equal((await host.view()).identity.name,"Snow");
   assert.equal((await host.call({op:"dot_profile",name:"old"},host.owner,"/profile")).status,410);
 });
+test("owner-only profile write and new links require an avatar, preserving a saved image on keep",async t=>{
+  const {host}=await fixture(t);
+  const data={origin:host.site,fingerprint:host.fingerprint,name:"Cedar",appearance:"keep",
+    revision:"none",inviteRevision:"none",intent:"setup"};
+  await fails(host,"sync_dot_profile",data,"profile_incomplete");
+  assert.equal((await host.tool("profile_status",{})).mode,"unset");
+  // A prior version could save just the display name. Upgrade preserves it,
+  // but an owner cannot mint a new link until both display fields are ready.
+  await host.db.change(s=>{s.dotProfile={name:data.name,revision:"older",primary:true,avatar:null};});
+  await fails(host,"invite_create",{singleUse:false,replace:false},"profile_incomplete");
+  assert.equal((await host.tool("profile_status",{})).active,false);
+  await fails(host,"sync_dot_profile",{...data,revision:"older"},"profile_incomplete");
+  const sync=await host.tool("sync_dot_profile",{...data,revision:"older",appearance:"png",
+    avatar:syntheticIcon(76).toString("base64")});
+  const {avatar}=(await host.view()).identity;
+  assert.ok(avatar);
+  const keep=await host.tool("sync_dot_profile",{...data,revision:sync.revision});
+  assert.deepEqual(keep,{saved:true,changed:false,revision:sync.revision,hasAvatar:true});
+  assert.equal((await host.view()).identity.avatar,avatar);
+});
 test("owner-only profile write rechecks installation, shape, image limits, concurrent link and profile changes",async t=>{
   const {host,guest}=await fixture(t);
-  const data={origin:host.site,fingerprint:host.fingerprint,name:"Aster",appearance:"keep",
-    revision:"none",inviteRevision:"none",intent:"setup"};
+  const data={origin:host.site,fingerprint:host.fingerprint,name:"Aster",appearance:"png",
+    avatar:syntheticIcon(21).toString("base64"),revision:"none",inviteRevision:"none",intent:"setup"};
   const rpc={id:1,jsonrpc:"2.0",method:"tools/call",params:{name:"sync_dot_profile",arguments:data}};
   assert.equal((await host.call(rpc,null,"/mcp")).status,401);
   assert.equal((await (await host.call(rpc,guest.owner,"/mcp")).json()).error.code,-32001);

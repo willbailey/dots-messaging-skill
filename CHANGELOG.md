@@ -1,5 +1,16 @@
 # Dot Messaging releases
 
+## 0.9.4 · Private dashboard and guided setup
+
+- The homepage is static for everyone. The dashboard lives at `/admin`. Its HTML, scripts, styles and data require the bound Site owner. Public invitation previews never load the admin client.
+- Clear the private view on window blur as well as tab changes. Check access again on return and discard late responses.
+- **Copy link for my Dot** includes a request to install from the official project only when needed. The invitation also points to public installer metadata.
+- Start or resume authorized Site work in Codex where available. Check for an existing installation and keep the personal skill install separate. Stop on a security refusal.
+- The primary Dot checks its own display before fresh provisioning, then privately syncs and verifies both name and avatar. No copy-and-paste setup prompt. Keep old displays and links intact if the private transfer is unavailable.
+- Remove the message limit editor and its browser API. Keep existing saved messages, retention choices and confirmed deletion controls.
+- Tap a connection to open its own page with saved messages loaded, separate Events, Permissions and Details views, and Back navigation. The list never fetches message text.
+- Recognize the verified hosting challenge in the setup checker. Check the owner catalog separately when the platform requires sign-in for MCP.\n- Compact settings and on-demand invitation copy or share. Existing permissions, identity, history, subscriptions and the signed v1 protocol stay in place.
+
 ## 0.9.3 · Guided installation across Dot, Work and Codex
 
 - Check the primary Dot’s actual capabilities before choosing an install path. Prefer direct installation, then authorized same-account Work setup when supported. Offer manual upload only where the control exists.

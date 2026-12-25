@@ -1,4 +1,4 @@
-// Dot Messaging 0.9.3 · local adapter for a trusted private Node tool runner.
+// Dot Messaging 0.9.4 · local adapter for a trusted private Node tool runner.
 // Nothing runs on import. Never place this file in the Site's public assets.
 // 'installer' is the module namespace from the checked skill's scripts/sync-profile.mjs.
 // 'self' is the primary Dot's bound, authenticated get_dot_profile callback.
@@ -17,45 +17,24 @@ function decodeOwnerReply(reply) {
   return reply; // An authenticated client may already have parsed the JSON.
 }
 
-function bindSelf(self) {
-  if (typeof self !== "function") return undefined;
-  return async () => {
-    const reply = await self({include_image:true});
-    if (!reply || reply.isError || reply.error) throw Error("lookup_failed");
-    // Keep only the documented name and unique typed image in this private call.
-    // No extraction from prose, user input, image URLs or third-party account fields.
-    const profile = reply.structuredContent ?? reply;
-    if (profile.error || profile.isError) throw Error("lookup_failed");
-    const images = Array.isArray(reply.content)
-      ? reply.content.filter(b => b?.type === "image") : [];
-    if (profile.image != null) images.push(profile.image);
-    const image = images.length === 1 ? images[0] : undefined;
-    const ready = image?.type === "image" && image.mimeType === "image/png" &&
-      typeof image.data === "string" && image.data.length <= 5592408;
-    return {name:profile.name, image:ready ?
-      {type:"image", mimeType:"image/png", data:image.data} : undefined};
-  };
-}
-
 export async function checkDisplay(installer, plan, self) {
   // A local readiness check has no Site argument or write capability.
   if (plan?.operation !== "check") return {state:"wrong_context"};
-  return installer.checkPrimaryProfile(plan, bindSelf(self));
+  return installer.checkPrimaryProfile({...plan,typedOnly:true}, self);
 }
 
 export async function applyDisplay(installer, plan, self, site) {
   if (plan?.approved !== true) return {state:"approval_needed"};
   if (plan.actor !== "primary-dot" || plan.context !== "private-owner" ||
       !["install","upgrade","refresh"].includes(plan.operation)) return {state:"wrong_context"};
-  const lookup = bindSelf(self);
-  if (!lookup || typeof site?.profile_status !== "function" ||
+  if (typeof self!=="function" || typeof site?.profile_status !== "function" ||
       typeof site?.sync_dot_profile !== "function") return {state:"missing_binding"};
   // A manual or paused profile may be replaced only on an explicit refresh.
   if (plan.operation === "refresh" && plan.replaceApproved !== true)
     return {state:"approval_needed"};
   let before, after;
-  const result = await installer.syncPrimaryProfile({...plan, requireAvatar:true}, {
-    get_dot_profile:lookup,
+  const result = await installer.syncPrimaryProfile({...plan, typedOnly:true}, {
+    get_dot_profile:self,
     profile_status:async () => {
       const status = decodeOwnerReply(await site.profile_status({}));
       if (typeof status?.active !== "boolean") throw Error("invalid_status");

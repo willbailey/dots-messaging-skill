@@ -11,14 +11,19 @@ const owner = "synthetic-owner";
 const outsider = "synthetic-visitor";
 const title = "Private demo topic";
 const tool = (name, args = {}) => ({name, arguments: args});
+const ownerSignIn = "/signin-with-chatgpt?return_to=%2Fadmin";
+const get = (worker, env, path, who, headers = {}) =>
+  worker.fetch(new Request(home + path, {
+    headers: {...headers, ...(who ? {"oai-authenticated-user-id":who} : {})},
+  }), env);
 
-async function fixture(t) {
+async function fixture(t, directOnly = true) {
   const env = {
     ROOM_ORIGIN: home, ROOM_SEAL: randomBytes(32).toString("base64"),
     ROOM_SETUP: "private-enroll", DB: database(),
   };
   let outbound = 0;
-  const worker = application({send: async () => {
+  const worker = application({directOnly, send: async () => {
     outbound++;
     throw Error("No network allowed");
   }});
@@ -47,43 +52,131 @@ async function fixture(t) {
   };
   const {fingerprint} = await manage("bind_owner", {origin: home});
   delete env.ROOM_SETUP;
+  if (!directOnly) return {api, worker, env};
   const site = "https://peer.synthetic.chatgpt.site";
   await manage("allow_site", {site, allow: true});
   const {room} = await manage("create_direct", {title, site, fingerprint: "a".repeat(64)});
   return {api, rpc, post, manage, room, fingerprint, worker, env};
 }
 
-test("public UI and discovery expose no private state after enrollment", async t => {
+test("public home is identical for the owner, visitors and signed-out readers, with no admin boot", async t => {
   const {api, rpc, room, fingerprint, worker, env} = await fixture(t);
-  const page = await worker.fetch(new Request(home + "/"), env);
+  // The public landing page must not even rely on account or database access.
+  const page = await get(worker, {ROOM_ORIGIN:home}, "/", owner);
   assert.equal(page.status, 200);
+  const html = await page.text();
+  assert.ok(html.includes(`href="${ownerSignIn}"`));
+  assert.doesNotMatch(html, /<script\b|\bonload=|\/client\.js|\/styles\.css|\/api\b|conversation_history|protocol_detail|invite_link/i);
+  for (const who of [owner, outsider, null]) {
+    const response = await get(worker, env, "/", who);
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get("set-cookie"), null);
+    assert.equal(await response.text(), html);
+  }
   const catalogs = await Promise.all(["tools/list", "events/list"].map(m => rpc(null, m, {})));
-  const publicData = (await page.text()) + JSON.stringify(catalogs);
-  for (const hidden of [title, room, fingerprint, env.ROOM_SEAL, "bind_owner"]) {
+  const publicData = html + JSON.stringify(catalogs);
+  for (const hidden of [title, room, fingerprint, owner, outsider, env.ROOM_SEAL, "bind_owner"]) {
     assert.ok(!publicData.includes(hidden), "private state exposed");
   }
-  await api(null, "session", {}, 401);
+  for (const args of [{}, {view:"activity"}]) {
+    await api(null, "session", args, 401);
+    assert.deepEqual(await api(outsider, "session", args, 403), {error:"owner_required"});
+    assert.equal((await api(owner, "session", args)).owner, true);
+  }
   await api(owner, "session", {}, 403, "https://other.synthetic.chatgpt.site");
+  await api(outsider, "enroll", {}, 403);
+});
+
+test("public invitation assets never load the admin client, even for the signed-in owner", async t => {
+  const {worker, env, room, fingerprint} = await fixture(t);
+  for (const path of ["/invite", "/invite.js", "/invite.css"]) {
+    const publicAsset = await get(worker, env, path, null);
+    assert.equal(publicAsset.status, 200);
+    const body = await publicAsset.text();
+    assert.doesNotMatch(body, /\/client\.js|\/styles\.css|\/admin\b|\/api\b|conversation_history|protocol_detail|invite_link/i);
+    for (const secret of [owner, env.ROOM_SEAL, room, title, fingerprint]) assert.ok(!body.includes(secret));
+    for (const who of [owner, outsider]) {
+      const response = await get(worker, env, path, who);
+      assert.equal(response.status, 200);
+      assert.equal(await response.text(), body);
+    }
+  }
+});
+
+test("admin HTML, script and styles are reauthorized after every owner request", async t => {
+  const {worker, env, room, fingerprint} = await fixture(t);
+  for (const [path, type] of [["/admin","text/html"], ["/client.js","text/javascript"], ["/styles.css","text/css"]]) {
+    const response = await get(worker, env, path, owner);
+    assert.equal(response.status, 200, path);
+    assert.equal(response.headers.get("content-type").split(";")[0], type);
+    assert.match(response.headers.get("cache-control"), /no-store/);
+    assert.equal(response.headers.get("cross-origin-resource-policy"), "same-origin");
+    assert.equal(response.headers.get("referrer-policy"), "no-referrer");
+    assert.match(response.headers.get("x-robots-tag"), /noindex/);
+    const asset = await response.text();
+    assert.ok(asset.length > 0);
+    if (path === "/admin") {
+      assert.match(asset, /<script\b[^>]*src="\/client\.js"/);
+      assert.match(asset, /<link\b[^>]*href="\/styles\.css"/);
+    }
+    for (const secret of [owner, env.ROOM_SEAL, room, title, fingerprint]) assert.ok(!asset.includes(secret));
+    for (const who of [null, outsider]) {
+      const denied = await get(worker, env, path, who);
+      assert.equal(denied.status, who ? 403 : 401, path);
+      assert.match(denied.headers.get("cache-control"), /no-store/);
+      assert.deepEqual(await denied.json(), {error:who ? "owner_required" : "sign_in"});
+    }
+  }
+  const signIn = await get(worker, env, "/admin", null, {accept:"text/html"});
+  assert.equal(signIn.status, 401);
+  assert.match(signIn.headers.get("content-type"), /^text\/html/);
+  assert.match(signIn.headers.get("cache-control"), /no-store/);
+  const body = await signIn.text();
+  assert.ok(body.includes(`href="${ownerSignIn}"`));
+  assert.doesNotMatch(body, /<script\b|\/client\.js|\/styles\.css|\/api\b/i);
+  for (const secret of [owner, env.ROOM_SEAL, room, title, fingerprint]) assert.ok(!body.includes(secret));
+  assert.equal((await get(worker, env, "/admin?query", owner)).status, 400);
+});
+
+test("an authenticated visitor cannot enter admin before a Site owner is bound", async t => {
+  const env = {ROOM_ORIGIN:home, ROOM_SEAL:randomBytes(32).toString("base64"), DB:database()};
+  t.after(() => env.DB.sql.close());
+  const worker = application({send: () => assert.fail("unexpected network request")});
+  for (const path of ["/admin", "/client.js", "/styles.css"]) {
+    const response = await get(worker, env, path, outsider);
+    assert.equal(response.status, 403, path);
+    assert.deepEqual(Object.keys(await response.json()), ["error"]);
+  }
+});
+
+test("the direct owner gate leaves shared Room visitor sessions unchanged", async t => {
+  const {worker, env, api} = await fixture(t, false);
+  for (const path of ["/", "/client.js", "/styles.css"]) {
+    assert.equal((await get(worker, env, path, null)).status, 200, path);
+  }
+  assert.equal((await get(worker, env, "/admin", owner)).status, 404);
   const visitor = await api(outsider, "session");
   assert.equal(visitor.owner, false);
   assert.equal(visitor.canEnroll, false);
   assert.deepEqual(visitor.rooms, []);
-  await api(outsider, "enroll", {}, 403);
-  assert.equal((await api(owner, "session")).owner, true);
 });
 
 test("knowing the topic ID cannot authorize reads, posts, subscriptions or management", async t => {
   const {api, rpc, room, manage, fingerprint} = await fixture(t);
   const input = {room, message: randomUUID()};
   for (const [op, args] of [
+    ["activity", {}],
+    ["conversation_history", {room}],
+    ["protocol_page", {room}],
+    ["protocol_detail", input],
     ["messages", input],
     ["post_message", {room, text: "Sample", clientId: randomUUID()}],
     ["permit_start", {room, actor: "host"}],
     ["settings", {room, closed: true}],
     ["room_status", {room}],
   ]) {
-    await api(null, op, args, 401);
-    await api(outsider, op, args, 403);
+    assert.deepEqual(await api(null, op, args, 401), {error:"sign_in"});
+    assert.deepEqual(Object.keys(await api(outsider, op, args, 403)), ["error"]);
   }
   for (const [method, params] of [
     ["tools/call", tool("room_status")],
@@ -135,8 +228,8 @@ test("readiness verifies only local public entry points without credentials", as
   };
   await checkPublic(home, send);
   const expected=[
-    "/", "/api session", "/api room_status", "/api messages", "/mcp room_status",
-    "/room/v1", "/client.js", "/invite", "/invite resolve", "/api activity",
+    "/", "/api session", "/api room_status", "/api messages", "/mcp room_status", "/mcp",
+    "/room/v1", "/admin", "/styles.css", "/client.js", "/invite", "/invite resolve", "/api activity",
     "/api conversation_history", "/api protocol_detail", "/api invite_create", "/api invite_link",
     "/api profile_clear", "/api sync_dot_profile", "/api profile_status", "/profile dot_profile"
   ];
@@ -145,6 +238,25 @@ test("readiness verifies only local public entry points without credentials", as
     await assert.rejects(checkPublic(url, send));
   }
   assert.deepEqual(calls,expected);
+  const publicHome = await (await get(worker, env, "/", null)).text();
+  const gated=body=>checkPublic(home,(url,opts)=>
+    url===home+"/mcp" && JSON.parse(opts.body).method==="tools/list"
+      ? new Response(body,{status:401}) : send(url,opts));
+  assert.deepEqual(await gated("Unauthorized"),{ownerCatalogRequired:true});
+  await assert.rejects(gated("Unauthorized private field"),/unexpected error/);
+  const fake=publicHome.replace("</body>","<script>"+"/cdn-cgi/challenge-platform/scripts/jsd/main.js".padEnd(1000," ")+"</script></body>");
+  await assert.rejects(checkPublic(home,(url,opts)=>url===home+"/"?new Response(fake):send(url,opts)),/unsafe home page/);
+  await assert.rejects(checkPublic(home, async (url,opts) =>
+    url === home + "/" ? new Response(publicHome + '<script src="/client.js"></script>') : send(url,opts)),
+    /unsafe home page/);
+  for (const path of ["/admin", "/styles.css", "/client.js"]) {
+    await assert.rejects(checkPublic(home, async (url,opts) =>
+      url === home + path ? get(worker, env, path, owner) : send(url,opts)), /expected 401/);
+  }
+  await assert.rejects(checkPublic(home, async (url,opts) =>
+    url === home + "/mcp" && JSON.parse(opts.body).method === "tools/list"
+      ? Response.json({jsonrpc:"2.0", id:2, result:{tools:[{name:"room_status"}, {name:"bind_owner"}]}})
+      : send(url,opts)), /enrollment/);
   for(const operation of ["profile_status","sync_dot_profile","profile_clear"]) {
     await assert.rejects(checkPublic(home,async (url,opts) =>
       url.endsWith("/api") && JSON.parse(opts.body).op===operation
@@ -165,23 +277,18 @@ test("public access follows private binding and an explicit audience decision", 
   assert.ok(guide.includes("check-public.mjs") && guide.includes("invalid_proof"));
   assert.ok(primary.includes("public hosting") && primary.includes("explicit owner approval"));
 });
-test("public direct UI offers sign-in and never loads owner data for a visitor", async () => {
+test("a stale admin client stops before activity if the session is lost or changes owner", async () => {
   const {client} = await import("../dot-messaging/assets/site/src/ui.mjs");
   const AsyncFunction = Object.getPrototypeOf(async()=>{}).constructor;
   const render = new AsyncFunction("fetch","document",client);
-  for (const session of [null,{owner:false,canEnroll:false}]) {
-    const nodes={}, links=[], calls=[];
-    const document={querySelector: id => nodes[id] ??= {append: item => links.push(item)},createElement:tag=>({tag})};
+  for (const status of [401,403]) {
+    const nodes={}, calls=[];
+    const document={querySelector: id => nodes[id] ??= {append(){}},createElement:tag=>({tag})};
     await render(async(_,opt)=>{
       calls.push(JSON.parse(opt.body).op);
-      return session ? Response.json(session) : Response.json({error:"sign_in"},{status:401});
+      return Response.json({error:status===401?"sign_in":"owner_required"},{status});
     },document);
     assert.deepEqual(calls,["session"]);
-    if (session) assert.equal(nodes.h1.textContent,"Owner access only");
-    else {
-      assert.equal(links[0].target,"_top");
-      assert.equal(links[0].href,"/signin-with-chatgpt?return_to=%2F");
-    }
   }
 });
 

@@ -65,7 +65,7 @@ test('only a recorded Dot read adds a timestamp to the original message, in the 
   const v=fixture(()=>({...result,items:[{...second,agentReadAt:peer},{...first,agentReadAt:local}]}));
   await v.click('View history');
   const stamps=v.all().filter(n=>n.className==='hist-line hist-read');
-  assert.deepEqual(stamps.map(n=>n.children[0].textContent),['Your Dot sent a read receipt','Peer Dot acknowledged reading']);
+  assert.deepEqual(stamps.map(n=>n.children[0].textContent),['Receipt sent','Read by peer Dot']);
   assert.deepEqual(stamps.map(n=>n.children[1].dateTime),[local,peer].map(ms=>new Date(ms).toISOString()));
   assert.doesNotMatch(v.strings(),/seen by|opened by|file inspected/i);
   assert.deepEqual(v.calls,[{op:'conversation_history',selector,limit:20}]);

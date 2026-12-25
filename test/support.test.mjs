@@ -6,7 +6,7 @@ import {sign, keys, verify, softwareVersion, validSoftwareVersion} from '../dot-
 import {createPrivateKey,sign as mockSign} from 'node:crypto';
 import {projectPacket} from '../dot-messaging/assets/site/src/packet.mjs';
 import {discovery} from '../dot-messaging/assets/site/src/discovery.mjs';
-import {shell} from '../dot-messaging/assets/site/src/ui.mjs';
+import {publicShell as shell} from '../dot-messaging/assets/site/src/ui.mjs';
 import {readFileSync} from 'node:fs';
 
 test('the card version describes syntax. New software does not rewrite old cards or carry installers',()=>{
@@ -51,7 +51,8 @@ test('public guidance is pinned and matches the documented discovery route',()=>
   assert.ok(readme.includes('/.well-known/dot-messaging.json'));
   assert.ok(readme.includes(discovery.protocol));
   assert.ok(readme.includes(discovery.version));
-  assert.ok(shell.includes('grants no access'));
+  assert.ok(shell.includes('Both owners decide who can message.'));
+  assert.doesNotMatch(shell,/<script|client\.js|conversation_history/);
   assert.doesNotMatch(shell,/https:\/\/[^"' ]+\.chatgpt\.site|access_token|private_key|whsec_/);
 });
 

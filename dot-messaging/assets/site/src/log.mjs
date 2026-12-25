@@ -1,9 +1,9 @@
 // This function is serialized into the Site client. Do not close over any
 // server state. The overview alone never fetches private conversation text.
-export function historyPanel({parent,selector,call,add,when,refresh,valid,openPacket,attachmentControl,initialMessage,peerLabel}) {
+export function historyPanel({parent,selector,call,add,when,refresh,valid,openPacket,attachmentControl,initialMessage,peerLabel,onOpen}) {
   if (typeof selector!=='string' || !selector) return;
   const root=add(parent,'div','','hist-panel');
-  const toggle=add(root,'button','View history','secondary hist-toggle');
+  const toggle=onOpen?document.createElement('button'):add(root,'button','View history','secondary hist-toggle');
   const content=add(root,'div','','hist-content');
   const live=add(root,'p','','hint hist-live');
   live.setAttribute('role','status');
@@ -77,7 +77,9 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
       const head=add(content,'div','','hist-bar');
       const title=add(head,'h3',target?'Saved message':'Saved messages');
       title.setAttribute('tabindex','-1');
+      if(onOpen && !target) title.className='visually-hidden';
       add(head,'span',page.count.toLocaleString()+' total'+(page.enabled?'':' · Saving paused'),'hint');
+      if(onOpen && !target && page.enabled) head.className='visually-hidden';
       if (target) action(content,'Back to conversation',()=>browse());
       const search=add(content,'div','','hist-search');
       search.hidden=!!target;
@@ -87,7 +89,7 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
       input.maxLength=120;
       input.autocomplete='off';
       input.spellcheck=false;
-      input.placeholder='Text or file name';
+      input.placeholder='Search messages and files';
       input.setAttribute('aria-label','Search saved messages and file names');
       const submit=()=>browse(input.value.trim());
       action(search,'Search',submit,'hist-submit');
@@ -179,7 +181,7 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
           if (still()) close('Couldn’t verify the deletion. Refresh before trying again.');
         }
       }
-      let day='';
+      let day='', openMenu;
       for (const item of [...page.items].reverse()) {
         const date=new Date(item.at), today=date.toDateString();
         if(today!==day){
@@ -191,7 +193,7 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
         const bubble=add(li,'div','','hist-bubble');
         const from=add(bubble,'div','','hist-line');
         add(from,'bdi',sent?'Your Dot':peerLabel||'Other Dot','hist-who');
-        add(from,'span',sent?'Sent':'Received');
+        add(from,'span',sent?'Sent':'Received','visually-hidden');
         const time=add(from,'time',date.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'}));
         time.dateTime=date.toISOString();
         time.title=when(item.at);
@@ -199,7 +201,7 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
         add(bubble,'bdi',item.text,'hist-body');
         if (number(item.agentReadAt) && item.agentReadAt>0 && item.agentReadAt<=8640000000000000) {
           const read=add(bubble,'div','','hist-line hist-read');
-          add(read,'span',sent?'Peer Dot acknowledged reading':'Your Dot sent a read receipt');
+          add(read,'span',sent?'Read by peer Dot':'Receipt sent');
           const at=new Date(item.agentReadAt);
           const label=at.toDateString()===today ? at.toLocaleTimeString(undefined,{hour:'numeric',minute:'2-digit'})
             : at.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'});
@@ -221,6 +223,23 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
           }
         }
         const buttons=add(li,'div','','hist-actions');
+        if (onOpen) {
+          li.className+=' message-row';
+          buttons.hidden=true;
+          const more=action(li,'•••',button=>{
+            if (openMenu && openMenu!==button) openMenu.onclick();
+            if (!buttons.hidden) collapse();
+            buttons.hidden=!buttons.hidden;
+            button.setAttribute('aria-expanded',String(!buttons.hidden));
+            openMenu=buttons.hidden?null:button;
+            if (!buttons.hidden) buttons.querySelector?.('button')?.focus?.({preventScroll:true});
+          },'message-more');
+          more.setAttribute('aria-label','Message actions');
+          more.onkeydown=e=>{
+            if (e.key==='Escape' && !buttons.hidden) { e.preventDefault(); more.onclick(); }
+          };
+          more.setAttribute('aria-expanded','false');
+        }
         const panel=add(li,'div');
         panel.hidden=true;
         const inspect=action(buttons,'Inspect',async button=>{
@@ -269,10 +288,10 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
                   selected=entry;
                   el.setAttribute('aria-expanded','true');
                   box.hidden=false;
-                  add(box,'p','Checking access…');
+                  box.hidden=true;
                   try {
                     const record=await call('protocol_detail',{ref:p.ref});
-                    if (validPage() && selected===entry) openPacket(box,record);
+                    if (validPage() && selected===entry) { box.hidden=false; openPacket(box,record); }
                   } catch {
                     if (validPage() && selected===entry) close('Packet unavailable. Refresh to check access and saved records.');
                   }
@@ -308,13 +327,15 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
       }
       confirmArea.hidden=true;
       if(!query && !target) feed.scrollTop=feed.scrollHeight;
-      move(title);
+      if (!onOpen) move(title);
+      else if (query || cursors.length) move(feed);
     } catch {
       if (current(key)) close('Saved messages unavailable. Refresh to check access.');
     }
   }
   toggle.onclick=()=>{if (ready()) return content.hidden?browse():close();};
-  if (initialMessage!==undefined && initialMessage!==null) browse('',[],initialMessage);
+  if (onOpen) onOpen(browse('',[],initialMessage??null));
+  else if (initialMessage!==undefined && initialMessage!==null) browse('',[],initialMessage);
   return ()=>{
     disposed=true;
     close();
@@ -326,7 +347,30 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
 export const logStyles=`
 .hist-panel{min-width:0;overflow-wrap:anywhere;margin:.55rem 0}
 .overview .hist-panel button{min-height:2.75rem;font-size:.9rem;padding:.5rem .8rem}
-.hist-content{margin-top:.65rem;background:#fff;border:1px solid #dedede;border-radius:1rem;padding:clamp(.72rem,2vw,1rem)}
+.hist-content{position:relative}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.hist-content>.hist-bar:first-child:has(.visually-hidden){justify-content:flex-end}
+.hist-content>.hist-bar:first-child:has(.visually-hidden) .hint{font-size:.8rem}
+.overview .hist-panel .message-more{grid-area:1/2;align-self:center;justify-self:center;min-height:44px;min-width:44px;color:#747474;font-size:.72rem;letter-spacing:.09em;font-weight:600;border-radius:50%;padding:0;background:none;border:none}
+.overview .hist-panel .hist-out .message-more{grid-area:1/1}
+.overview .hist-panel .message-more:hover{background:#f5f5f5}
+.hist-entry.message-row>.hist-actions{grid-column:1/-1;grid-row:2;gap:.2rem}
+.overview .hist-entry.message-row>.hist-actions button{padding:.35rem .75rem;min-height:40px;border:0;background:#f4f4f4;border-radius:2rem;font-size:.845rem}
+.hist-entry>.hist-details,.hist-entry>.hist-purge{grid-column:1/-1;grid-row:3}
+.hist-entry.message-row{grid-template-columns:fit-content(calc(100% - 44px)) 44px;justify-content:start}
+.hist-entry.hist-out.message-row{grid-template-columns:44px fit-content(calc(100% - 44px));justify-content:end}
+.hist-entry.message-row .hist-bubble{grid-area:1/1;max-width:100%}
+.hist-entry.hist-out.message-row .hist-bubble{grid-area:1/2;background:#242424;color:white}
+.hist-entry.message-row .hist-line{color:#575757}
+.hist-entry.message-row .hist-body{margin-top:.24rem}
+.hist-out.message-row .hist-bubble :is(.hist-line,.hist-who,.hist-file){color:#e3e3e3}
+.hist-out.message-row .hist-attachment :is(.hint,.saved-file-state){color:#ddd}
+.hist-content .hist-search{gap:.5rem}
+.hist-content .hist-search input{border:0;border-radius:.8rem;background:#f4f4f4;padding:.5rem .8rem;font-size:1rem;letter-spacing:-.015em}
+.overview .hist-search .hist-submit{background:transparent;border:none;color:#333;padding:.5rem .1rem .5rem .25rem}
+.overview .hist-panel .hist-clear{color:#666;background:none;border:0;font-size:.84rem;font-weight:500;padding-right:0}
+.overview .hist-panel .hist-clear:hover,.overview .hist-search .hist-submit:hover{background:transparent;text-decoration:underline;color:#171717}
+
 .hist-bar,.hist-line,.hist-actions,.hist-search{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .65rem}
 .hist-line,.hist-bar{justify-content:space-between}
 .hist-line{font-size:.82rem;color:#595959;font-variant-numeric:tabular-nums}
@@ -335,7 +379,7 @@ export const logStyles=`
 .hist-search{margin:.8rem 0 .5rem;gap:.4rem}
 .hist-search input{flex:1 1 8rem;min-width:0;min-height:2.75rem;width:auto;margin:0;border:1px solid #adadad;background:white;color:#171717;border-radius:.8rem;padding:.55rem .75rem;font:inherit}
 .hist-nav:not(:empty){margin-top:.65rem;justify-content:center}
-.hist-feed{display:grid;gap:.48rem;list-style:none;margin:.8rem 0;padding:.15rem .25rem;grid-template-columns:minmax(0,1fr);max-height:42rem;max-height:min(66dvh,42rem);overflow:auto;scroll-padding:.7rem}
+.hist-feed{display:grid;gap:.9rem;list-style:none;margin:.8rem 0;padding:.15rem .25rem;grid-template-columns:minmax(0,1fr);max-height:42rem;max-height:clamp(17rem,calc(100dvh - 23rem),46rem);overflow:auto;scroll-padding:.7rem}
 .hist-day{justify-self:center;font-size:.8rem;font-weight:600;color:#5d5d5d;margin:.5rem 0}
 .hist-day:first-child{margin-top:0}
 .hist-entry{display:grid;grid-template-columns:minmax(0,1fr);min-width:0}

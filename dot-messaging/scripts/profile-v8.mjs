@@ -214,6 +214,43 @@ export default async function profileV8(plan, self, site) {
     return encode(out);
   }
 
+  // The isolated V8 helper and Node use the same rules for a trusted self reply.
+  // A text-only response, a message or a user-supplied object is never a lookup.
+  function profileParts(reply) {
+    function valid(obj) {
+      return obj && typeof obj==="object" && !Array.isArray(obj) &&
+        !obj.error && !obj.isError && !obj.is_error && obj.success!==false && obj.ok!==false;
+    }
+    if(!valid(reply)) throw Error("lookup_failed");
+    const blocks=reply.content??[];
+    if(!Array.isArray(blocks) || blocks.length>2) throw Error("invalid_blocks");
+    const images=blocks.filter(b=>b?.type==="image");
+    const texts=blocks.filter(b=>b?.type==="text");
+    if(texts.length>1 || blocks.some(b=>!valid(b))) throw Error("invalid_blocks");
+    let profile=reply.structuredContent??reply;
+    if(!valid(profile) || (profile!==reply && ("name" in reply || "image" in reply)))
+      throw Error("ambiguous_profile");
+    const text=texts[0]?.text;
+    if(texts.length && (typeof text!=="string" || text.length>16384)) throw Error("invalid_text");
+    if(!Object.hasOwn(profile,"name")) {
+      // The primary tool may send one typed JSON object and one PNG, in either order.
+      if(profile!==reply || !text || images.length!==1 || images[0].mimeType!=="image/png" ||
+         "image" in reply) throw Error("missing_profile");
+      profile=JSON.parse(text);
+      // JSON.parse silently drops duplicate fields, even when keys are escaped.
+      // Count structural colons before and after parsing, ignoring string contents.
+      const fields=s=>s.replace(/"(?:[^"\\]|\\.)*"/g,"").split(":").length;
+      if(!valid(profile) || !Object.hasOwn(profile,"name") ||
+         fields(text)!==fields(JSON.stringify(profile)) || "image" in profile ||
+         "images" in profile || "avatar" in profile) throw Error("ambiguous_profile");
+    } else if(text && /^\s*[\[{]/.test(text)) {
+      throw Error("ambiguous_profile");
+    }
+    const known=blocks.length===texts.length+images.length &&
+      [reply,profile].every(p=>p.avatar==null && p.images==null && p.avatarRemoved!==true);
+    if(profile.image!=null) images.push(profile.image);
+    return {name:profile.name,image:known && images.length===1 ? images[0] : undefined};
+  }
   function unpack(reply) {
     ok(reply && !reply.isError && !reply.error);
     if(reply.structuredContent) return reply.structuredContent;
@@ -251,16 +288,12 @@ export default async function profileV8(plan, self, site) {
   // Never parse profile identity from prose, follow an avatar URL or expose a tool error.
   let name,avatar;
   try {
-    const reply=await self({include_image:true});
-    const profile=reply?.structuredContent??reply;
-    ok(profile && !reply.error && !reply.isError && !profile.error && !profile.isError);
+    const profile=profileParts(await self({include_image:true}));
     name=profile.name;
     ok(typeof name==="string" && name.length>0 && name.length<=48 && name===name.trim() &&
       !/[\p{Cc}\p{Cs}\u200b\u200e\u200f\u061c\ufeff\u202a-\u202e\u2066-\u2069<>:@/?#\\=]|\S\.\S|[0-9a-f]{24}/iu.test(name));
-    const images=Array.isArray(reply.content)?reply.content.filter(b=>b?.type==="image"):[];
-    if(profile.image!=null) images.push(profile.image);
-    const block=images[0];
-    if(images.length===1 && block?.type==="image" && block.mimeType==="image/png") {
+    const block=profile.image;
+    if(block?.type==="image" && block.mimeType==="image/png") {
       try {avatar=png(thumbnail(inflate(compressed(decode(block.data)))));} catch {}
     }
   } catch {return state("profile_unavailable");}

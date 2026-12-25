@@ -102,8 +102,8 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
     const selector='demo-'+i;
     channel.accessSelector=selector;
     if(channel.status!=='active')continue;
-    channel.history={selector,capacity:i===1?1000:null};
-    saved.set(selector,{channel,rows:i===0?rows:[],revision:1});
+    channel.history={selector};
+    saved.set(selector,{rows:i===0?rows:[],revision:1});
   }
   channels[0].archive = 'sample-archive';
   const events=[
@@ -225,13 +225,13 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
     }
     const state=saved.get(args.selector);
     if(!state)throw Error('Preview only');
-    const {channel,rows:messages}=state;
-    const revision='preview-'+state.revision, capacity=channel.history.capacity, count=messages.length;
+    const {rows:messages}=state;
+    const revision='preview-'+state.revision, count=messages.length;
     const matches=messages.filter(m=>!args.message || args.message===m.message);
     if(op==='conversation_history'){
       const q=(args.query||'').toLowerCase();
       const items=matches.filter(m=>(m.text+' '+(m.attachment?.name||'')).toLowerCase().includes(q));
-      return {enabled:true,count,capacity,items,next:null};
+      return {enabled:true,count,items,next:null};
     }
     if(op==='message_protocol')return packetPage(visible.filter(p=>matches.some(m=>m.message===p.message)),args.before);
     if(op==='saved_file' && matches.length===1 && matches[0].file?.state==='retained')
@@ -242,14 +242,6 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
       state.revision++;
       return {deleted:true,enabled:true};
     }
-    const proposed=args.capacity,evict=proposed===null?0:Math.max(0,count-proposed);
-    if(op==='history_limit')return {capacity,proposed,count,evict,revision,enabled:true};
-    if(op==='set_history_limit' && args.revision===revision && (!evict || args.confirmEviction)){
-      channel.history.capacity=proposed;
-      state.rows=messages.slice(0,count-evict);
-      state.revision++;
-      return {enabled:true,capacity:proposed,evicted:evict,count:state.rows.length};
-    }
     throw Error('Preview only');
   };
   await dashboard({call,add,historyBrowser,attachmentControl,identityPanel,renderAccess,renderSettings,list:document.querySelector('#list'),status:document.querySelector('#status'),
@@ -259,10 +251,6 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
 function previewEnvironment(){
   const location=Object.freeze({origin:'https://dot.birch.example',protocol:'https:'});
   const navigator={clipboard:{writeText:async value=>{
-    if(value.startsWith('Sync my primary Dot')){
-      document.querySelector('.sample').textContent='Preview · Prompt copy simulated';
-      return;
-    }
     if(!value.startsWith(location.origin+'/invite/')) throw Error('Demo only');
     document.querySelector('.sample').textContent='Preview · Copy simulated';
   }}};

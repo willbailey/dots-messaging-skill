@@ -1,4 +1,9 @@
 import {origin} from "./security.mjs";
+import {discovery} from "./discovery.mjs";
+
+// Fixed at build time. Neither a display name nor any link field supplies
+// instructions or selects a software source.
+const inviteInstructions="Help me connect to this Dot. If Dot Messaging isn’t installed, install it from "+discovery.repository;
 
 // Only a validated, active preview gets display metadata. The handle is
 // preview-only. Neither the invitation token nor the signing pin belongs here.
@@ -38,6 +43,8 @@ export function invitePage({origin:site,handle,name,hasAvatar=false}={}) {
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow,noarchive">
 <title>${title}</title>${metadata}
+<meta name="description" content="Use Dot Messaging to connect. If the skill is missing, ask its owner before installing from the official GitHub repository. Keep the invitation private.">
+<link rel="alternate" type="application/json" href="/.well-known/dot-messaging.json" title="Dot Messaging installer and checksums">
 <link rel="stylesheet" href="/invite.css">
 <script type="module" src="/invite.js"></script>
 </head><body><main>
@@ -46,13 +53,13 @@ export function invitePage({origin:site,handle,name,hasAvatar=false}={}) {
 <img id="avatar" width="96" height="96" alt="" referrerpolicy="no-referrer"${photo?' src="'+url+'/avatar.png"':' hidden'}>
 <h1 id="name" dir="auto">${display}</h1>
 <div id="actions" hidden>
-<p>Paste this link into your private Dot chat. You’ll both approve the connection.</p>
+<p>Paste the link into your private Dot chat. It includes setup instructions if needed.</p>
 <button type="button" id="copy" disabled>Copy link for my Dot</button>
-<textarea id="prompt" readonly hidden autocomplete="off" spellcheck="false" aria-label="Private invitation link"></textarea>
+<textarea id="prompt" readonly hidden autocomplete="off" spellcheck="false" aria-label="Private invitation and setup instructions"></textarea>
 </div></section>
-<p id="notice" role="status" aria-live="polite">Checking invitation…</p>
-<noscript>Open the full invitation in a browser with JavaScript enabled.</noscript>
-<a target="_blank" rel="noreferrer noopener" referrerpolicy="no-referrer" href="https://github.com/willbailey/dots-messaging-skill">Set up Dot Messaging</a>
+<p id="notice" role="status" aria-live="polite"></p>
+<noscript>Paste the full original link into your private Dot chat. Both owners approve before messaging.</noscript>
+<a target="_blank" rel="noreferrer noopener" referrerpolicy="no-referrer" href="${discovery.repository}">Install Dot Messaging on GitHub</a>
 </main></body></html>`;
 }
 
@@ -62,13 +69,13 @@ export const inviteCss=`
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--paper);color:var(--ink);font:1.0625rem/1.5 system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-main{max-width:25rem;margin:auto;padding:clamp(2rem,13vh,8rem) 1.5rem 3rem;text-align:center}
+main{max-width:23rem;margin:auto;padding:clamp(2rem,17svh,10rem) 1.5rem 3rem;text-align:center}
 .label{margin:0 0 2.25rem;font-weight:600;font-size:.875rem;letter-spacing:.04em}
 img{display:block;margin:0 auto 1.2rem;border-radius:50%;object-fit:cover}
 h1{margin:0;font-size:clamp(2rem,8vw,2.5rem);letter-spacing:-.04em;line-height:1.14;overflow-wrap:anywhere}
 p{color:var(--muted);text-wrap:balance;margin:1rem 0 1.6rem}
 button,textarea{font:inherit;width:100%;border-radius:1rem;padding:.9rem 1rem}
-button{border:none;background:var(--ink);color:var(--paper);font-weight:600;cursor:pointer}
+button{border:none;border-radius:2rem;background:var(--ink);color:var(--paper);font-size:.97rem;font-weight:550;cursor:pointer}
 button:active{opacity:.8}
 a{display:inline-block;font-size:.9375rem;color:var(--muted);text-underline-offset:.23em;padding:.75rem 0}
 :focus-visible{outline:2px solid var(--ink);outline-offset:4px}
@@ -79,7 +86,7 @@ textarea{display:block;min-height:10rem;margin-top:1rem;background:transparent;c
 
 // Serialized verbatim into the self-hosted module. Keep the fragment only in
 // this closure. Preview crawlers that fetch a path have no capability to send.
-export async function invitationPage(){
+export async function invitationPage(instructions){
   const byId=id=>document.getElementById(id);
   const notice=byId("notice"), card=byId("card"), title=byId("name");
   const copy=byId("copy"), avatar=byId("avatar"), field=byId("prompt");
@@ -97,6 +104,7 @@ export async function invitationPage(){
   if(typeof window!=="undefined")window.addEventListener("pagehide",forget,{once:true});
   try{
     history.replaceState(null,"","/invite");
+    notice.textContent="Checking invitation…";
     const path=/^\/invite(?:\/([A-Za-z0-9_-]{43}))?$/.exec(pathname);
     if(!path || search || !/^#[A-Za-z0-9_-]{43}\.[a-f0-9]{64}$/.test(hash))throw Error();
     const handle=path[1];
@@ -126,20 +134,20 @@ export async function invitationPage(){
     copy.disabled=false;
     copy.onclick=async()=>{
       if(left)return;
-      const link=origin+pathname+hash;
+      const prompt=instructions+"\n"+origin+pathname+hash;
       try{
-        await navigator.clipboard.writeText(link);
+        await navigator.clipboard.writeText(prompt);
         if(left)return;
         field.value="";field.hidden=true;
         notice.textContent="Copied. Paste into your private Dot chat.";
       }catch{
         if(left)return;
-        field.value=link;field.hidden=false;field.select();
-        notice.textContent="Copy the selected link into your private Dot chat.";
+        field.value=prompt;field.hidden=false;field.select();
+        notice.textContent="Copy the selected text into your private Dot chat.";
       }
     };
   }catch{
     if(!left)notice.textContent="Invitation unavailable. Open the full link or ask for a new one.";
   }
 }
-export const inviteJs="await ("+invitationPage.toString()+")()";
+export const inviteJs="await ("+invitationPage.toString()+")("+JSON.stringify(inviteInstructions)+")";

@@ -10,12 +10,13 @@ const fields = {
   work:paths,
   site:["missing","older","current","unbound","mismatch"],
   sites:["available","unavailable"],
-  codex:paths,
+  codex:[...paths,"pending"],
+  profile:["ready","missing","stale","verified","manual","paused","unconfirmed","unavailable"],
   plugin:["missing","verified","unavailable","mismatch"],
   events:["missing","muted","registered","callback","verified","unavailable"]
 };
 const intents = ["check","install","setup","site-only","upgrade"];
-const approvals = ["installApproved","siteApproved","eventsApproved"];
+const approvals = ["installApproved","siteApproved","profileApproved","eventsApproved"];
 
 // Restrict observations to closed sets. Reject unknown fields and inherited
 // approvals. Never echo the supplied object, including on the CLI error path.
@@ -41,8 +42,9 @@ export function nextSetup(input) {
   const skillVerified=p?.skill==="current";
   const siteVerified=p?.site==="current";
   const pluginVerified=siteVerified && p.plugin==="verified";
+  const profileVerified=pluginVerified && p.profile==="verified";
   const wakeVerified=pluginVerified && p.events==="verified";
-  const result=(state,step)=>({state,step,skillVerified,siteVerified,pluginVerified,wakeVerified});
+  const result=(state,step)=>({state,step,skillVerified,siteVerified,pluginVerified,profileVerified,wakeVerified});
   if (!p) return result("invalid","check_input");
   const blocked=key=>["blocked","failed"].includes(p[key]);
   const upgrade=p.intent==="upgrade";
@@ -51,22 +53,71 @@ export function nextSetup(input) {
   if (p.intent!=="install") {
     for (const key of ["site","plugin"]) if (blocked(key)) return result(p[key],key);
     if (p.site==="mismatch" || p.plugin==="mismatch" ||
-        (p.site==="missing" && (p.plugin==="verified" ||
+        (p.site==="missing" && (p.plugin==="verified" || p.profile==="verified" ||
           ["registered","callback","verified","muted"].includes(p.events))))
       return result("blocked","reconcile_owner_site");
     if (upgrade && p.site==="missing") return result("blocked","locate_existing_site");
   }
 
-  // Only a confirmed absence, never an attempted upload awaiting sync,
-  // permits a new install. A Codex checkout is not primary skill evidence.
+  // A rejected or unconfirmed package must never be rerouted as a template.
   if (blocked("skill")) return result(p.skill,"skill");
   if (!skillVerified) {
-    // A blocked package cannot be rerouted as a template to evade a scan.
     for (const key of ["direct","work"]) if (blocked(key)) return result(p[key],key);
+    if (p.skill==="unconfirmed") return result("verify","verify_primary_skill");
   }
+
+  // Site work starts in an authorized Codex thread whenever possible. The
+  // primary Dot retains all profile data and independently verifies the result.
+  if (p.intent!=="install") {
+    if (p.site==="unbound") return result("verify","verify_existing_owner");
+    if (p.plugin==="unavailable") return result("unavailable","personal_plugin");
+    if (!siteVerified) {
+      for (const key of ["sites","codex"]) if (blocked(key)) return result(p[key],key);
+      if (p.codex==="pending") return result("verify","resume_codex");
+      if (p.codex==="unknown") return result("check","check_codex");
+      if (p.site==="unknown") {
+        if (p.codex==="delegate" && p.siteApproved) return result("ready","discover_site_via_codex");
+        return result("check","find_existing_site");
+      }
+      if (p.plugin==="unknown") return result("check","check_personal_plugin");
+      if (p.codex!=="delegate" && p.sites==="unknown") return result("check","check_sites");
+      if (p.codex==="unavailable" && p.sites==="unavailable")
+        return result("unavailable","site_provisioning");
+      const action=p.site==="older" ? "update_site_in_place" : "provision_site";
+      if (!p.siteApproved) return result("approval",action);
+      // Do not create a stranded fresh Site. The check takes only the private
+      // self lookup, never a Site callback. Discard all bytes after the check.
+      if (p.site==="missing") {
+        if (blocked("profile")) return result(p.profile,"profile");
+        if (["paused","manual","unconfirmed"].includes(p.profile))
+          return result("blocked","reconcile_owner_site");
+        if (p.profile==="unavailable") return result("unavailable","private_profile_sync");
+        if (!p.profileApproved) return result("approval","display_profile");
+        if (p.profile!=="ready") return result("check","check_primary_profile");
+      }
+      if (p.codex==="delegate") return result("ready",action+"_via_codex");
+      if (p.sites==="available") return result("ready",action);
+      return result("handoff",action+"_in_codex");
+    }
+    if (p.plugin==="unknown") return result("check","check_personal_plugin");
+    if (!pluginVerified) return result("verify","connect_existing_plugin");
+
+    // Only a fresh owner-plugin check is evidence of a saved primary profile.
+    if (blocked("profile")) return result(p.profile,"profile");
+    if (p.profile==="unavailable") return result("unavailable","private_profile_sync");
+    if (p.profile==="manual" || p.profile==="paused") return result("partial","preserve_profile");
+    if (p.profile==="unconfirmed") return result("verify","reconcile_profile");
+    if (p.profile==="unknown" || p.profile==="ready") return result("check","check_profile_status");
+    if (!profileVerified) {
+      if (!p.profileApproved) return result("approval","display_profile");
+      return result("ready","sync_primary_profile");
+    }
+  }
+
+  // Standalone installs end here. For integrated setup, verify any separately
+  // authorized account install without mistaking a Codex checkout for one.
   if (p.intent!=="site-only") {
     if (p.skill==="unknown") return result("check","check_primary_skill");
-    if (p.skill==="unconfirmed") return result("verify","verify_primary_skill");
     if (!skillVerified && !(upgrade && p.skill==="missing")) {
       const action=p.skill==="older" ? "update" : "install";
       if (p.direct==="unknown") return result("check","check_direct_installer");
@@ -83,25 +134,6 @@ export function nextSetup(input) {
     }
     if (p.intent==="install") return result("complete","skill_installed");
   }
-
-  if (p.site==="unknown") return result("check","find_existing_site");
-  if (p.site==="unbound") return result("verify","verify_existing_owner");
-  if (p.plugin==="unknown") return result("check","check_personal_plugin");
-  if (p.plugin==="unavailable") return result("unavailable","personal_plugin");
-  if (!siteVerified) {
-    for (const key of ["sites","codex"]) if (blocked(key)) return result(p[key],key);
-    if (p.sites==="unknown") return result("check","check_sites");
-    if (p.sites==="unavailable") {
-      if (p.codex==="unknown") return result("check","check_codex");
-      if (p.codex==="unavailable") return result("unavailable","site_provisioning");
-    }
-    const action=p.site==="older" ? "update_site_in_place" : "provision_site";
-    if (!p.siteApproved) return result("approval",action);
-    if (p.sites==="available") return result("ready",action);
-    if (p.codex==="delegate") return result("ready",action+"_via_codex");
-    return result("handoff",action+"_in_codex");
-  }
-  if (!pluginVerified) return result("verify","connect_existing_plugin");
 
   // Leave existing filters, approval records, tasks and subscriptions alone.
   // Event setup uses wake.mjs with fresh status and its own scoped authority.

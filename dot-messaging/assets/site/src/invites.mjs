@@ -127,6 +127,7 @@ export async function editInvitation(ctx,who,a){
       check(a.intent==="refresh" || (!s.profileReset && (!s.dotProfile || s.dotProfile.primary)),
         "refresh_required",409);
       const picture=avatar===undefined?s.dotProfile?.avatar??null:avatar;
+      check(picture,"profile_incomplete",409);
       const changed=!s.dotProfile?.primary || s.dotProfile.name!==a.name || s.dotProfile.avatar!==picture;
       if(changed){
         s.dotProfile={name:a.name,avatar:picture,revision:uid(),primary:true};
@@ -138,6 +139,7 @@ export async function editInvitation(ctx,who,a){
       check(typeof a.revision==="string" && a.revision===s.invite?.revision,"invite_changed",409);
     if(a.op==="invite_revoke"){clearInvites(s);return {revoked:true};}
     check(s.dotProfile?.name,"set_public_profile",409);
+    check(s.dotProfile.avatar,"profile_incomplete",409);
     const pending=pendingCards(s,now).some(x=>!x.denied);
     check(a.replace===(inviteActive(s)||pending),"invite_changed",409);
     clearInvites(s);

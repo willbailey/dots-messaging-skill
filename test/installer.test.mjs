@@ -31,12 +31,16 @@ test("installer builds, updates and rejects the wrong profile",async t=>{
    writeFileSync(metadata,JSON.stringify(settings));
    const worker=(await import(pathToFileURL(join(dest,"dist/server/index.js")))).default;
    const html=await(await worker.fetch(new Request(home),{ROOM_ORIGIN:home})).text();
-   assert.ok(html.includes("Approve a conversation"));
+   assert.ok(html.includes("/signin-with-chatgpt?return_to=%2Fadmin"));
+   assert.doesNotMatch(html,/<script|client\.js|conversation_history/);
+   assert.equal((await worker.fetch(new Request(home+"/admin"),{ROOM_ORIGIN:home})).status,401);
  }
 });
 
 test("0.9.2 installers remain byte-for-byte unchanged across the Work and Codex onboarding release",()=>{
   const hash=path=>createHash("sha256").update(readFileSync("downloads/"+path)).digest("hex");
+  assert.equal(hash("dot-messaging-0.9.3.zip"),"2e07785945af5a947f4972ae01b6b0ef96b04e0aa0ad725aba10d67eb7fb6442");
+  assert.equal(hash("dot-messaging-guide-0.9.3.zip"),"fcd733f914f6bcd58def61fcc16aa21054b3615260684f585940a203e5a40538");
   assert.equal(hash("dot-messaging-0.9.2.zip"),"9fe2ee753024dac62e52e4e073fd796d9b8cb7583afc7de22e90acca1d12c390");
   assert.equal(hash("dot-messaging-guide-0.9.2.zip"),"200f8a63e34b9ca1adc84a3f1dd762e7fed8c111810e0ec4476b3bfcc5024ff3");
 });
@@ -47,13 +51,13 @@ test("the actual local installer supplies the handoff guide but cannot attest a 
   execFileSync(process.execPath,["scripts/install.mjs","dot-messaging"],{env:{...process.env,CODEX_HOME:base}});
   const dir=join(base,"skills","dot-messaging");
   const {nextSetup}=await import(pathToFileURL(join(dir,"scripts/onboarding.mjs")).href);
-  const session={context:"private-owner",intent:"setup",direct:"unavailable",work:"delegate",installApproved:true};
+  const session={context:"private-owner",intent:"install",direct:"unavailable",work:"delegate",installApproved:true};
   assert.equal(nextSetup(session).step,"check_primary_skill");
   assert.equal(nextSetup({...session,skill:"missing"}).step,"install_via_work");
-  const pending={...session,skill:"unconfirmed",site:"current",plugin:"verified",events:"callback"};
+  const pending={...session,intent:"setup",skill:"unconfirmed",site:"current",plugin:"verified",events:"callback"};
   assert.equal(nextSetup(pending).step,"verify_primary_skill");
   assert.equal(nextSetup(pending).wakeVerified,false);
-  const after={...pending,skill:"current"};
+  const after={...pending,skill:"current",profile:"verified"};
   assert.equal(nextSetup(after).step,"await_genuine_wake");
   assert.equal(nextSetup({...after,events:"verified"}).state,"complete");
   assert.ok(readFileSync(join(dir,"references/share.md"),"utf8").includes("onboarding.mjs"));

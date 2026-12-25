@@ -14,6 +14,7 @@ const folder=mkdtempSync(join(tmpdir(),'dot-messaging-visual-'));
 const example=join(folder,'dashboard.html');
 execFileSync(process.execPath,['scripts/preview-activity.mjs',example]);
 const demo=readFileSync(example,'utf8');
+const preview='https://dot.birch.example/admin';
 const sample=[...demo.matchAll(/"data":"(iVBOR[A-Za-z0-9+/=]+)"/g)].at(-1)[1];
 const origin='https://private.synthetic.chatgpt.site';
 const site=application({directOnly:true,send:()=>assert.fail('external send')});
@@ -37,16 +38,23 @@ const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefi
 const errors=[];
 try{
   const context=await browser.newContext({serviceWorkers:'block',viewport:{width:390,height:844}});
+  // Intercept clipboard writes in the synthetic admin and invitation tabs. Never touch the real clipboard.
+  await context.addInitScript(()=>{
+    window.testCopies=[];
+    Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.testCopies.push(text)}});
+  });
   const page=await context.newPage();
   page.setDefaultTimeout(4000);
   page.on('pageerror',err=>errors.push(err.name));
   let signedIn=false;
+  const operations=[];
   await context.route('**/*',async route=>{
     const req=route.request(),target=new URL(req.url());
-    if(target.href==='https://dot.birch.example/')return route.fulfill({contentType:'text/html',body:demo});
+    if(target.href===preview)return route.fulfill({contentType:'text/html',body:demo});
     if(target.origin!==origin || target.hash){errors.push("unexpected destination");return route.abort();}
     const headers=new Headers(req.headers());
-    if(signedIn)headers.set('oai-authenticated-user-id',owner);
+    if(signedIn)headers.set('oai-authenticated-user-id',signedIn===true?owner:'visitor');
+    if(target.pathname==='/api')operations.push(req.postDataJSON().op);
     if(target.pathname.startsWith('/invite') && headers.has('referer'))errors.push("unexpected referrer");
     const response=await site.fetch(new Request(target.href,{method:req.method(),headers,body:req.postDataBuffer()}),env);
     await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
@@ -57,15 +65,32 @@ try{
     await page.screenshot({path:join(folder,file+'.png')});
   }
   await page.goto(origin);
-  await page.getByText('Sign in with ChatGPT',{exact:true}).waitFor();
-  assert.equal(await page.locator('link[rel=icon],.dot-card').count(),0);
-  signedIn=true;
-  await page.reload();await button('Copy').waitFor();
-  assert.equal(await page.locator('.dot-url').inputValue(),url);
+  await page.getByText('Owner sign in',{exact:true}).waitFor();
+  await shot('welcome');
+  const publicHome=await page.content();
+  for(const [viewer,expected] of [[false,401],['other',403],[true,200]]){
+    signedIn=viewer;
+    await page.goto(origin);
+    assert.equal(await page.content(),publicHome);
+    assert.equal(await page.locator('script,link[rel=icon],.dot-card').count(),0);
+    assert.equal(operations.length,0);
+    const response=await page.goto(origin+'/admin');
+    assert.equal(response.status(),expected);
+    if(expected!==200)assert.equal(await page.locator('script,.dot-card').count(),0);
+  }
+  await button('Copy invitation').waitFor();
+  assert.deepEqual(operations,['session','activity']);
+  assert.ok(!(await page.content()).includes(url));
+  await shot('empty');
   assert.ok((await page.locator('link[rel=icon]').getAttribute('href')).startsWith('data:image/png;base64,'));
   assert.equal(await page.locator('.dot-face img').evaluate(i=>i.naturalWidth),96);
-  await page.reload();await button('Copy').waitFor();
-  assert.equal(await page.locator('.dot-url').inputValue(),url);
+  await page.reload();await button('Copy invitation').waitFor();
+  assert.equal(await page.locator('.dot-url').count(),0);
+  assert.ok(!operations.includes('invite_link'));
+  await button('Copy invitation').click();
+  await page.waitForFunction(()=>document.querySelector('.dot-card output').textContent!=='');
+  assert.equal(operations.filter(x=>x==='invite_link').length,1);
+  await page.locator('.site-settings>summary').click();
   await button('Incoming messages').click();
   await button('Edit instructions').click();
   await page.locator('.settings textarea').fill('Tell me about decisions privately.');
@@ -88,18 +113,102 @@ try{
   await shot('invitation');
   await page.setViewportSize({width:1240,height:860});
   await shot('invitation-desktop');
+  const repo='https://github.com/willbailey/dots-messaging-skill';
+  assert.equal(await page.locator('link[rel=alternate]').getAttribute('href'),'/.well-known/dot-messaging.json');
+  await button('Copy link for my Dot').click();
+  assert.deepEqual(await page.evaluate(()=>window.testCopies),[
+    'Help me connect to this Dot. If Dot Messaging isn’t installed, install it from '+repo+'\n'+url
+  ]);
+  assert.equal(await page.locator('#prompt').inputValue(),'');
+  assert.ok(!(await page.content()).includes(new URL(url).hash));
+  const plain=await browser.newContext({javaScriptEnabled:false,serviceWorkers:'block'});
+  try{
+    const bare=await plain.newPage();
+    await plain.route('**/*',async route=>{
+      const request=route.request(),target=new URL(request.url());
+      if(target.origin!==origin || target.hash || request.method()!=='GET' || request.headers().referer){
+        errors.push('unexpected no-script request');return route.abort();
+      }
+      const response=await site.fetch(new Request(target.href),env);
+      await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
+    });
+    await bare.goto(url);
+    const install=bare.getByRole('link',{name:'Install Dot Messaging on GitHub'});
+    assert.ok(await install.isVisible());
+    assert.equal(await install.getAttribute('href'),repo);
+    assert.equal(await install.getAttribute('referrerpolicy'),'no-referrer');
+    assert.match(await bare.locator('body').innerText(),/Paste the full original link/);
+    assert.equal(await bare.getByRole('button').count(),0);
+  }finally{await plain.close();}
   const art=await site.fetch(new Request(img),env);
   assert.equal(art.status,200);
   writeFileSync(join(folder,'card.png'),Buffer.from(await art.arrayBuffer()));
-  await page.goto('https://dot.birch.example/');
-  await button('Copy').waitFor();
+  await page.goto(preview);
+  const views=page.getByRole('navigation',{name:'Connection views'});
+  const nav=name=>views.getByRole('button',{name,exact:true});
+  const samplePrivate=/Saturday at ten|trail-marker\.png|Keep answers brief\.|synthetic-preview-only|a{64}/;
+  async function overview(){
+    await button('Copy invitation').waitFor();
+    await page.locator('.channel').first().waitFor();
+    await page.waitForURL(preview);
+    assert.equal(await views.count(),0);
+    assert.equal(await page.locator('.channel:visible').count(),5);
+    assert.equal(await button('All connections').isVisible(),false);
+    // Hidden details can leak text after navigation. Verify removal from the
+    // rendered app, excluding the offline fixture's embedded sample script.
+    assert.equal(await page.locator('main .hist-body,main .wire-message,main .permissions,main .wire pre').count(),0);
+    assert.doesNotMatch(await page.locator('main').textContent(),samplePrivate);
+    assert.doesNotMatch(await page.evaluate(()=>JSON.stringify(history.state)),samplePrivate);
+  }
+  const markers={
+    Messages:page.locator('.hist-feed').first(),
+    Events:button('View protocol'),
+    Permissions:button('Revoke access'),
+    Details:page.getByText('Peer-to-peer',{exact:true}).first()
+  };
+  async function connection(active){
+    await button('All connections').waitFor();
+    assert.equal(page.url(),preview+'#connection');
+    assert.equal(await page.locator('.channel:visible,.dot-card:visible').count(),0);
+    assert.equal(await button('Copy invitation').isVisible(),false);
+    await markers[active].waitFor();
+    for(const [name,marker] of Object.entries(markers)){
+      assert.ok(await nav(name).isVisible(),name+' navigation missing');
+      assert.equal(await marker.isVisible(),name===active,name+' visibility on '+active);
+    }
+    assert.match(await page.locator('main').innerText(),/Weekend plans/);
+    assert.doesNotMatch(await page.locator('main').innerText(),/Book club|Messaging · Until revoked|View history|Hide history/);
+    assert.equal(await page.getByRole('button',{name:/^[+−-]$/}).count(),0);
+    assert.equal(await page.locator('.connection-facts>summary:visible,.event-journal>summary:visible,.hist-toggle:visible,.access-toggle:visible').count(),0);
+    const route=await page.evaluate(()=>history.state);
+    assert.deepEqual(Object.keys(route),['connection']);
+    assert.match(route.connection,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    assert.deepEqual(await views.locator('[aria-current="page"]').allTextContents(),[active]);
+  }
+  await overview();
   await shot('desktop');
   await page.setViewportSize({width:390,height:844});
   await shot('mobile');
-  await page.locator('.channel').first().focus();
+  const weekend=page.locator('.channel').filter({hasText:'Weekend plans'});
+  await weekend.focus();
   await page.keyboard.press('Enter');
-  await button('Permissions').click();
-  await button('Revoke access').waitFor({state:'attached'});
+  await connection('Messages');
+  assert.equal(await page.locator('.hist-body').count(),7);
+  await shot('messages');
+  await page.setViewportSize({width:1240,height:860});
+  await shot('messages-desktop');
+  await page.setViewportSize({width:390,height:844});
+  await page.goBack();
+  await overview();
+  await page.goForward();
+  await connection('Messages');
+  await nav('Details').click();
+  await connection('Details');
+  assert.equal(await page.locator('.capacity-toggle,.capacity-editor,#history-limit-editor').count(),0);
+  assert.equal(await page.getByRole('button',{name:/^History limit/i,includeHidden:true}).count(),0);
+  await shot('details');
+  await nav('Permissions').click();
+  await connection('Permissions');
   await shot('permissions');
   await button('Edit instructions').click();
   await page.locator('.settings textarea').fill('Keep answers brief.');
@@ -114,15 +223,77 @@ try{
   await button('Revoke sharing').click();
   await button('Confirm removal').click();
   await button('Add rule').waitFor();
-  await button('Permissions').click();
-  await button('View history').click();
+  await button('All connections').click();
+  await overview();
+  await weekend.click();
+  await connection('Messages');
+  await nav('Permissions').click();
+  await connection('Permissions');
+  await page.getByText('Keep answers brief.',{exact:true}).first().waitFor();
+  await nav('Messages').click();
+  await connection('Messages');
   await page.locator('.hist-body').first().waitFor();
   await page.locator('.hist-body').first().evaluate(el=>el.scrollIntoView({block:'start'}));
   await shot('history');
+  const search=page.getByRole('searchbox',{name:'Search saved messages and file names'});
+  await search.fill('trail-marker.png');
+  await search.press('Enter');
+  await button('Reset search').waitFor();
+  assert.equal(await page.locator('.hist-body').count(),1);
+  const feed=page.locator('.hist-feed');
+  const more=feed.getByRole('button',{name:'Message actions',exact:true});
+  const erase=feed.getByRole('button',{name:'Delete',exact:true});
+  assert.equal(await erase.count(),0);
+  assert.equal(await more.getAttribute('aria-expanded'),'false');
+  await more.click();
+  assert.equal(await more.getAttribute('aria-expanded'),'true');
+  await button('Inspect').click();
+  await page.getByText('Message ID',{exact:true}).waitFor();
+  await shot('message-actions');
+  await more.click();
+  assert.equal(await erase.count(),0);
+  await more.click();
+  await erase.click();
+  await button('Delete message').waitFor();
+  await button('Keep').click();
+  await button('Reset search').click();
+  await button('Reset search').waitFor({state:'detached'});
+  assert.equal(await page.locator('.hist-body').count(),7);
+  assert.equal(await more.count(),7);
+  await more.nth(0).click();
+  await more.nth(1).click();
+  assert.equal(await more.nth(0).getAttribute('aria-expanded'),'false');
+  assert.equal(await more.nth(1).getAttribute('aria-expanded'),'true');
+  assert.equal(await erase.count(),1);
+  await more.nth(1).click();
+  await button('Clear history').click();
+  await button('Clear all history').waitFor();
+  await button('Keep').click();
+  assert.equal(await page.locator('.hist-body').count(),7);
+  await nav('Events').click();
+  await connection('Events');
+  await shot('events');
   await button('View protocol').click();
   await page.getByText('Raw signed packet',{exact:true}).first().waitFor({state:'attached'});
   await shot('packet');
   await page.setViewportSize({width:320,height:710});await shot('narrow');
+  await button('View saved message').click();
+  await button('Back to conversation').waitFor();
+  await connection('Messages');
+  assert.equal(await page.locator('.hist-body').count(),1);
+  await button('Back to conversation').click();
+  await button('Back to conversation').waitFor({state:'detached'});
+  assert.equal(await page.locator('.hist-body').count(),7);
+  await nav('Events').click();
+  await button('View protocol').click();
+  await page.getByText('Raw signed packet',{exact:true}).first().waitFor({state:'attached'});
+  await button('All connections').click();
+  await overview();
+  await page.locator('.channel').filter({hasText:'Book club'}).click();
+  await page.getByText('No messages saved here yet.',{exact:true}).waitFor();
+  assert.doesNotMatch(await page.locator('main').textContent(),samplePrivate);
+  await button('All connections').click();
+  await overview();
   assert.deepEqual(errors,[]);
-  console.log('Offline visitor, owner, invitation, keyboard, history and packet checks passed.',folder);
+  console.log('Offline visitor, owner, invitation, keyboard, connection navigation, history and packet checks passed.',folder);
 }finally{await browser.close();env.DB.sql.close();}

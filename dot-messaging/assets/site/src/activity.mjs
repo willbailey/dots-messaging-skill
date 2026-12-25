@@ -201,7 +201,6 @@ const ownerHistoryFields={
   access_detail:[],site_identity:[],
   conversation_history:["before","limit","query","message"],
   message_protocol:["message","before"],saved_file:["message","mode"],
-  history_limit:["capacity"],set_history_limit:["capacity","revision","confirmEviction"],
   history_purge:["message"],delete_history:["message","revision","confirm"]
 };
 export function historyEndpoint(op) {
@@ -222,7 +221,6 @@ export async function ownerHistory(ctx,network,s,who,input) {
   const room=row.id;
   if(op==="access_detail")return accessDetail(s,room,clock());
   if(op==="delete_history") check(args.confirm===true && typeof args.revision==="string","confirmation_required",409);
-  if(op==="set_history_limit") check(typeof args.revision==="string","confirmation_required",409);
   const verify=async()=>{
     const st=(await db.read()).s;
     const live=[...st.rooms,...st.links].find(r=>r.id===room);

@@ -3,9 +3,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {runInNewContext} from "node:vm";
+import {spawnSync} from "node:child_process";
 import {randomBytes} from "node:crypto";
 import {crc32, deflateSync, inflateSync, constants} from "node:zlib";
 import profileV8 from "../dot-messaging/scripts/profile-v8.mjs";
+import * as nodeInstaller from "../dot-messaging/scripts/sync-profile.mjs";
+import {applyDisplay} from "../dot-messaging/scripts/private-profile.mjs";
 import {pngParse,pngUnfilter} from "../dot-messaging/assets/site/src/png.mjs";
 import {application} from "../dot-messaging/assets/site/src/worker.mjs";
 import {database} from "../dot-messaging/assets/site/scripts/local-db.mjs";
@@ -155,9 +158,72 @@ test("V8 binding enforces private context, owner approval, exact target and opt-
   assert.equal(f.writes[0].revision,"legacy");
 });
 
+const textBlock=value=>({type:"text",text:JSON.stringify(value)});
+const typedReply=image=>({content:[textBlock(info),image]});
+
+const nodeRun=(p,self,site)=>applyDisplay(nodeInstaller,p,self,site);
+const pillow=spawnSync("python3",["-I","-c","import PIL"]).status===0;
+for(const [runtime,runAdapter] of [["V8",run],["Node",nodeRun]]){
+  test(runtime+" accepts the primary tool's private JSON and PNG in either order",
+    {skip:runtime==="Node" && !pillow ? "Pillow is absent" : false},async()=>{
+    for(const reverse of [false,true]){
+      const reply=typedReply(good);
+      if(reverse)reply.content.reverse();
+      const f=fixture(reply);
+      const outcome=await runAdapter({...plan,operation:"install"},f.self,f.site);
+      assert.deepEqual(outcome,{state:"synced",changed:true,hasAvatar:true});
+      assert.deepEqual(f.calls,["status","lookup","sync","status"]);
+      assert.equal(f.writes.length,1);
+      const data=JSON.stringify(f.writes[0]);
+      assert.ok(!data.includes(marker) && !data.includes("example.invalid") && !data.includes(good.data));
+      assert.equal(f.writes[0].name,info.name);
+      assert.equal(f.writes[0].appearance,"png");
+      assert.ok(Buffer.from(f.writes[0].avatar,"base64").length<=8192);
+    }
+  });
+}
+
+test("ambiguous or missing primary fields stop both private helpers before writing",async()=>{
+  const typed=textBlock(info), block=text=>({type:"text",text});
+  const wrongText=[
+    '{"name":"Birch","name":"Maple"}',
+    '{"name":"Birch","\\u006eame":"Maple"}',
+    '{"name":"Birch","avatar":"data:image/png;base64,AAAA"}',
+    '{"name":"Birch","image":{} }', '{"name":"Birch","isError":true}',
+    '{"name":"Birch","error":"invalid"}', '{"name":"Birch","ok":false}',
+    '{"name":"https://example.invalid"}', '{"name":"Birch"} trailing',
+    'Dot name Birch', '"Birch"', '[{"name":"Birch"}]', '{}', 'null',
+    ' '.repeat(16384)+'{"name":"Birch"}'
+  ];
+  for(const reply of [
+    ...wrongText.map(t=>({content:[block(t),good]})),
+    {structuredContent:info,content:[typed,good]},
+    {name:info.name,content:[typed,good]},
+    {structuredContent:{...info,avatar:info.avatar_url},content:[good]},
+    {name:info.name,images:[good],content:[good]},
+    {content:[textBlock({...info,avatarRemoved:true}),good]},
+    {isError:true,content:[typed,good]},
+    {content:[typed,typed,good]},
+    {content:[typed,good,good]},
+    {content:[typed,{...good,mimeType:"image/jpeg"}]},
+    {content:[typed,{...good,data:info.avatar_url}]},
+    {content:[typed,{type:"resource_link",uri:info.avatar_url}]},
+    {content:[typed]}, {name:info.name,avatar_url:info.avatar_url}
+  ]){
+    for(const runAdapter of [run,nodeRun]){
+      const f=fixture(reply);
+      const outcome=await runAdapter(plan,f.self,f.site);
+      assert.ok(["profile_unavailable","avatar_required"].includes(outcome.state));
+      assert.deepEqual(Object.keys(outcome),["state"]);
+      assert.equal(f.writes.length,0);
+      assert.equal(f.status.mode,"unset");
+    }
+  }
+});
+
 test("V8 does not guess a profile from prose, URLs, ambiguous images or invalid base64",async()=>{
   for(const result of [
-    {isError:true,...profile()},{content:[{type:"text",text:JSON.stringify(info)},good]},
+    {isError:true,...profile()},{content:[{type:"text",text:"My name is Birch"},good]},
     profile(good,{name:"<script>"}),profile(good,{name:"A".repeat(49)}),
     {structuredContent:info,content:[good,good]},profile(good,{...info,image:good}),
     {structuredContent:info,content:[{type:"resource_link",uri:info.avatar_url}]},
@@ -255,7 +321,7 @@ test("private V8 sends only its thumbnail through a real local owner MCP round t
   assert.ok(source.length>85_000 && source.length<105_000);
   const before=await read("profile_status");
   const site={profile_status:()=>call("profile_status"),sync_dot_profile:args=>call("sync_dot_profile",args)};
-  assert.deepEqual(await run({...plan,fingerprint,operation:"install"},async()=>profile(block(source)),site),
+  assert.deepEqual(await run({...plan,fingerprint,operation:"install"},async()=>typedReply(block(source)),site),
     {state:"synced",changed:true,hasAvatar:true});
   const after=await read("profile_status");
   assert.ok(after.mode==="primary" && after.hasAvatar && after.configured && !after.active);

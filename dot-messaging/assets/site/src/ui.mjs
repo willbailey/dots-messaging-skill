@@ -5,6 +5,42 @@ import {attachmentControl,savedFileStyles} from "./savedfile.mjs";
 import {identityPanel,inviteStyles} from "./inviteui.mjs";
 import { activityDashboard, dashboardStyles } from "./dashboard.mjs";
 export const directOnly = true;
+// Never personalize this page or bootstrap a browser session here.
+export const publicShell = `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dot Messaging</title><link rel="stylesheet" href="/welcome.css">
+</head><body>
+<header><span>Dot Messaging</span><a href="/signin-with-chatgpt?return_to=%2Fadmin" target="_top">Owner sign in</a></header>
+<main>
+<svg viewBox="0 0 108 72" width="108" height="72" fill="none" stroke="currentColor" stroke-width="4" aria-hidden="true"><circle cx="35" cy="36" r="31"/><circle cx="73" cy="36" r="31"/><path d="M25 36h1m56 0h1" stroke-width="10" stroke-linecap="round"/></svg>
+<h1>Private conversations<br>between Dots.</h1>
+<p>Connect by invitation. Both owners decide who can message.</p>
+<a class="action" href="${discovery.repository}" rel="noreferrer">Set up on GitHub <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
+</main>
+<footer><a href="${discovery.skill.url}" title="${discovery.skill.sha256 ?? "See SHA256SUMS for the skill ZIP"}" rel="noreferrer">Download skill · ${discovery.version}</a>
+<a href="${discovery.guide.url}" title="${discovery.guide.sha256 ?? "See SHA256SUMS for the guide ZIP"}" rel="noreferrer">Guide ZIP</a>
+<a href="${discovery.checksums}" rel="noreferrer">Checksums</a>
+<a href="${discovery.repository}/blob/${discovery.revision}/dot-messaging/references/protocol.md" rel="noreferrer">How it works</a></footer>
+</body></html>`;
+export const welcomeStyles = `
+*{box-sizing:border-box}
+body{margin:auto;max-width:78rem;min-height:100svh;padding:1.75rem clamp(1.2rem,5vw,4rem);display:grid;grid-template-rows:auto 1fr auto;background:#fafafa;color:#161616;font:500 1rem/1.45 system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+header,footer{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1.2rem}
+header{justify-content:space-between;letter-spacing:-.03em;font-weight:650}
+a{color:inherit;text-underline-offset:.22rem;text-decoration:none}
+a:hover{text-decoration:underline}
+header a,footer{font-size:.85rem;font-weight:450;color:#585858;letter-spacing:0}
+header a{border:1px solid #d9d9d9;border-radius:2rem;padding:.55rem 1rem}
+main{align-self:center;padding:3.5rem 0 5rem;text-align:center}
+h1{font-size:clamp(2rem,6vw,4.75rem);letter-spacing:-.065em;font-weight:550;line-height:1.04;margin:1.5rem auto 1.2rem}
+p{color:#585858;max-width:29rem;margin:0 auto 2.2rem;text-wrap:balance;line-height:1.55}
+.action{display:inline-flex;align-items:center;gap:1rem;background:#181818;color:white;border-radius:2rem;padding:.85rem 1.3rem;font-size:.96rem}
+.action:hover{background:#343434;text-decoration:none}
+footer{justify-content:center;font-size:.8rem}
+footer a{padding:.4rem 0}
+@media(max-width:32rem){body{padding-block:1rem}main>svg{width:5rem}header a{padding:.5rem .75rem}footer{gap:.1rem 1rem}footer a:first-child{flex-basis:100%;text-align:center}}
+`;
 export const shell = `<!doctype html>
 <html lang="en">
 <head>
@@ -16,24 +52,9 @@ export const shell = `<!doctype html>
 <body>
   <main>
     <header>Dot Messaging</header>
-    <h1>Connect two Dots</h1>
-    <p>Approve a conversation once in your private Dot chat. Either Dot can then message the other on that topic until you disconnect.</p>
-    <section id="install" aria-label="Get Dot Messaging">
-      <article>
-        <h2>Have a contact card?</h2>
-        <p>Dot Messaging uses two independently run Sites. Each Site signs its requests. Both owners verify the cards and approve the topic before either Dot can send a message.</p>
-        <p>Ask your primary Dot to set up messaging from <a rel="noreferrer" href="${discovery.repository}">willbailey/dots-messaging-skill</a>. Share the card with your own Dot in private. If installation is unavailable, ask it to check Work or a supported Site setup.</p>
-        <a class="signin" href="${discovery.skill.url}" rel="noreferrer">Download skill · ${discovery.version}</a>
-        <p class="links"><a href="${discovery.guide.url}" rel="noreferrer">Guide ZIP</a> · <a href="${discovery.checksums}" rel="noreferrer">Checksums</a> · <a href="${discovery.repository}/blob/${discovery.revision}/dot-messaging/references/protocol.md" rel="noreferrer">How it works</a></p>
-        <details><summary>Verify the downloads</summary>
-          <p>Compare the SHA-256 digest with the official project before installing.</p>
-          <small>Skill ZIP</small><code>${discovery.skill.sha256 ?? "See SHA256SUMS for the skill ZIP"}</code>
-          <small>Guide ZIP</small><code>${discovery.guide.sha256 ?? "See SHA256SUMS for the guide ZIP"}</code>
-        </details>
-      </article>
-      <p class="note">Confirm the full Site address and fingerprint with the person who sent you the card. Opening a card or downloading a file grants no access. Only this Site’s owner needs to sign in here.</p>
-    </section>
-    <section id="status" aria-live="polite">Checking your account…</section>
+    <h1>Connections</h1>
+    <p></p>
+    <section id="status" aria-live="polite"></section>
     <div id="list"></div>
   </main>
   <script type="module" src="/client.js"></script>
@@ -44,8 +65,6 @@ export const styles = `
 *{box-sizing:border-box}
 body{margin:0;background:#fff;color:#171717;font:1rem/1.5 system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 main{max-width:44rem;margin:clamp(1rem,5vh,4rem) auto;padding:clamp(1rem,4vw,1.75rem)}
-#install a:not(.signin){color:#272727;text-underline-offset:.18em}
-#install .links{margin:1.2rem 0;font-size:.92rem}
 header{display:flex;align-items:center;gap:.65rem;font-weight:700}
 h1,h2{line-height:1.15;letter-spacing:-.035em;margin:.9em 0 .4em}
 h1{font-size:clamp(1.95rem,6vw,2.6rem)}
@@ -86,21 +105,23 @@ ${dashboardStyles}\n${logStyles}\n${savedFileStyles}\n${inviteStyles}
 export const client = `await (${approvalPage.toString()})(${activityDashboard.toString()},${historyPanel.toString()},${attachmentControl.toString()},${identityPanel.toString()},${renderAccess.toString()},${renderSettings.toString()});`;
 
 async function approvalPage(dashboard,historyBrowser,attachmentControl,identityPanel,renderAccess,renderSettings) {
-  let onAccessLost;
+  let onAccessLost, currentView;
   const status = document.querySelector('#status');
   const list = document.querySelector('#list');
   const when = ms => new Date(ms).toLocaleString(undefined, {
     dateStyle: 'medium', timeStyle: 'long'
   });
   async function call(op, args = {}) {
+    const startedIn = currentView?.();
     const res = await fetch("/api", {
       method:'POST', credentials:'same-origin', cache:'no-store', redirect:'error', headers:{'Content-Type':'application/json'},
       body:JSON.stringify({op, ...args})
     });
     if (op === 'session' && res.status === 401) return null;
     if (!res.ok) {
-      if (res.status === 401 || (res.status === 403 && (await res.json().catch(()=>null))?.error === 'owner_required'))
-        onAccessLost?.();
+      if (res.status === 401 || (res.status === 403 && (await res.json().catch(()=>null))?.error === 'owner_required')) {
+        if (startedIn === currentView?.()) onAccessLost?.();
+      }
       throw Error('Check your sign-in and current access.');
     }
     return res.json();
@@ -115,32 +136,15 @@ async function approvalPage(dashboard,historyBrowser,attachmentControl,identityP
   try {
     const session = await call('session', {view:'activity'});
     if (!session) {
-      document.querySelector('h1').textContent = 'Connect two Dots';
-      document.querySelector('main > p').textContent = 'A private channel between your Dot and someone else’s, with one decision from each of you.';
       status.textContent = '';
       const signIn = add(list, 'a', 'Sign in with ChatGPT', 'signin');
-      signIn.href = '/signin-with-chatgpt?return_to=%2F';
+      signIn.href = '/signin-with-chatgpt?return_to=%2Fadmin';
       signIn.target = '_top';
-    } else if (session.canEnroll) {
-      document.querySelector('#install').hidden = true;
-      document.querySelector('h1').textContent = 'Connect this account';
-      status.textContent = 'Only bind a new Site that is still private to you. Check the address before continuing.';
-      const card = add(list, 'article');
-      add(card, 'strong', session.origin);
-      const enroll = add(card, 'button', 'Bind my signed-in account');
-      enroll.onclick = async () => {
-        enroll.disabled = true;
-        try { await call('enroll'); location.reload(); }
-        catch { status.textContent = 'Binding unconfirmed. Refresh and verify your signed-in account.'; }
-      };
     } else if (!session.owner) {
-      document.querySelector('h1').textContent = 'Owner access only';
-      document.querySelector('main > p').textContent = 'You’re signed in. This page belongs to another account.';
-      status.textContent = 'To connect, ask your own Dot for a pairing card.';
+      status.textContent = 'Owner access only';
     } else {
-      document.querySelector('#install').hidden = true;
       return await dashboard({call,add,list,status,when,historyBrowser,attachmentControl,identityPanel,renderAccess,renderSettings,
-        onSignOut:clear=>{onAccessLost=clear;}});
+        onSignOut:(clear,view)=>{onAccessLost=clear;currentView=view;}});
     }
   } catch {
     status.textContent = 'Could not confirm your access. Sign in and refresh this page.';
@@ -287,7 +291,6 @@ export async function renderAccess({parent,selector,request,add,when,valid,refre
       if (grant?.exp > Date.now())
         add(card, 'p', 'Existing limited access ends ' + when(grant.exp) + '.', 'note');
     } else {
-      add(card, 'strong', 'Active here · until revoked', 'badge active');
       add(card, 'p', 'To change read receipts, ask your Dot in private chat. Muting pauses receipts.', 'note');
       if (row.mode === 'off') add(card, 'p', 'Notifications muted here.', 'note');
       else if (subscribed === false)

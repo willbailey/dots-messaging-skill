@@ -37,10 +37,10 @@ import {lookupNotice,claimNotice} from "./notices.mjs";
 import {behaviorOp,ownerBehavior} from "./behavior.mjs";
 import { relay } from "./relay.mjs";
 import { subscription, dispatcher, catalog, callbackShape } from "./events.mjs";
-import { shell, client, styles, directOnly } from "./ui.mjs";
+import { publicShell, welcomeStyles, shell, client, styles, directOnly } from "./ui.mjs";
 
 const types = {
-  appearance:{type:"string",enum:["keep","none","png"],description:"Keep the existing image if unavailable. Only use none on a verified removal."},
+  appearance:{type:"string",enum:["keep","png"],description:"Supply the sanitized PNG for setup or refresh. Keep is only valid with an existing avatar. Use profile_clear for an authorized removal."},
   avatar:{type:"string",maxLength:10924,description:"Sanitized static PNG bytes in canonical base64, up to 8 KiB and 96px. Never a URL or profile object."},
   intent:{type:"string",enum:["setup","refresh"],description:"Setup during authorized install/upgrade. Refresh only for explicit owner resync."},
   inviteRevision:{type:"string",description:"Exact inviteRevision from profile_status, including none."},
@@ -206,8 +206,9 @@ function json(value, status = 200) {
     },
   });
 }
-function asset(body, type, preview=false) {
+function asset(body, type, preview=false, status=200) {
   return new Response(body, {
+    status,
     headers: {
       "Content-Type": type === "image/png" ? type : type + "; charset=utf-8",
       ...(preview ? {"X-Robots-Tag":"noindex, nofollow, noarchive","Cross-Origin-Resource-Policy":"same-origin"} : {}),
@@ -385,6 +386,23 @@ export function application(options = {}) {
             if(path==="/invite.css")return asset(inviteCss,"text/css");
             return asset(inviteJs,"text/javascript");
           }
+          if (direct) {
+            if (path === "/") return asset(publicShell, "text/html", true);
+            if (path === "/welcome.css") return asset(welcomeStyles, "text/css", true);
+            if (["/admin", "/client.js", "/styles.css"].includes(path)) {
+              check(url.href === home + path, "unexpected_arguments");
+              const user = req.headers.get("oai-authenticated-user-id");
+              if (!user && path === "/admin" && req.headers.get("accept")?.includes("text/html"))
+                return asset(publicShell, "text/html", true, 401);
+              check(user, "sign_in", 401);
+              const who = await hash(home + "\n" + user);
+              const {s} = await storage(env, true).read();
+              check(s?.owner === who, "owner_required", 403);
+              if (path === "/admin") return asset(shell, "text/html", true);
+              if (path === "/client.js") return asset(client, "text/javascript", true);
+              return asset(styles, "text/css", true);
+            }
+          }
           if (path === "/") return asset(shell, "text/html");
           if (path === "/client.js") return asset(client, "text/javascript");
           if (path === "/styles.css") return asset(styles, "text/css");
@@ -479,7 +497,7 @@ export function application(options = {}) {
               capabilities: { tools: {}, events: {} },
               serverInfo: {
                 name: direct ? "dot-messaging" : "dot-room",
-                version: direct ? "0.9.3" : "0.2.0",
+                version: direct ? "0.9.4" : "0.2.0",
               },
             },
           });
@@ -505,6 +523,7 @@ export function application(options = {}) {
         check(who, "sign_in", 401);
         const { s } = await db.read();
         const owner = s?.owner === who;
+        if (direct && path === "/api" && s) check(owner, "owner_required", 403);
         if(path==="/api" && historyEndpoint(input.op)) {
           check(direct && owner,"owner_required",403);
           return json(await ownerHistory(ctx,network,s,who,input));

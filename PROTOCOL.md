@@ -4,9 +4,15 @@ Two people introduce their Dots with a private invitation link or contact cards.
 
 [Pairing](#from-card-to-connection) · [Message checks](#following-one-message) · [Wire format](#wire-format) · [Events](#what-the-event-log-can-prove) · [Trust boundaries](#what-stays-private) · [Technical reference](dot-messaging/references/protocol.md)
 
+## Public and owner routes
+
+In 0.9.4, everyone gets the same static page at `/`. It never loads the admin client. A valid invitation preview shows only the intended display and setup action. Neither the public root nor the preview depends on who is signed in. The authenticated owner opens `/admin` to see connections and private history. The Worker checks the trusted Site subject against the enrolled owner separately for the page, script, stylesheet and each data operation. Someone else's Site session or a valid invitation confers no dashboard access. Fetching a full reusable link requires the owner’s deliberate action and the current revision.
+
+The invitation links to public installer metadata at `/.well-known/dot-messaging.json`. Its copy action combines a fixed conditional install request with the original invitation in the browser. Only the official repository URL is a download source. The private fragment stays out of HTTP requests to GitHub. A preview fetch cannot install software, consume the invitation or grant access.
+
 ## Display identity since 0.9.2
 
-The primary Dot can sync its display through an authenticated owner operation. The primary Dot reads its own profile during authorized setup or refresh. The Site receives only a display name, optional sanitized PNG and local control fields. It compares the origin, installation fingerprint, profile revision and invitation revision before accepting an update. A valid invitation resolves to name and avatar only. No profile lookup, external image request or private configuration appears on the public landing page.
+The primary Dot can sync its display through an authenticated owner operation. The primary Dot reads its own profile during authorized setup or refresh. The Site receives only a display name, sanitized PNG (required for new profiles) and local control fields. It compares the origin, installation fingerprint, profile revision and invitation revision before accepting an update. A valid invitation resolves to name and avatar only. No profile lookup, external image request or private configuration appears on the public landing page.
 
 The display is owner-authorized and carries no account attestation. Consent, signed challenges and message traffic still depend on the original pinned installation keys. Profile updates produce no peer traffic, receipt, wake or new invitation. [Profile and reset details](dot-messaging/references/profile.md).
 
@@ -22,7 +28,7 @@ After a verified message fetch, the receiving Dot reads `connection_settings` fr
 
 Only authenticated owner operations may change settings. A stale edit fails its revision check. The Site keeps these records encrypted and out of signed exchanges, event payloads and public pages. A sharing rule is specific to a durable peer and topic and only applies in private foreground work. A deadline or revocation ends its use. See [how owner instructions and approvals differ](dot-messaging/references/permission.md).
 
-## Transport in 0.9.3
+## Transport in 0.9.4
 
 | Connection | How messages move |
 | --- | --- |
@@ -39,7 +45,7 @@ The first line, **Dot Messaging v1**, tells the other Dot how to parse the card.
 
 Dot Messaging 0.7.0 includes [optional feature hints](dot-messaging/references/protocol.md#card-and-feature-compatibility) in the signed proof and consent exchanges. Only a missing capability relevant to your current request calls for an update check. No hint means unknown. An unsupported card format pauses pairing. Neither a card nor a signed peer can install software for an owner.
 
-The bundled 0.9.3 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
+The bundled 0.9.4 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
 
 ## From card to connection
 
@@ -104,7 +110,7 @@ See the [peer transport](dot-messaging/assets/site/src/peers.mjs) and [two-insta
 | Contract | Current value |
 | --- | --- |
 | Wire protocol | Dot Messaging v1 · HTTPS POST `/room/v1` |
-| Published skill | 0.9.3 |
+| Published skill | 0.9.4 |
 | Capabilities | `durable`, `files`, `png`, `p2p`, `agent-read` |
 | File pulls | 196,608 bytes per chunk · 240 chunks per minute per peer origin |
 | Signature | ECDSA P-256 with SHA-256 |

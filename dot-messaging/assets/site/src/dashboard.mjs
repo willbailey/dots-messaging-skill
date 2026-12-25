@@ -16,7 +16,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
     upgrading:['Upgrading', 'Confirming the switch.'],
     p2p:['Peer-to-peer', ''],
   };
-  const icons = {connection:'●', permission:'✓', notification:'◎', delivery:'↗', attachment:'↓', protocol:'{}'};
+  const icons = {connection:'●', permission:'✓', notification:'◎', delivery:'↗︎', attachment:'↓︎', protocol:'{}'};
   const iso = ms => new Date(ms).toISOString();
   const validTime = ms => Number.isSafeInteger(ms) && ms > 0 && ms <= 8640000000000000;
   const stamp = (parent, ms, long = false) => {
@@ -30,7 +30,10 @@ export async function activityDashboard({call, add, list, status, when, historyB
     time.title = when(ms);
     return time;
   };
-  let ownerIcon;
+  let ownerIcon, navigate;
+  // History entries contain a fresh opaque key. No topic, peer or selector
+  // goes in a URL. Forgetting the dashboard also forgets the key map.
+  window.addEventListener('popstate', e => navigate?.(e.state));
   const editors=new Map();
   function closeEditor(key){
     editors.get(key)?.();
@@ -48,11 +51,13 @@ export async function activityDashboard({call, add, list, status, when, historyB
     button.setAttribute('aria-expanded','false');
     button.textContent = 'View protocol';
     button.setAttribute('aria-label',button.textContent);
+    panel.setAttribute('aria-busy','false');
     panel.replaceChildren();
     panel.hidden = true;
   }
   function forget() {
     generation++;
+    navigate = null;
     for(const key of editors.keys())closeEditor(key);
     if (typeof cleanupIdentity === 'function') cleanupIdentity();
     cleanupIdentity = null;
@@ -69,7 +74,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
   onSignOut?.(() => {
     forget();
     status.textContent = 'Owner access unavailable. Sign in and reload.';
-  });
+  }, () => generation);
   function renderDetail(panel, record) {
     const {kind,direction,at,digest,format,packet,data,saved} = record;
     const exact = format === 'exact';
@@ -121,130 +126,11 @@ export async function activityDashboard({call, add, list, status, when, historyB
     }
     block(panel,'SHA-256 of the original body',digest);
   }
-  const quantity = n => n.toLocaleString() + (n === 1 ? ' message' : ' messages');
-  const capacityLabel = n => n === null ? 'No message limit' : 'Keep the latest ' + quantity(n);
-  const validCapacity = n => n === null || (Number.isSafeInteger(n) && n >= 1 && n <= 100000);
-
-  function capacityControl(parent,{selector,capacity},valid) {
-    if (!validCapacity(capacity)) return;
-    const wrap = add(parent,'div','','capacity');
-    const toggle = add(wrap,'button','History limit · ' + capacityLabel(capacity),'secondary capacity-toggle');
-    const editor = add(wrap,'div','','capacity-editor');
-    editor.id = 'history-limit-editor';
-    toggle.setAttribute('aria-controls',editor.id);
-    toggle.setAttribute('aria-label',toggle.textContent);
-    const label = add(editor,'label','','capacity-check');
-    const capped = add(label,'input');
-    capped.type = 'checkbox';
-    add(label,'span','Set a message limit');
-    const field = add(editor,'label','Messages to keep','capacity-field');
-    const input = add(field,'input');
-    input.type = 'text';
-    input.inputMode = 'numeric';
-    input.autocomplete = 'off';
-    input.placeholder = '1–100,000';
-    add(editor,'p','Sent and received messages share this limit. When it fills, each new message replaces the oldest. No time expiry. Storage quotas still apply.','hint');
-    const review = add(editor,'button','Review change','secondary');
-    const note = add(editor,'div','','capacity-note');
-    note.setAttribute('role','status');
-    const confirm = add(editor,'div','','capacity-confirm');
-    let pending = false, epoch = 0;
-
-    function resetReview() {
-      epoch++;
-      note.replaceChildren();
-      confirm.replaceChildren();
-      field.hidden = !capped.checked;
-      review.disabled = review.hidden = false;
-    }
-    function expand(open) {
-      editor.hidden = !open;
-      toggle.setAttribute('aria-expanded',String(open));
-      capped.checked = capacity !== null;
-      input.value = capacity === null ? '' : String(capacity);
-      resetReview();
-    }
-    expand(false);
-    toggle.onclick = () => { if (valid() && !pending) expand(editor.hidden); };
-    capped.onchange = input.oninput = () => {
-      if (valid() && !pending) resetReview();
-    };
-    function proposed() {
-      if (!capped.checked) return null;
-      const raw = input.value.trim();
-      return /^[1-9][0-9]{0,5}$/.test(raw) ? Number(raw) : NaN;
-    }
-    function changed() {
-      epoch++;
-      confirm.replaceChildren();
-      note.replaceChildren();
-      add(note,'p','Change unconfirmed. Your history or access may have changed. Refresh and review the limit again.','capacity-warning');
-      review.hidden = true;
-    }
-    review.onclick = async () => {
-      if (!valid() || pending || editor.hidden || review.disabled || review.hidden) return;
-      resetReview();
-      const next = proposed(), attempt = epoch;
-      if (!validCapacity(next)) {
-        add(note,'p','Enter a whole number from 1 to 100,000.','capacity-warning');
-        return;
-      }
-      if (next === capacity) {
-        add(note,'p','This is already your current setting.','hint');
-        return;
-      }
-      const current = () => valid() && epoch === attempt && proposed() === next;
-      review.disabled = true;
-      add(note,'p','Checking saved history…','hint');
-      try {
-        const result = await call('history_limit',{selector,capacity:next});
-        if (!current()) return;
-        const {count,evict,revision,enabled} = result;
-        if (result.capacity !== capacity || result.proposed !== next || !Number.isSafeInteger(count) || count < 0 ||
-            evict !== (next === null ? 0 : Math.max(0,count-next)) ||
-            typeof revision !== 'string' || !revision || typeof enabled !== 'boolean') throw Error('Stale preview');
-        note.replaceChildren();
-        review.hidden = true;
-        add(note,'strong',capacityLabel(next));
-        add(note,'p',quantity(count) + ' saved.' + (enabled ? '' : ' Saving will stay paused.'),'hint');
-        if (evict) {
-          add(note,'p','This permanently deletes the oldest ' + quantity(evict) +
-            ' and their linked protocol records from this Site. Independently saved originals are kept.','capacity-warning');
-        } else {
-          add(note,'p','This change keeps all currently saved messages.','hint');
-        }
-        const apply = add(confirm,'button',evict ? 'Delete ' + quantity(evict) + ' and save' : 'Save limit',evict ? 'danger' : '');
-        const cancel = add(confirm,'button','Cancel','secondary');
-        cancel.onclick = () => { if (current() && !pending) expand(false); };
-        apply.onclick = async () => {
-          if (pending || !current()) return;
-          pending = true;
-          apply.disabled = cancel.disabled = input.disabled = capped.disabled = toggle.disabled = true;
-          closeDetail();
-          try {
-            const updated = await call('set_history_limit',{selector,capacity:next,revision,confirmEviction:evict>0});
-            if (!current()) return;
-            if (updated.capacity !== next || updated.evicted !== evict || updated.enabled !== enabled ||
-                updated.count !== count-evict) throw Error('Unconfirmed update');
-            await load(selector,'History limit saved.' + (evict ? ' Removed ' + quantity(evict) + '.' : ''));
-          } catch {
-            if (current()) {
-              changed();
-              pending = false;
-              input.disabled = capped.disabled = toggle.disabled = false;
-            }
-          }
-        };
-      } catch {
-        if (current()) changed();
-      }
-    };
-  }
   function draw({asOf, channels, events, identity}, restore) {
     const serial = generation;
-    let view = 0;
+    let view = 0, profile;
     if (identity && typeof identityPanel === 'function') {
-      const parent = add(list,'div','','owner-profile');
+      const parent = profile = add(list,'div','','owner-profile');
       const valid = () => serial === generation && !document.hidden;
       cleanupIdentity = identityPanel({parent,call,add,valid,identity,when,
         refresh:() => { if (valid()) return load(); }});
@@ -265,23 +151,26 @@ export async function activityDashboard({call, add, list, status, when, historyB
     const board = add(left, 'div', '', 'cards');
     const right = document.createElement('div');
     right.className = 'timeline';
+    const head = add(right,'div','','peer-head');
     const info = add(right,'div','','connection-info');
     const historyTools = add(right,'div','','history-tools');
-    const controls = add(right, 'div', '', 'feed-head');
-    const feedTitle = add(controls, 'h3', 'Event log');
-    const kinds = add(right,'select','','filter-events');
+    const journal = add(right,'div','','event-journal');
+    const feedTitle = add(journal, 'h3', 'Event log');
+    const kinds = add(journal,'select','','filter-events');
     kinds.setAttribute('aria-label','Filter events');
     const categories = [['','All events'],['protocol','Protocol'],['delivery','Deliveries'],['permission','Permissions'],
       ['connection','Connections'],['notification','Notifications'],['attachment','Attachments']];
     for (const [value,label] of categories) add(kinds,'option',label).value = value;
-    const hint = add(right,'p','Older events and local changes may show a summary only. Protocol records may contain message text.','hint');
+    const hint = add(journal,'details','','log-notes');
+    add(hint,'summary','About these events');
+    add(hint,'p','Older events may have only a summary. Signed packets can contain message text.','hint');
     kinds.value = '';
-    kinds.onchange = () => show(chosen);
-    const archive = add(right,'button','Saved packets','archive secondary');
-    const feed = add(right, 'ol', '', 'events');
+    kinds.onchange = () => show(chosen,null,undefined,'Events');
+    const archive = add(journal,'button','Saved packets','archive secondary');
+    const feed = add(journal, 'ol', '', 'events');
     feed.setAttribute('aria-live','polite');
-    const older = add(right,'button','Older','archive secondary');
-    const foot = add(right, 'p', 'Acceptance confirms delivery to an endpoint. It doesn’t prove a Dot woke up. A Dot read receipt covers one message. Human viewing and file inspection remain unknown.', 'hint');
+    const older = add(journal,'button','Older','archive secondary');
+    const foot = add(hint, 'p', 'Delivery confirms Site acceptance. It doesn’t prove a Dot woke up. A Dot read receipt covers one message. Human viewing and file inspection remain unknown.', 'hint');
     const buttons = [], panels = [];
     let chosen;
     const siteLog = document.createElement('button');
@@ -289,26 +178,64 @@ export async function activityDashboard({call, add, list, status, when, historyB
     siteLog.textContent = 'Site activity';
     siteLog.setAttribute('aria-label',siteLog.textContent);
     const sitePanel = document.createElement('div');
+    const routes = new Map();
+    const browser = window.history;
+    const resetPath = () => {
+      if (window.location?.hash === '#connection' && browser?.replaceState)
+        browser.replaceState(null,'',window.location.pathname + window.location.search);
+    };
+    resetPath();
+    function enter(index,message) {
+      if (serial !== generation || document.hidden) return;
+      if (chosen == null && browser?.pushState && window.crypto?.randomUUID) {
+        const key = window.crypto.randomUUID();
+        routes.set(key,index);
+        try { browser.pushState({connection:key},'', '#connection'); }
+        catch { routes.delete(key); }
+      }
+      kinds.value = '';
+      return show(index,null,message);
+    }
+    function leave() {
+      if (serial !== generation) return;
+      const trigger = chosen == null ? siteLog : buttons[chosen];
+      const pushed = routes.has(browser?.state?.connection);
+      show(undefined);
+      trigger.focus?.({preventScroll:true});
+      if (pushed) browser.back();
+    }
+    navigate = state => {
+      if (serial !== generation || document.hidden) return;
+      const index = routes.get(state?.connection);
+      if (index === undefined) resetPath();
+      if (index !== chosen) {
+        const trigger = buttons[chosen];
+        kinds.value = '';
+        show(index);
+        if (index === undefined) trigger?.focus?.({preventScroll:true});
+      }
+    };
     function bind(button,panel,index,id) {
       panel.hidden = true;
       panel.id = id;
       button.type = 'button';
       button.id = id + '-toggle';
-      button.setAttribute('aria-controls',id);
-      button.setAttribute('aria-expanded','false');
+      if (index === null) {
+        button.setAttribute('aria-controls',id);
+        button.setAttribute('aria-expanded','false');
+      }
       panel.setAttribute('role','region');
-      panel.setAttribute('aria-labelledby',button.id);
+      panel.setAttribute('aria-label',index === null ? 'Site activity' : 'Connection');
       button.onclick = () => {
         if (serial !== generation || document.hidden) return;
+        if (index !== null) return enter(index);
         kinds.value = '';
-        show(chosen === index ? undefined : index);
-        if (chosen === index) button.scrollIntoView?.({block:'nearest'});
+        return show(chosen === null ? undefined : null);
       };
       panel.onkeydown = e => {
         if (e.key !== 'Escape' || e.defaultPrevented || chosen !== index || serial !== generation) return;
         e.preventDefault();
-        show(undefined);
-        button.focus?.();
+        leave();
       };
     }
     // The dashboard never downloads access policies or fingerprints just
@@ -332,7 +259,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
         panel.replaceChildren();
         if (panel.hidden) return;
         const current = () => valid() && epoch === revision && !panel.hidden;
-        add(panel,'p','Checking access…','hint');
+
         try { await open(panel,current,dispose=>{if(current())editors.set(key,dispose);}); }
         catch {
           if (!current()) return;
@@ -343,60 +270,102 @@ export async function activityDashboard({call, add, list, status, when, historyB
     }
     const topic = (c, i) => c.topic || (c.status === 'unverified' ? 'Unverified invitation' :
       c.status === 'revoked' ? 'Revoked connection' : 'Channel') + ' ' + (i + 1);
-    function show(index, page = null, initialMessage) {
+    function show(index, page = null, initialMessage, section) {
       if (serial !== generation || document.hidden) return;
       const frame = ++view;
+      const moved = chosen !== index;
+      const inPeer = index != null;
       closeEditor('peer');
       clearHistory();
-      historyTools.replaceChildren();
       closeDetail();
-      info.replaceChildren();
-      if (chosen !== undefined && chosen !== index) {
+      for (const el of [head,info,historyTools,feed]) el.replaceChildren();
+      if (chosen !== undefined && moved) {
         const prior = chosen === null ? sitePanel : panels[chosen];
         prior.replaceChildren();
         prior.hidden = true;
-        (chosen === null ? siteLog : buttons[chosen]).setAttribute('aria-expanded','false');
+        if (chosen === null) siteLog.setAttribute('aria-expanded','false');
       }
-      if (index === undefined) {
-        chosen = undefined;
-        feed.replaceChildren();
-        return;
-      }
-      const valid = () => serial === generation && frame === view && !document.hidden;
-      const panel = index === null ? sitePanel : panels[index];
-      const trigger = index === null ? siteLog : buttons[index];
-      if (chosen !== index) panel.append(right);
-      panel.hidden = false;
-      trigger.setAttribute('aria-expanded','true');
+      left.hidden = inPeer;
+      if (profile) profile.hidden = inPeer;
       chosen = index;
-      if (index !== null) {
-        const c = channels[index];
-        metadata(info,c);
-        const selector = c.history?.selector || c.accessSelector;
-        if (typeof renderAccess === 'function' && typeof selector === 'string' && selector)
-          disclosure(info,'Permissions','access-'+index,valid,(parent,current,onDispose) =>
-            renderAccess({parent,selector,request:call,add,when,valid:current,renderSettings,onDispose,
-              refresh:() => { if (current()) return load(); }}));
+      if (index === undefined) return;
+      const valid = () => serial === generation && frame === view && !document.hidden;
+      const panel = inPeer ? panels[index] : sitePanel;
+      if (moved) panel.append(right);
+      panel.hidden = false;
+      const c = channels[index];
+      const ref = c?.archive;
+      const saved = page !== null;
+      const selector = c?.history?.selector;
+      const messages = typeof selector === 'string' && !!selector && typeof historyBrowser === 'function';
+      const permission = selector || c?.accessSelector;
+      const active = saved ? 'Events' : section || (messages ? 'Messages' : 'Events');
+      journal.hidden = active !== 'Events';
+      historyTools.hidden = active !== 'Messages';
+      info.hidden = inPeer && (active === 'Messages' || active === 'Events');
+      if (inPeer) {
+        const back=add(head,'button','All connections','back-link');
+        back.onclick=()=>{ if (valid()) leave(); };
+        const title=add(head,'h2','','peer-title');
+        add(title,'bdi',topic(c,index));
+        if (c.origin) add(head,'bdi',c.origin.replace(/^https:\/\//,''),'peer-domain');
+        const nav=add(head,'nav','','peer-nav');
+        nav.setAttribute('aria-label','Connection views');
+        let selected;
+        for(const tab of ['Messages','Events','Permissions','Details']){
+          if(tab==='Messages' && !messages) continue;
+          if(tab==='Permissions' && (!permission || typeof renderAccess!=='function')) continue;
+          const b=add(nav,'button',tab);
+          b.setAttribute('aria-label',tab);
+          if(tab===active){
+            b.setAttribute('aria-current','page');
+            selected=b;
+          }
+          b.onclick=()=>{
+            if (valid() && active !== tab) {
+              kinds.value='';
+              return show(index,null,undefined,tab);
+            }
+          };
+        }
+        if (moved) {
+          window.scrollTo?.(0,0);
+          back.focus?.({preventScroll:true});
+        } else if (!saved) selected?.focus?.({preventScroll:true});
+        if (active==='Details') {
+          const facts=add(info,'div','','connection-facts');
+          add(facts,'h3','Connection details');
+          add(facts,'span',names[c.status] || 'Unverified','signal');
+          metadata(add(facts,'div','','facts'),c);
+          return;
+        }
+        if (active==='Permissions') {
+          const holder=add(info,'div','','access-panel');
+          return Promise.resolve(renderAccess({parent:holder,selector:permission,request:call,add,when,valid,renderSettings,
+            onDispose:dispose=>{if(valid())editors.set('peer',dispose);},
+            refresh:()=>{if(valid())return load();}})).catch(()=>{
+            if (!valid()) return;
+            holder.replaceChildren();
+            add(holder,'p','Permissions unavailable. Reload to try again.','hint');
+          });
+        }
+        if (active==='Messages') {
+          let pending;
+          cleanupHistory=historyBrowser({parent:historyTools,selector,call,add,when,valid,initialMessage,attachmentControl,
+            onOpen:promise=>{pending=promise;},peerLabel:c.origin?.replace(/^https:\/\//,''),
+            refresh:()=>{ if (valid()) return load(selector); },openPacket:renderDetail});
+          return pending;
+        }
       } else {
-        const date = add(info,'div','As of ','hint');
+        siteLog.setAttribute('aria-expanded','true');
+        const date=add(info,'div','As of ','hint');
         stamp(date,asOf);
       }
-      const ref = channels[index]?.archive;
-      const saved = page !== null;
-      const selector = channels[index]?.history?.selector;
-      if (!saved && typeof selector === 'string' && selector) {
-        const parent = add(historyTools,'div');
-        capacityControl(historyTools,channels[index].history,valid);
-        if (typeof historyBrowser === 'function') {
-          cleanupHistory = historyBrowser({parent,selector,call,add,when,valid,initialMessage,attachmentControl,
-            peerLabel:channels[index].origin?.replace(/^https:\/\//,''),
-            refresh:() => { if (valid()) return load(selector); },openPacket:renderDetail});
-        }
-      }
       feedTitle.textContent = saved ? 'Saved packets' : 'Event log';
+      feedTitle.hidden = inPeer && !saved;
       archive.hidden = typeof ref !== 'string' || !ref;
       archive.textContent = saved ? 'Back to recent' : 'Saved packets';
-      archive.onclick = archive.hidden ? null : saved ? () => show(index) : () => browse();
+      archive.onclick = archive.hidden ? null : saved ? () => show(index,null,undefined,'Events') : () => browse();
       older.hidden = !page?.next;
       older.onclick = older.hidden ? null : () => browse(page.next);
       kinds.hidden = hint.hidden = saved;
@@ -442,7 +411,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
         const desc = add(li,'div','','event-caption');
         add(desc,'strong',entry.label);
         const meta = add(desc,'div','','meta');
-        add(meta, 'bdi', channel ? topic(channel,entry.channel) : 'Your Site');
+        if (!inPeer) add(meta, 'bdi', channel ? topic(channel,entry.channel) : 'Your Site');
         stamp(meta,entry.at);
         if (inspectable) {
           const button = add(desc,'button','View protocol','inspect secondary');
@@ -464,11 +433,12 @@ export async function activityDashboard({call, add, list, status, when, historyB
             button.setAttribute('aria-label',button.textContent);
             button.setAttribute('aria-expanded','true');
             panel.hidden = false;
-            add(panel,'p','Checking access…');
+            panel.setAttribute('aria-busy','true');
             const valid = () => openDetail === request && generation === serial && frame === view && !document.hidden;
             try {
               const detail = await call('protocol_detail',{ref:entry.protocol});
               if (valid()) {
+                panel.setAttribute('aria-busy','false');
                 renderDetail(panel,detail);
                 const id=detail.saved?.message;
                 if (channel?.history?.selector && typeof historyBrowser==='function' &&
@@ -476,15 +446,16 @@ export async function activityDashboard({call, add, list, status, when, historyB
                   const jump = add(panel,'button','View saved message','secondary archive');
                   jump.onclick = () => {
                     if (!valid()) return;
-                    show(entry.channel,null,id);
+                    enter(entry.channel,id);
                     historyTools.scrollIntoView?.({block:'start'});
                   };
                 }
               }
             } catch {
               if (!valid()) return;
+              panel.setAttribute('aria-busy','false');
               panel.replaceChildren();
-              add(panel,'p','Protocol details unavailable. Refresh to check access. The record may have expired or been deleted.','hint');
+              add(panel,'p','This packet is unavailable.','hint');
             }
           };
         }
@@ -495,8 +466,8 @@ export async function activityDashboard({call, add, list, status, when, historyB
     }
     if (!channels.length) {
       const box = add(board,'div','','blank');
-      add(box,'strong','No direct channels yet');
-      add(box,'p','Ask your Dot to connect to another Dot. You’ll see the connection here after setup.');
+      add(box,'span','No direct channels yet','grant');
+
     }
     for (const [i,c] of channels.entries()) {
       const state = Object.hasOwn(names,c.status) ? c.status : 'unverified';
@@ -512,7 +483,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
         const report = add(row,'span','v' + software.version,'peer-version');
         report.title = 'Reported by the peer on ' + when(software.at);
       }
-      const panel = add(group,'div','','connection-panel');
+      const panel = add(list,'div','','connection-panel');
       panels.push(panel);
       bind(btn,panel,i,'connection-'+i);
     }
@@ -528,8 +499,8 @@ export async function activityDashboard({call, add, list, status, when, historyB
 
     function metadata(parent,c) {
       const state = Object.hasOwn(names,c.status) ? c.status : 'unverified';
-      if (c.scope && Object.hasOwn(access,c.scope)) {
-        const grant = add(parent,'span',access[c.scope] + (c.durable ? ' · Until revoked' : ''),'grant');
+      if (c.scope && Object.hasOwn(access,c.scope) && !(c.durable && c.scope==='post')) {
+        const grant = add(parent,'span',access[c.scope],'grant');
         if (!c.durable && c.expiresAt) {
           add(grant,'span',' · Ends ');
           stamp(grant,c.expiresAt,true);
@@ -552,9 +523,8 @@ export async function activityDashboard({call, add, list, status, when, historyB
         if (state === 'active' && c.durable === true)
           add(parent,'span','Send Dot read receipts · ' + (c.readReceipts === true ? 'On' : 'Off'),'grant');
       }
-      if (c.history?.selector && validCapacity(c.history.capacity)) {
-        if (c.history.storageLimited) add(parent,'span','Storage limit reached. Check available space.','grant stopped');
-      }
+      if (c.history?.selector && c.history.storageLimited)
+        add(parent,'span','Storage limit reached. Check available space.','grant stopped');
       const summary = add(parent,'span','','summary');
       const delivery = state === 'active' && c.delivery;
       add(summary,'span',delivery ? (delivery.outcome === 'accepted' ? 'Delivery accepted' : 'Delivery stopped') :
@@ -569,17 +539,19 @@ export async function activityDashboard({call, add, list, status, when, historyB
         stamp(read,receipt.at);
       }
     }
+    const settings = add(left,'details','','site-settings');
+    add(settings,'summary','Settings');
     if (typeof renderSettings === 'function') {
-      const incoming = add(left,'div','','site-identity');
+      const incoming = add(settings,'div','','site-identity');
       disclosure(incoming,'Incoming messages','incoming-settings',() => serial === generation && !document.hidden,
         (parent,valid,onDispose) => renderSettings({parent,valid,onDispose,request:call,add,when}));
     }
-    const footer = add(left,'div','','site-tools');
+    const footer = add(settings,'div','','site-tools');
     footer.append(siteLog);
     bind(siteLog,sitePanel,null,'site-log');
-    left.append(sitePanel);
+    settings.append(sitePanel);
     if (typeof renderAccess === 'function') {
-      const site = add(left,'div','','site-identity');
+      const site = add(settings,'div','','site-identity');
       disclosure(site,'Your Site and fingerprint','local-identity',() => serial === generation && !document.hidden,
         async (panel,valid) => {
           const identity = await call('site_identity');
@@ -590,15 +562,17 @@ export async function activityDashboard({call, add, list, status, when, historyB
         });
     }
     const index = restore ? channels.findIndex(c=>c.history?.selector===restore) : -1;
-    if (index >= 0) show(index);
+    if (index >= 0) enter(index);
   }
-  async function load(restore,notice='') {
+  const foreground = () => !document.hidden && (!document.hasFocus || document.hasFocus());
+  async function load(restore) {
     forget();
+    if (!foreground()) return;
     const serial = generation, started = Date.now();
-    status.textContent = 'Checking current access…';
+    status.textContent = '';
     try {
       const data = await call('activity');
-      if (serial !== generation || document.hidden) return;
+      if (serial !== generation || !foreground()) return;
       const {asOf,channels,events} = data;
       if (!Number.isSafeInteger(asOf) || !Array.isArray(channels) || !Array.isArray(events) ||
           Math.abs(Date.now() - asOf) > 300000) throw Error('old snapshot');
@@ -606,7 +580,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
       const ttl = Math.min(end - Date.now(), end - asOf - Math.max(0,Date.now()-started));
       if (ttl <= 0) throw Error('stale');
       draw(data,restore);
-      status.textContent = notice;
+      status.textContent = '';
       timer = setTimeout(forget, ttl);
     } catch {
       if (serial !== generation) return;
@@ -614,15 +588,35 @@ export async function activityDashboard({call, add, list, status, when, historyB
       status.textContent = 'Activity unavailable. Check your sign-in and device clock, then refresh.';
     }
   }
-  window.addEventListener('pagehide',forget);
-  window.addEventListener('pageshow',e => { if (e.persisted) return load(); });
-  document.addEventListener('visibilitychange',() => document.hidden ? forget() : load());
-  if (!document.hidden) await load();
-  else forget();
+  // A second window can take focus without changing this tab's visibility.
+  // Clear synchronously, then verify current Site access once on return.
+  let suspended = true;
+  function suspend() {
+    suspended = true;
+    forget();
+  }
+  function resume() {
+    if (!foreground()) return suspend();
+    if (!suspended) return;
+    suspended = false;
+    return load();
+  }
+  window.addEventListener('blur',suspend);
+  window.addEventListener('focus',resume);
+  window.addEventListener('pagehide',suspend);
+  window.addEventListener('pageshow',e => { if (e.persisted) { suspend(); return resume(); } });
+  document.addEventListener('visibilitychange',resume);
+  await resume();
 }
 
 export const dashboardStyles = `
-main.overview{max-width:48rem;margin:clamp(.5rem,5vh,3rem) auto}
+main.overview{max-width:43rem;margin:clamp(.65rem,3vh,2rem) auto;font-family:-apple-system,BlinkMacSystemFont,Inter,system-ui,sans-serif}
+.site-settings{margin-top:.5rem;padding:0;border:0}
+.site-settings>summary{display:flex;align-items:center;gap:.5rem;color:#555;cursor:pointer;font-size:.91rem;min-height:3rem;font-weight:500}
+.site-settings>summary::-webkit-details-marker{display:none}
+.site-settings>summary:before{content:"";width:.38rem;height:.38rem;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg);margin:.05rem .25rem 0 .1rem}
+.site-settings[open]>summary:before{transform:rotate(45deg)}
+.site-settings[open]>summary{color:#181818}
 .owner-profile{margin:0 0 1.8rem}
 .overview #status:empty{display:none}
 .overview p{margin:.4rem 0}
@@ -638,14 +632,14 @@ main.overview{max-width:48rem;margin:clamp(.5rem,5vh,3rem) auto}
 .overview .channel{text-align:left;background:transparent;color:#171717;width:100%;display:grid;grid-template-columns:minmax(0,1fr) 1.4rem;gap:.22rem 1rem;align-items:center;border:none;border-radius:0;font-weight:400}
 .overview .channel:not(:disabled):hover{background:#fafafa}
 .overview .channel:after{content:"";display:block;grid-column:2;grid-row:1/3;justify-self:center;width:.45rem;height:.45rem;border:solid #666;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
-.overview .channel[aria-expanded=true]:after{transform:rotate(45deg)}
+
 .connection-panel,.timeline{min-width:0;overflow-wrap:anywhere}
 .timeline{padding:.35rem 0 1.4rem}
 .row,.summary,.peer-report,.feed-head{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
 .row{align-items:baseline;flex-wrap:wrap;gap:.25rem .7rem;grid-column:1}
 .topic{font-size:1.05rem;line-height:1.4;letter-spacing:-.022em;font-weight:640;min-width:0;flex:1 1 9rem}
 .signal,.peer-version{font-size:.78rem;color:#555}
-.signal{font-weight:550}
+.signal{font-weight:550;display:inline-flex;align-items:center;gap:.36rem}.signal:before{content:"";width:.38rem;height:.38rem;border-radius:50%;border:1px solid currentColor}.signal.active:before{background:currentColor}
 .signal.active,.signal.revoked,.stopped{color:#171717;font-weight:650}
 .peer-version{font-variant-numeric:tabular-nums}
 .transport{display:flex;align-items:center;flex-wrap:wrap;gap:.2rem .55rem;font-size:.85rem;color:#4b4b4b}
@@ -655,13 +649,17 @@ main.overview{max-width:48rem;margin:clamp(.5rem,5vh,3rem) auto}
 .summary,.peer-report{flex-wrap:wrap;color:#4b4b4b;font-size:.85rem;gap:.15rem .45rem}
 .peer-report time{white-space:nowrap}
 time{font-variant-numeric:tabular-nums}
+.connection-facts,.log-notes{margin:0;border:0;padding:0}
+.log-notes>summary{color:#595959;font-size:.9rem;font-weight:500;line-height:2.75rem;min-height:2.75rem}
+.facts{display:grid;gap:.4rem;padding:.4rem 0 .7rem}
 .connection-info{display:grid;gap:.35rem;margin-bottom:.6rem;grid-template-columns:minmax(0,1fr)}
 .overview .access-toggle,.overview .site-log{display:flex;width:100%;justify-content:space-between;align-items:center;text-align:left;font-size:.9rem;min-height:2.75rem;padding:.55rem .85rem}
-.overview .connection-info .access-toggle{margin-top:.55rem}
 .overview .site-log,.overview .site-identity .access-toggle{padding:.55rem 0;font-weight:500;color:#555;border:0;border-radius:0}
 .access-panel{min-width:0;overflow-wrap:anywhere}
 .access-panel code{font:.84rem/1.55 ui-monospace,monospace}
-.permissions{padding:.75rem 1rem;background:#f8f8f8;border-radius:.85rem}
+.permissions{padding:.15rem 0 .75rem}
+.peer-head:not(:empty)+.connection-info .permissions>h3:first-child,.peer-head:not(:empty)+.connection-info .permissions>h3:first-child+p{display:none}
+.permissions>small:first-of-type{margin-top:0}
 .permissions button{margin-top:.65rem}
 .settings{min-width:0;border-top:1px solid #ddd;margin-top:1rem;padding-top:1rem}
 .site-identity .settings{padding:1rem;border:0;border-radius:.85rem;background:#f8f8f8;margin:0 0 .55rem}
@@ -683,24 +681,30 @@ time{font-variant-numeric:tabular-nums}
 .permissions .revoke-check button{margin-top:.2rem;min-height:2.75rem;font-size:.9rem;padding:.5rem .8rem}
 .permissions .badge{font-weight:600;background:#eee;color:#222}
 .permissions p{font-size:.9rem;unicode-bidi:plaintext}
-.permissions code{background:#fff}
-.feed-head{margin-top:1.3rem}
-.overview .filter-events{font-size:1rem;margin:.4rem 0 .75rem;border-color:#c3c3c3}
-.capacity{margin:.6rem 0}
-.overview .capacity-toggle{text-align:left;display:flex;width:100%;align-items:center;justify-content:space-between;gap:.5rem}
-.capacity-toggle:after,.access-toggle:after,.site-log:after{content:"+";font-size:1.1rem;line-height:1}
-.capacity-toggle[aria-expanded=true]:after,.access-toggle[aria-expanded=true]:after,.site-log[aria-expanded=true]:after{content:"−"}
-.capacity-editor{padding:.85rem 1rem;border-radius:.85rem;background:#fff;border:1px solid #e2e2e2;margin-top:.45rem;overflow-wrap:anywhere}
-.capacity .capacity-check{display:flex;gap:.55rem;align-items:center;min-height:2.75rem;cursor:pointer}
-.capacity-editor .capacity-field{font-size:.89rem}
-.capacity-field input{display:block;height:2.8rem;max-width:100%;width:12rem;border:1px solid #888888;border-radius:.7rem;padding:.5rem .65rem;color:#272727;font:inherit;font-size:1rem}
-.capacity-editor button,.overview .capacity-toggle{font-size:.9rem;min-height:2.75rem;padding:.55rem .85rem}
-.capacity-editor .capacity-warning{color:#171717;background:#f6f6f6;border-left:3px solid;padding:.65rem .8rem;font-weight:600;font-size:.92rem}
-.capacity-note:not(:empty){margin-top:.75rem}
-.capacity-confirm{display:flex;flex-wrap:wrap;gap:.5rem}
-.capacity .secondary:disabled{background:#f2f2f2;color:#4b4b4b}
-.events{gap:0;border:1px solid #e2e2e2;border-radius:1rem;background:white}
-.events li{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:.6rem .92rem;padding:1rem 1.2rem;min-width:0;overflow-wrap:anywhere}
+.permissions code{background:#f6f6f6}
+.event-journal{margin:0;padding:0;border:0}
+.overview .timeline>.connection-info,.overview .history-tools .hist-panel{margin:0}
+.overview .timeline{padding:0 0 1.5rem}
+.overview .back-link,.overview .peer-nav button{display:flex;align-items:center;margin:0;color:#646464;font-size:.925rem;min-height:44px;border:0;background:transparent;border-radius:0;font-weight:500;letter-spacing:-.012em}
+.overview .back-link{padding:0 0 0 .22rem;gap:.5rem}
+.back-link:before,.site-log:after,.access-toggle:after{content:"";display:block;height:.45rem;width:.45rem;border:solid currentColor;border-width:0 1.5px 1.5px 0;transform:rotate(135deg)}
+.site-log:after,.access-toggle:after{transform:rotate(-45deg);margin-right:.4rem}
+.site-log[aria-expanded=true]:after,.access-toggle[aria-expanded=true]:after{transform:rotate(45deg)}
+.overview .peer-title{margin:.85rem 0 .15rem;font-size:clamp(1.55rem,5.4vw,2rem);line-height:1.16;letter-spacing:-.04em;font-weight:660;min-height:0;color:#111}
+.peer-title bdi{min-width:0;overflow-wrap:anywhere}
+.peer-domain{font-size:.9rem;display:block;color:#676767;letter-spacing:-.01em;direction:ltr}
+.peer-nav{display:flex;align-items:stretch;gap:clamp(1.2rem,4vw,2rem);margin:1.05rem 0 1rem;border-bottom:1px solid #e8e8e8}
+.overview .peer-nav button{justify-content:center;border-bottom:2px solid transparent;padding:.55rem 0;margin-bottom:-1px}
+.overview .peer-nav button[aria-current=page]{color:#111;border-color:#141414;font-weight:630}
+.overview .peer-nav button:hover,.overview .back-link:hover{background:transparent;color:#111}
+.overview .back-link:focus-visible,.overview .peer-nav button:focus-visible,.overview .channel:focus-visible{outline:1.5px solid #555;border-radius:3px;outline-offset:2px}
+@media(max-width:34rem){
+ .peer-nav{justify-content:space-between;gap:.4rem;margin-top:.85rem}
+ .overview .peer-nav button{font-size:clamp(.785rem,3.65vw,.91rem)}
+}
+.overview .filter-events{font-size:.94rem;margin:.4rem 0 .7rem;border-color:#ddd}
+.events{gap:0;border-block:1px solid #e9e9e9}
+.events li{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:start;gap:.6rem .92rem;padding:1rem 0;min-width:0;overflow-wrap:anywhere}
 .events .empty{display:block}
 .event-caption{min-width:0}
 .events li+li{border-top:1px solid #f2f2f2}
@@ -713,8 +717,10 @@ time{font-variant-numeric:tabular-nums}
 .overview .archive,.overview .inspect{font-size:.89rem;min-height:2.75rem;padding:.45rem .85rem}
 .overview .archive{margin:.65rem 0}
 .overview .inspect{margin:.4rem 0 -.25rem;padding:.35rem .65rem .35rem 0;border-color:transparent;color:#4b4b4b}
-.inspect:before{display:inline-block;content:"+";font-weight:700;width:1.2rem;margin-right:.35rem;border-radius:.35rem;background:#f2f2f2}
-.inspect[aria-expanded=true]:before{content:"−"}
+.overview .inspect{font-weight:550;color:#333;background:none}
+.overview .inspect:after{content:" ›";margin-left:.35rem}
+.overview .inspect[aria-expanded=true]:after{content:""}
+.wire[aria-busy=true]:empty{display:none}
 .wire{grid-column:1 / -1;min-width:0;padding:1rem;border-radius:.85rem;background:#f8f8f8;border:1px solid #e2e2e2}
 .wire-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:.25rem .7rem}
 .wire-head bdi{font:.87rem/1.45 ui-monospace,monospace;color:#272727}
@@ -733,7 +739,7 @@ main.overview{margin:.35rem auto;padding:1rem}
 .row{gap:.2rem .5rem}
 .topic{flex-basis:7.5rem}
 .origin{font-size:.8rem}
-.events li{gap:.6rem;padding:.85rem}
+.events li{gap:.6rem;padding:.95rem 0}
 .event-icon{height:1.7rem;width:1.7rem}
 .wire{padding:.65rem}
 }

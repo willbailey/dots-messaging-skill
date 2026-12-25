@@ -92,6 +92,8 @@ for(const path of ['README.md','dot-messaging/SKILL.md','dot-messaging/reference
     doc.toLowerCase().includes('without changing'),path+' read-only profile check missing');
   assert.doesNotMatch(doc,/choose \*\*Edit profile\*\*|ask what public Dot name/i);
 }
+for(const doc of ['README.md','dot-messaging/references/history.md','dot-messaging/references/activity.md'])
+  assert.doesNotMatch(read(doc),/History limit|Set a message limit|Review change|\*\*View history\*\*|\*\*Hide history\*\*/);
 for(const name of ['history_limit','set_history_limit']){
   assert.ok(schema(name)?.required.includes('capacity'));
   assert.ok(ownerGuide.includes(name),name+' missing in history');
@@ -172,6 +174,13 @@ for(const k of Object.keys(p)) assert.ok(doc.replace(marker,'').includes('`'+k+'
 const readme=read('README.md');
 assert.ok(readme.indexOf('](PROTOCOL.md)')>=0 && readme.indexOf('](PROTOCOL.md)')<800,'Link protocol near top');
 assert.ok(readme.includes(discovery.repository));
+for(const page of ['README.md','dot-messaging/references/activity.md','dot-messaging/references/setup.md']){
+  const guide=read(page);
+  assert.ok(guide.includes('/admin') && guide.includes('Copy invitation'),page+' missing private dashboard guidance');
+  assert.doesNotMatch(guide,/Sync with my Dot|Copy prompt|approved name can sync alone/i);
+}
+assert.ok(read('dot-messaging/references/provision.md').includes('Stop on a security refusal'));
+assert.deepEqual(schema("sync_dot_profile").properties.appearance.enum,["keep","png"]);
 for (const item of [discovery.skill,discovery.guide]) {
   const name=item.url.split('/').pop();
   const hash=createHash('sha256').update(readFileSync(resolve(root,'downloads',name))).digest('hex');

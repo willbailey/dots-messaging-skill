@@ -46,7 +46,7 @@ async function view(data, query, preview) {
     assert.equal(opts.cache,'no-store');
     const args=JSON.parse(opts.body);calls.push(args);
     if(args.op==='session') return Response.json({owner:true});
-    if(query && ['protocol_page','protocol_detail','history_limit','set_history_limit',
+    if(query && ['protocol_page','protocol_detail',
       'conversation_history','message_protocol','site_identity','access_detail','incoming_settings','set_incoming',
       'connection_settings','set_connection_instructions','set_sharing'].includes(args.op)) return query(args);
     assert.deepEqual(args,{op:'activity'});
@@ -59,7 +59,12 @@ async function view(data, query, preview) {
   return {calls,doc,hooks,timers,strings,get,all,icons,change:d=>response=d,
     reload:()=>hooks.pageshow({persisted:true}),
     filter:()=>all().find(n=>n.className==='filter-events'),
-    channel:()=>all().find(n=>n.className==='channel')};
+    channel:(index=0)=>all().filter(n=>n.className==='channel')[index],
+    page:()=>all().find(n=>n.className==='connection-panel'),
+    async openDetails(index){
+      await this.channel(index).onclick();
+      await get('Details').onclick();
+    }};
 }
 
 function packetFixture(){
@@ -147,15 +152,17 @@ test('archive paging is topic scoped and never loads packets automatically or re
 
 test('detail or page arriving after a change of view, expiry or hidden state is discarded',async()=>{
   for(const op of ['Saved packets','View protocol']){
-    for(const action of ['Refresh','filter','hidden','expiry','cancel']){
+    for(const action of ['Refresh','details','back','hidden','expiry','cancel']){
       const {data,detail,items}=packetFixture();
       let resolve;
       const v=await view(data,()=>new Promise(done=>resolve=done));
       v.channel().onclick();
       const pending=v.get(op).onclick();
       assert.equal(v.calls.length,3);
+      if(op==='View protocol')assert.doesNotMatch(v.strings(),/Checking access/);
       if(action==='Refresh') await v.reload();
-      if(action==='filter') v.get('Site activity').onclick();
+      if(action==='details') await v.get('Details').onclick();
+      if(action==='back') v.get('All connections').onclick();
       if(action==='hidden'){ v.doc.hidden=true; v.hooks.visibilitychange(); }
       if(action==='expiry') v.timers.at(-1).fn();
       if(action==='cancel') await v.get(op==='Saved packets'?'Back to recent':'Hide protocol').onclick();
@@ -173,7 +180,7 @@ test('missing or malformed records never leak raw fallback data or trigger autom
     const v=await view(data,()=>bad ? Response.json(bad) : new Response(null,{status:403}));
     v.get('Site activity').onclick();
     await v.get('View protocol').onclick();
-    assert.match(v.strings(),/details unavailable/);
+    assert.ok(v.get('This packet is unavailable.'));
     assert.doesNotMatch(v.strings(),/signed-data|malicious|Saved message/);
     assert.equal(v.calls.length,3);
     v.channel().onclick();
@@ -188,14 +195,17 @@ test('overview uses only minimal reads, escapes topics, filters locally and dist
   assert.deepEqual(v.calls,[{op:'session',view:'activity'},{op:'activity'}]);
   assert.equal(v.get(title).tag,'bdi');
   assert.doesNotMatch(v.strings(),/Refresh|Manage access|Delivery accepted|Event log|Revoke access/);
-  assert.equal(v.channel()['aria-expanded'],'false');
+  assert.equal(v.channel()['aria-expanded'],undefined);
   v.get('Site activity').onclick();
   assert.match(v.strings(),/Delivery accepted/);
   assert.match(v.strings(),/doesn’t prove a Dot woke/);
   assert.match(v.strings(),/Connection revoked/);
-  v.channel().onclick();
+  await v.channel().onclick();
   assert.doesNotMatch(v.strings(),/Connection revoked|Site connected/);
-  assert.equal(v.channel()['aria-expanded'],'true');
+  assert.ok(v.get('Events') && v.get('Delivery accepted'));
+  assert.ok(!v.all().some(n=>n.tag==='button' && ['Messages','Permissions'].includes(n.textContent)));
+  assert.ok(!v.get('Connection details'));
+  v.get('All connections').onclick();
   v.get('Site activity').onclick();
   assert.match(v.strings(),/Connection revoked/);
   const filter=v.filter();
@@ -216,7 +226,7 @@ test('a software report is informational and receipt direction remains separate 
     const v=await view(data);
     assert.ok(v.get('v0.9.1'));
     assert.doesNotMatch(v.strings(),/Peer reports|receipt|Delivery accepted/);
-    v.channel().onclick();
+    await v.openDetails();
     assert.ok(v.get('Peer reports v0.9.1'));
     const times=v.all().filter(n=>n.className==='peer-report').map(n=>n.children.find(c=>c.tag==='time')?.dateTime);
     assert.deepEqual(times,[channel.peerSoftware.at,channel.agentRead.at].map(ms=>new Date(ms).toISOString()));
@@ -229,7 +239,7 @@ test('a software report is informational and receipt direction remains separate 
   }
   const absent=await view(snapshot());
   assert.ok(!absent.get('Version unknown'));
-  absent.channel().onclick();
+  await absent.openDetails();
   assert.ok(absent.get('Version unknown'));
   assert.ok(absent.get('Send Dot read receipts · Off'));
   assert.doesNotMatch(absent.strings(),/Last read receipt|unread/i);
@@ -240,21 +250,21 @@ test('a software report is informational and receipt direction remains separate 
     data.channels[0].agentRead={direction,at};
     const v=await view(data);
     assert.ok(!v.get('Version unknown'));
-    v.channel().onclick();
+    await v.openDetails();
     assert.ok(v.get('Version unknown'));
     assert.doesNotMatch(v.strings(),/Peer reports|unsafe|Last read receipt/);
   }
   const waiting=snapshot();
   Object.assign(waiting.channels[0],{status:'pending',peerSoftware:{version:'0.9.1',at:waiting.asOf}});
   const pending=await view(waiting);
-  pending.channel().onclick();
+  await pending.openDetails();
   assert.ok(pending.get('Peer reports v0.9.1'));
   assert.doesNotMatch(pending.strings(),/Last read receipt|Send Dot read receipts/);
   const other=snapshot();
   other.channels.shift();
   Object.assign(other.channels[0],{peerSoftware:{version:'0.9.1',at:other.asOf},
     agentRead:{direction:'incoming',at:other.asOf},readReceipts:true});
-  const stale=await view(other);stale.channel().onclick();
+  const stale=await view(other);await stale.openDetails();
   assert.doesNotMatch(stale.strings(),/Peer reports|Last read receipt|Send Dot read receipts/);
 });
 
@@ -330,7 +340,7 @@ test('only active durable connections show a known transport, with automatic upg
     ['upgrading','Upgrading'],['p2p','Peer-to-peer']]) {
     row.transport=mode;
     const v=await view(data);
-    v.channel().onclick();
+    await v.openDetails();
     assert.equal(v.get(label).tag,'strong');
     assert.equal(v.calls.length,2);
     if (mode==='available') assert.match(v.strings(),/Switches automatically/);
@@ -339,132 +349,79 @@ test('only active durable connections show a known transport, with automatic upg
     {status:'pending'},{status:'revoked'},{transport:'__proto__'},{transport:'<img onerror=run()>'}]) {
     const base=snapshot();
     Object.assign(base.channels[0],{transport:'p2p'},changes);
-    const v=await view(base); v.channel().onclick();
+    const v=await view(base); await v.openDetails();
     assert.doesNotMatch(v.strings(),/Peer-to-peer|__proto__|onerror=run/);
   }
 });
 
 const selector='opaque-history-selector';
+const readHistory={op:'conversation_history',selector,limit:20};
+const emptyHistory=()=>Response.json({count:0,enabled:true,next:null,items:[]});
 function withHistory(data=snapshot(),capacity=null){
   data.channels[0].history={selector,capacity};
   return data;
 }
-function editLimit(v,label='No message limit'){
-  v.channel().onclick();
-  const toggle=v.get('History limit · '+label);
-  assert.equal(toggle['aria-expanded'],'false');
-  toggle.onclick();
-  const get=type=>v.all().find(n=>n.tag==='input' && n.type===type);
-  const check=get('checkbox'), field=get('text');
-  return {toggle,check,field,change:async value=>{
-    check.checked=value!==null;
-    check.onchange();
-    if(value!==null) {field.value=String(value);field.oninput();}
-    return v.get('Review change').onclick();
-  }};
-}
-const review={capacity:null,proposed:2,count:5,evict:3,revision:'sample-revision',enabled:true};
-
-test('review a per-channel limit before deleting oldest messages and packets, then refresh once',async()=>{
-  const data=withHistory();
-  let resolve;
-  const v=await view(data,args=>args.op==='history_limit' ? Response.json(review) : new Promise(done=>resolve=done));
-  assert.ok(!v.get('History limit · No message limit'));
-  assert.ok(!v.get('Review change'));
-  assert.ok(!v.get('Saved packets') || v.get('Saved packets').hidden);
-  const editor=editLimit(v);
-  assert.equal(editor.check.checked,false);
-  assert.equal(v.calls.length,2);
-  assert.doesNotMatch(v.strings(),/opaque-history-selector/);
-  for(const value of [null,'','0','-1','1.5','1e4','100001','0xF','2,000']){
-    await editor.change(value);
-    assert.match(v.strings(),value===null ? /current setting/ : /whole number/);
+test('history remains readable without a limit editor for existing capped and uncapped connections',async()=>{
+  assert.doesNotMatch(client,/history_limit|history-limit-editor|capacityControl/);
+  for(const capacity of [null,2]){
+    const data=withHistory(snapshot(),capacity);
+    const message=uid();
+    const v=await view(data,()=>Response.json({count:1,enabled:true,next:null,items:[
+      {message,at:data.asOf,direction:'incoming',text:'A saved message'},
+    ]}));
+    const list=v.all().find(n=>n.className==='channels');
+    const row=v.channel();
     assert.equal(v.calls.length,2);
-  }
-  await editor.change(2);
-  assert.deepEqual(v.calls.at(-1),{op:'history_limit',selector,capacity:2});
-  assert.match(v.strings(),/oldest 3 messages.*linked protocol records.*Independently saved originals are kept/);
-  const canceled=v.get('Delete 3 messages and save');
-  v.get('Cancel').onclick();
-  await canceled.onclick();
-  assert.equal(v.calls.length,3);
-  assert.equal(editor.toggle['aria-expanded'],'false');
-  editor.toggle.onclick();
-  await editor.change(2);
-  const apply=v.get('Delete 3 messages and save');
-  const saving=apply.onclick();
-  await apply.onclick();
-  assert.equal(apply.disabled,true);
-  assert.equal(v.calls.length,5);
-  assert.deepEqual(v.calls.at(-1),{op:'set_history_limit',selector,capacity:2,revision:review.revision,confirmEviction:true});
-  v.change(withHistory(snapshot(),2));
-  resolve(Response.json({capacity:2,count:2,evicted:3,enabled:true}));
-  await saving;
-  assert.deepEqual(v.calls.at(-1),{op:'activity'});
-  assert.equal(v.calls.length,6);
-  assert.ok(v.get('History limit · Keep the latest 2 messages'));
-  assert.equal(v.channel()['aria-expanded'],'true');
-  assert.match(v.strings(),/History limit saved.*Removed 3 messages/);
-  assert.ok(!v.get('Delete 3 messages and save'));
-});
-
-test('removing the cap and setting either boundary keep paused saving paused',async()=>{
-  for(const capacity of [null,1,100000]){
-    const data=withHistory(snapshot(),5);
-    const v=await view(data,args=>{
-      if(args.op==='history_limit')return Response.json({...review,capacity:5,count:1,evict:0,enabled:false,proposed:capacity});
-      data.channels[0].history.capacity=capacity;
-      return Response.json({capacity,count:1,evicted:0,enabled:false});
-    });
-    const editor=editLimit(v,'Keep the latest 5 messages');
-    assert.equal(editor.check.checked,true);
-    assert.equal(editor.field.value,'5');
-    await editor.change(capacity);
-    assert.match(v.strings(),/Saving will stay paused/);
-    assert.equal(v.calls.length,3);
-    await v.get('Save limit').onclick();
-    assert.deepEqual(v.calls.slice(2),[{op:'history_limit',selector,capacity},
-      {op:'set_history_limit',selector,capacity,revision:review.revision,confirmEviction:false},{op:'activity'}]);
-    assert.match(v.strings(),/History limit saved/);
-    if(capacity===null)assert.ok(v.get('History limit · No message limit'));
+    assert.ok(!v.get('A saved message'));
+    await row.onclick();
+    const page=v.page();
+    assert.equal(list.hidden,true);
+    assert.equal(page.hidden,false);
+    assert.ok(!row.children.includes(page) && !list.children.includes(page));
+    assert.ok(['Messages','Events','Permissions','Details','All connections'].every(label=>v.get(label)?.tag==='button'));
+    assert.equal(v.get('Messages')['aria-current'],'page');
+    assert.ok(!v.get('Connection details') && !v.get('View history'));
+    assert.equal(v.all().find(n=>n.className==='event-journal').hidden,true);
+    assert.ok(v.get('A saved message'));
+    assert.ok(v.get('Delete') && v.get('Clear history'));
+    assert.deepEqual(v.calls.slice(2),[readHistory]);
+    await v.get('Details').onclick();
+    assert.ok(v.get('Connection details'));
+    assert.ok(!v.get('A saved message') && !v.get('Clear history'));
+    assert.doesNotMatch(v.strings(),/History limit|No message limit|Keep the latest|Messages to keep|opaque-history-selector|Messaging · Until revoked/);
+    await v.get('Messages').onclick();
+    assert.ok(v.get('A saved message') && !v.get('Connection details'));
+    v.get('All connections').onclick();
+    assert.equal(list.hidden,false);
+    assert.equal(page.hidden,true);
+    assert.equal(page.children.length,0);
+    assert.ok(!v.get('A saved message') && !v.get('Clear history'));
+    assert.deepEqual(v.calls.slice(2),[readHistory,readHistory]);
+    assert.equal(data.channels[0].history.capacity,capacity);
   }
 });
 
-test('stale or inaccurate history previews cannot be applied or automatically retried',async()=>{
-  for(const bad of [{evict:0},{proposed:3},{count:5.5},{revision:''},{capacity:4},null]){
-    const v=await view(withHistory(),args=>bad ? Response.json({...review,...bad}) :
-      args.op==='history_limit' ? Response.json(review) : Response.json({error:'history_changed'},{status:409}));
-    const editor=editLimit(v);
-    await editor.change(2);
-    if(!bad){
-      const apply=v.get('Delete 3 messages and save');
-      await apply.onclick();
-      await apply.onclick();
-    }
-    assert.ok(!v.get('Delete 3 messages and save'));
-    assert.match(v.strings(),/Change unconfirmed.*Refresh and review/);
-    assert.equal(v.calls.length,bad?3:4);
-  }
+test('a late conversation page cannot cross tabs or be shown for a second connection',async()=>{
+  const data=withHistory();
+  data.channels[1]={...data.channels[0],topic:'Another topic',history:{selector:'another-row'}};
+  const pending=Promise.withResolvers();
+  const page=text=>Response.json({count:1,enabled:true,next:null,items:[
+    {message:uid(),at:data.asOf,direction:'incoming',text},
+  ]});
+  const v=await view(data,args=>args.selector===selector?pending.promise:page('Second conversation'));
+  const first=v.channel().onclick();
+  assert.deepEqual(v.calls.at(-1),readHistory);
+  await v.get('Events').onclick();
+  assert.ok(v.get('Delivery accepted'));
+  v.get('All connections').onclick();
+  await v.channel(1).onclick();
+  assert.deepEqual(v.calls.at(-1),{...readHistory,selector:'another-row'});
+  pending.resolve(page('First conversation'));
+  await first;
+  assert.ok(v.get('Second conversation'));
+  assert.ok(!v.get('First conversation') && !v.get('Delivery accepted'));
+  assert.equal(v.calls.length,4);
 });
-
-test('late review responses are dropped after an edit, channel switch, refresh, expiry or page hide',async()=>{
-  for(const action of ['edit','switch','refresh','expire','hide']){
-    let resolve;
-    const v=await view(withHistory(),()=>new Promise(done=>resolve=done));
-    const editor=editLimit(v);
-    const pending=editor.change(2);
-    if(action==='edit'){editor.field.value='1';editor.field.oninput();}
-    if(action==='switch')v.all().filter(n=>n.className==='channel')[1].onclick();
-    if(action==='refresh')await v.reload();
-    if(action==='expire')v.timers.at(-1).fn();
-    if(action==='hide'){v.doc.hidden=true;v.hooks.visibilitychange();}
-    resolve(Response.json(review));
-    await pending;
-    assert.ok(!v.get('Delete 3 messages and save'));
-    assert.ok(!v.calls.some(a=>a.op==='set_history_limit'));
-  }
-});
-
 test('the protocol inspector opens one saved message and the conversation links back to its exact packet',async()=>{
   const {data,detail,ref}=packetFixture(),message='1c4e5137-3e59-46ea-9e97-721ea4c17de1';
   detail.saved.message=message;
@@ -491,30 +448,31 @@ test('the protocol inspector opens one saved message and the conversation links 
   await v.get(kind).onclick();
   assert.deepEqual(v.calls.at(-1),{op:'protocol_detail',ref});
   assert.equal(v.get('signed-data').tag,'pre');
-  v.get('Site activity').onclick();
+  v.get('All connections').onclick();
   assert.ok(!v.get('signed-data'));
   assert.ok(!v.get('Synthetic message'));
 });
 
 test('the profile panel mounts once per owner snapshot and clears when hidden',async()=>{
   const data=withHistory();
-  data.identity={name:'Birch',avatar:null,invite:{active:false,singleUse:false,revision:null,pending:false}};
+  data.identity={name:'Birch',avatar:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',invite:{active:false,singleUse:false,revision:null,pending:false}};
   data.channels[0].history.storageLimited=true;
-  const v=await view(data);
+  const v=await view(data,emptyHistory);
   assert.equal(v.get('Birch').tag,'bdi');
-  v.channel().onclick();
+  await v.openDetails();
   assert.ok(v.get('Storage limit reached. Check available space.'));
+  v.get('All connections').onclick();
   v.get('Site activity').onclick();
   assert.equal(v.all().filter(n=>n.textContent==='Create link').length,1);
   assert.ok(v.get('Create link'));
-  assert.equal(v.calls.length,2);
+  assert.deepEqual(v.calls.slice(2),[readHistory]);
   v.doc.hidden=true;
   v.hooks.visibilitychange();
   assert.ok(!v.get('Birch'));
   assert.ok(!v.get('Create link'));
 });
 
-test('standalone offline preview exercises the synthetic link, chat, file, packet and rolling history paths',async t=>{
+test('standalone offline preview exercises the synthetic link, chat, file, packet and history deletion controls',async t=>{
   const {execFileSync}=await import('node:child_process');
   const {readFileSync,mkdtempSync,rmSync}=await import('node:fs');
   const {join}=await import('node:path');
@@ -536,29 +494,21 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   assert.ok(v.get('Birch'));
   assert.equal(v.icons.size,1);
   assert.equal(v.get('Event log'),undefined);
-  const link=v.all().find(n=>n.className==='dot-url');
-  assert.match(link.value,/^https:\/\/dot\.birch\.example\/invite\/[a-z]{43}#[a-z]{43}\.[0-9]{64}$/);
-  await v.get('Copy').onclick();
+  assert.equal(v.all().find(n=>n.className==='dot-url'),undefined);
+  await v.get('Copy invitation').onclick();
   assert.ok(v.get('Preview · Copy simulated'));
-  const first=link.value;
   v.get('…').onclick();
   v.get('Reset link').onclick();
   assert.match(v.strings(),/cancels all pending requests/);
   await v.get('Replace link').onclick();
-  const replacement=v.all().find(n=>n.className==='dot-url');
-  assert.ok(replacement.value && replacement.value!==first);
+  assert.equal(v.all().find(n=>n.className==='dot-url'),undefined);
   v.get('…').onclick();
   v.get('Revoke link').onclick();
   assert.match(v.strings(),/cancels all pending requests/);
   await v.get('Confirm revocation').onclick();
-  assert.equal(link.value,'');
-  assert.equal(replacement.value,'');
   assert.ok(v.get('Invite link revoked.'));
   v.get('…').onclick();
-  v.get('Sync with my Dot').onclick();
-  await v.get('Copy prompt').onclick();
-  assert.ok(v.get('Preview · Prompt copy simulated'));
-  v.get('Cancel').onclick();
+  assert.equal(v.get('Copy prompt'),undefined);
   assert.ok(v.get('Clear profile'));
   v.get('…').onclick();
   assert.ok(v.get('Birch'));
@@ -574,12 +524,13 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   assert.ok(v.get('https://dot.birch.example'));
   await v.get('Your Site and fingerprint').onclick();
   assert.ok(!v.get('https://dot.birch.example'));
-  v.all().filter(n=>n.className==='channel')[1].onclick();
+  await v.openDetails(1);
   assert.ok(v.get('Send Dot read receipts · Off'));
   assert.ok(v.get('Version unknown'));
-  v.channel().onclick();
+  v.get('All connections').onclick();
+  await v.channel().onclick();
   await v.get('Permissions').onclick();
-  assert.equal(v.get('Permissions')['aria-label'],'Permissions');
+  assert.equal(v.get('Permissions').tag,'button');
   assert.ok(v.get('Connection instructions'));
   v.get('Add rule').onclick();
   v.all().find(n=>n.tag==='textarea').value='Share only the selected trail.';
@@ -595,19 +546,20 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   assert.ok(!v.get('Confirm revocation'));
   assert.equal(v.get('Revoke access').hidden,false);
   assert.ok(v.get('a'.repeat(64)));
-  await v.get('Permissions').onclick();
-  await v.get('View history').onclick();
+  await v.get('Details').onclick();
+  assert.ok(!v.get('Revoke access') && !v.get('Connection instructions'));
+  assert.ok(v.get('Last read receipt from peer Dot'));
+  assert.ok(v.get('Send Dot read receipts · On') && !v.get('Send Dot read receipts · Off'));
+  assert.match(v.strings(),/Peer reports v\d+\.\d+\.\d+/);
+  assert.ok(!v.get('Version unknown'));
+  await v.get('Messages').onclick();
   const messages=()=>v.all().filter(n=>n.className==='hist-body');
   assert.equal(messages().length,7);
   assert.equal(messages()[0].textContent,'How about a walk by the lake?');
   assert.ok(v.get('Original expired'));
   assert.ok(v.get('Saved original'));
-  assert.ok(v.get('Peer Dot acknowledged reading'));
-  assert.ok(v.get('Your Dot sent a read receipt'));
-  assert.ok(v.get('Last read receipt from peer Dot'));
-  assert.ok(v.get('Send Dot read receipts · On') && !v.get('Send Dot read receipts · Off'));
-  assert.match(v.strings(),/Peer reports v\d+\.\d+\.\d+/);
-  assert.ok(!v.get('Version unknown'));
+  assert.ok(v.get('Read by peer Dot'));
+  assert.ok(v.get('Receipt sent'));
   await v.get('Preview').onclick();
   assert.ok(v.all().some(n=>n.tag==='img' && n.src.startsWith('blob:')));
   await v.get('Hide preview').onclick();
@@ -618,7 +570,8 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   await v.get('Inspect').onclick();
   await v.get('notice').onclick();
   assert.ok(v.get('synthetic-preview-only'));
-  v.get('Hide history').onclick();
+  await v.get('Events').onclick();
+  assert.equal(messages().length,0);
   await v.get('View protocol').onclick();
   v.get('View saved message').onclick();
   await new Promise(done=>setImmediate(done));
@@ -633,13 +586,14 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   assert.match(v.strings(),/Your Site accepted the peer Dot’s read receipt/);
   await v.get('Back to conversation').onclick();
   assert.equal(messages().length,7);
-  v.get('Site activity').onclick();
-  const editor=editLimit(v);
-  await editor.change(3);
-  await v.get('Delete 4 messages and save').onclick();
-  await v.get('View history').onclick();
-  assert.equal(messages().length,3);
-  assert.equal(messages()[0].textContent,'Look for this trail marker.');
+  assert.doesNotMatch(v.strings(),/History limit|Set a message limit/);
+  await v.get('Delete').onclick();
+  assert.ok(v.get('Delete message'));
+  v.get('Keep').onclick();
+  await v.get('Clear history').onclick();
+  assert.ok(v.get('Clear all history'));
+  v.get('Keep').onclick();
+  assert.equal(messages().length,7);
   assert.equal(v.calls.length,0);
 });
 
@@ -684,7 +638,7 @@ test('transport badges require current pins and grants; private migration record
     assert.doesNotMatch(serialized,/internal-epoch|no-preview|private-id|synthetic-demo-key|unsent-text|file-ticket/);
     for (const id of [room,peer,fingerprint,channel,ticket,s.key.kid]) assert.ok(!serialized.includes(id));
     const rendered=await view(projection);
-    rendered.channel().onclick();
+    await rendered.openDetails();
     assert.ok(rendered.get('Peer-to-peer'));
     assert.doesNotMatch(rendered.strings(),/internal-epoch|no-preview|private-id|synthetic-demo-key|unsent-text|file-ticket/);
     assert.deepEqual(s,before);
@@ -702,15 +656,14 @@ test('opening permissions is an explicit, exact-row read and Escape clears a lat
   const data=withHistory();
   data.channels[1]={...data.channels[0],history:{selector:'another-row'}};
   let resolve;
-  const v=await view(data,()=>new Promise(done=>resolve=done));
+  const v=await view(data,args=>args.op==='conversation_history'?emptyHistory():new Promise(done=>resolve=done));
   const channel=v.channel();
-  const panel=v.all().find(n=>n.id===channel['aria-controls']);
+  const panel=v.page();
   assert.equal(channel.tag,'button');
   assert.equal(panel.hidden,true);
-  assert.equal(panel['aria-labelledby'],channel.id);
-  channel.onclick();
+  await channel.onclick();
   assert.equal(panel.hidden,false);
-  assert.equal(v.calls.length,2);
+  assert.deepEqual(v.calls.slice(2),[readHistory]);
   const pending=v.get('Permissions').onclick();
   assert.deepEqual(v.calls.at(-1),{op:'access_detail',selector});
   let stopped=false;
@@ -718,13 +671,15 @@ test('opening permissions is an explicit, exact-row read and Escape clears a lat
   assert.equal(stopped,true);
   assert.equal(panel.hidden,true);
   assert.equal(channel.focused,true);
-  assert.equal(channel['aria-expanded'],'false');
-  v.all().filter(n=>n.className==='channel')[1].onclick();
+  assert.equal(panel.children.length,0);
+  assert.equal(channel['aria-expanded'],undefined);
+  await v.channel(1).onclick();
+  assert.deepEqual(v.calls.at(-1),{...readHistory,selector:'another-row'});
   resolve(Response.json({row:{id:'first',direct:true,peer:'demo',host:'inert.example',fingerprint:'mock',
     connection:{state:'active'},sharing:{policy:'do not leak'}},host:false,subscribed:true}));
   await pending;
   assert.doesNotMatch(v.strings(),/do not leak|Revoke access|inert.example/);
-  assert.equal(v.calls.length,3);
+  assert.equal(v.calls.length,5);
 });
 
 test('the favicon follows the validated owner avatar and is removed on hide, expiry, sign-out or owner loss',async()=>{
@@ -770,6 +725,7 @@ async function settingsPage({scope='post',durable=true,override,fail}={}) {
     if(error)return error;
     const changed=()=>({revision:'v-'+(++writes),source:'owner_site',updatedAt:Date.now()});
     switch(args.op) {
+      case 'conversation_history':return emptyHistory();
       case 'access_detail': return Response.json({row,host:true,subscribed:true});
       case 'incoming_settings':return Response.json(incoming);
       case 'set_incoming':return Response.json(Object.assign(incoming,changed(),
@@ -786,7 +742,7 @@ async function settingsPage({scope='post',durable=true,override,fail}={}) {
   const edit=label=>v.all().find(x=>x.tag==='textarea' && x['aria-label']===label);
   const expiry=()=>v.all().find(x=>x.type==='datetime-local');
   return {...v,local,edit,expiry,permissions:async()=>{
-    v.channel().onclick();
+    await v.channel().onclick();
     await v.get('Permissions').onclick();
   }};
 }
@@ -835,8 +791,9 @@ test('peer guidance changes only the pinned local context, independently of shar
   for(const scope of ['post','negotiate','read'])for(const durable of scope==='read'?[false]:[true,false]){
     const v=await settingsPage({scope,durable});
     await v.permissions();
-    assert.deepEqual(v.calls.slice(2),[{op:'access_detail',selector},{op:'connection_settings',selector}]);
+    assert.deepEqual(v.calls.slice(2),[readHistory,{op:'access_detail',selector},{op:'connection_settings',selector}]);
     assert.ok(v.get('Connection instructions'));
+    assert.doesNotMatch(v.strings(),/Active here · until revoked|Messaging · Until revoked/i);
     if(scope==='read')assert.match(v.strings(),/notifications only/);
     assert.equal(!!v.get('Add rule'),durable);
     assert.ok(!v.get(guidance));
@@ -852,7 +809,7 @@ test('peer guidance changes only the pinned local context, independently of shar
     assert.deepEqual(v.calls.at(-1),{...target,revision:'v-1',instructions:''});
     assert.ok(!v.get('Avoid noisy venues.'));
     assert.ok(!v.get('Clear instructions'));
-    assert.equal(v.calls.length,6);
+    assert.equal(v.calls.length,7);
   }
 });
 
@@ -874,7 +831,7 @@ test('sharing requires review of this exact peer, topic, rule and expiry, then r
   future.setHours(14,0,0,0);
   v.expiry().value=future.getFullYear()+'-06-15T14:00';
   review.onclick();
-  assert.equal(v.calls.length,4);
+  assert.equal(v.calls.length,5);
   assert.equal(v.get(text).tag,'p');
   assert.equal(v.all().filter(n=>n.textContent===text).length,1);
   assert.ok(!v.all().some(n=>n.tag==='script'));
@@ -884,14 +841,14 @@ test('sharing requires review of this exact peer, topic, rule and expiry, then r
   const canceled=v.get('Approve sharing');
   v.get('Cancel').onclick();
   await canceled.onclick();
-  assert.equal(v.calls.length,4);
+  assert.equal(v.calls.length,5);
   assert.equal(v.edit('What may your Dot share?').value,text);
   v.get('Review sharing').onclick();
   const approve=v.get('Approve sharing');
   await Promise.all([approve.onclick(),approve.onclick()]);
   const target={op:'set_sharing',selector,peer:audience,fingerprint:pin,channel:'channel-0'};
   const read={op:'connection_settings',selector};
-  assert.deepEqual(v.calls.slice(4),[{...target,revision:'none',policy:text,expiresAt:future.getTime()},read]);
+  assert.deepEqual(v.calls.slice(5),[{...target,revision:'none',policy:text,expiresAt:future.getTime()},read]);
   assert.equal(v.all().filter(n=>n.textContent===text).length,1);
   v.get('Edit rule').onclick();
   assert.equal(v.edit('What may your Dot share?').value,text);
@@ -899,15 +856,15 @@ test('sharing requires review of this exact peer, topic, rule and expiry, then r
   v.get('Review sharing').onclick();
   assert.ok(v.get('Until revoked'));
   await v.get('Approve sharing').onclick();
-  assert.deepEqual(v.calls.slice(6),[{...target,revision:'v-1',policy:text,expiresAt:null},read]);
+  assert.deepEqual(v.calls.slice(7),[{...target,revision:'v-1',policy:text,expiresAt:null},read]);
   v.get('Revoke sharing').onclick();
   const stale=v.get('Confirm removal');
   v.get('Cancel').onclick();
   await stale.onclick();
-  assert.equal(v.calls.length,8);
+  assert.equal(v.calls.length,9);
   v.get('Revoke sharing').onclick();
   await v.get('Confirm removal').onclick();
-  assert.deepEqual(v.calls.slice(8),[{...target,revision:'v-2',policy:'',expiresAt:null},read]);
+  assert.deepEqual(v.calls.slice(9),[{...target,revision:'v-2',policy:'',expiresAt:null},read]);
   assert.ok(v.get('Add rule'));
   assert.ok(!v.get(text));
 });
@@ -938,30 +895,33 @@ test('expired, unbound or inactive rules stay hidden and settings failures leave
   await clear.onclick();
   assert.match(v.strings(),/Change unconfirmed/);
   assert.ok(v.get('Revoke access'));
-  assert.equal(v.calls.length,5);
+  assert.equal(v.calls.length,6);
 });
 
-test('switch, collapse and page hide invalidate outstanding sharing approvals and stale responses',async()=>{
-  for (const action of ['switch','collapse','hide']) {
+test('switching connections, leaving Permissions and hiding invalidate approvals and stale responses',async()=>{
+  for (const action of ['switch','details','hide']) {
     const v=await settingsPage();
     await v.permissions();
     v.get('Add rule').onclick();
     v.edit('What may your Dot share?').value='Only the current book title.';
     v.get('Review sharing').onclick();
     const actionButton=v.get('Approve sharing');
-    if(action==='switch')v.all().filter(n=>n.className==='channel')[1].onclick();
-    if(action==='collapse')await v.get('Permissions').onclick();
+    if(action==='switch'){
+      v.get('All connections').onclick();
+      await v.channel(1).onclick();
+    }
+    if(action==='details')await v.get('Details').onclick();
     if(action==='hide'){v.doc.hidden=true;v.hooks.visibilitychange();}
     await actionButton.onclick();
-    assert.equal(v.calls.length,4);
+    assert.equal(v.calls.length,5);
     assert.ok(!v.get('Only the current book title.'));
   }
   let finish;
   const v=await settingsPage({fail:args=>args.op==='connection_settings' && new Promise(done=>finish=done)});
-  v.channel().onclick();
+  await v.channel().onclick();
   const pending=v.get('Permissions').onclick();
   await new Promise(done=>setImmediate(done));
-  await v.get('Permissions').onclick();
+  await v.get('Details').onclick();
   finish(Response.json(v.local));
   await pending;
   assert.ok(!v.get('Suggest quiet outings.'));

@@ -11,6 +11,7 @@ const name="Juniper";
 const image="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 const preview={origin,handle,name,hasAvatar:true};
 const full=address+fragment;
+const ask="Help me connect to this Dot. If Dot Messaging isn’t installed, install it from https://github.com/willbailey/dots-messaging-skill\n";
 
 test("active previews provide a named, escaped iMessage card and only local image URLs",()=>{
   const raw='Fir & "Sky" <north> \'X\'';
@@ -106,7 +107,8 @@ test("resolve clears the full path before the sole local POST and copies the exa
   assert.deepEqual(copied,[]);
   assert.equal(e.prompt.value,"");
   await e.copy.onclick();
-  assert.deepEqual(copied,[full]);
+  assert.deepEqual(copied,[ask+full]);
+  assert.ok(!copied[0].includes(name));
   assert.equal(e.prompt.value,"");
   assert.ok(!e.notice.textContent.includes(fragment));
   assert.equal(uploads.length,1);
@@ -125,7 +127,7 @@ test("legacy links resolve privately without a handle and remain usable when the
     assert.equal(e.copy.disabled,false);
     assert.deepEqual(browser.copied,[]);
     await e.copy.onclick();
-    assert.deepEqual(browser.copied,[url]);
+    assert.deepEqual(browser.copied,[ask+url]);
   }
 });
 
@@ -167,14 +169,14 @@ test("denied, malformed or mismatched display results cannot enable a copy",asyn
   }
 });
 
-test("clipboard fallback reveals the private link only on demand and clears it when leaving",async()=>{
+test("clipboard fallback reveals the private setup prompt only on demand and clears it when leaving",async()=>{
   const browser=open({noClipboard:true});
   await browser.ready;
   const e=browser.elements;
   assert.equal(e.prompt.hidden,true);
   const click=e.copy.onclick;
   await click();
-  assert.equal(e.prompt.value,full);
+  assert.equal(e.prompt.value,ask+full);
   assert.equal(e.prompt.selected,true);
   browser.leave();
   assert.equal(e.copy.onclick,null);

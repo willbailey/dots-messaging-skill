@@ -69,6 +69,16 @@ test("anonymous Applebot and iMessage-style previews GET only active presentatio
         assert.ok(html.includes('property="og:title" content="Connect with Birch &amp; &quot;Pine&quot;"'));
         assert.ok(html.includes('property="og:image" content="'+site+path+'/card.png"'));
         assert.ok(html.includes('href="'+site+path+'/avatar.png"'));
+        const repo="https://github.com/willbailey/dots-messaging-skill";
+        const alternate=html.match(/<link rel="alternate" type="application\/json" href="([^"]+)"/)?.[1];
+        assert.equal(alternate,"/.well-known/dot-messaging.json");
+        const record=await (await request(alternate)).json();
+        assert.equal(record.repository,repo);
+        assert.equal(record.consentRequired,true);
+        for(const field of [token,handle,fingerprint,"Birch"])assert.ok(!JSON.stringify(record).includes(field));
+        assert.ok(html.includes('rel="noreferrer noopener" referrerpolicy="no-referrer" href="'+repo+'">Install Dot Messaging on GitHub</a>'));
+        assert.match(html,/<noscript>[^<]+private Dot chat/);
+        assert.equal(html.match(/<button\b/g)?.length,1);
         assert.doesNotMatch(html,/<form|<input|<iframe|<script[^>]+src="https/);
       }
     }

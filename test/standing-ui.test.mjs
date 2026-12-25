@@ -89,9 +89,11 @@ async function render({state}, options={}) {
       assert.ok(trigger);
       const start=nodes.length;
       await trigger.onclick();
-      detail.push(...nodes.slice(start).filter(n=>n.textContent!=='Checking access…'));
+      const panel=nodes.slice(start).find(n=>n.className==='access-panel');
+      assert.ok(panel);
+      detail.push(...nodes.slice(nodes.indexOf(panel)+1));
     }
-    // Scope these assertions to the access controls within each expanded row.
+    // Scope these assertions to the access controls on each connection page.
     nodes.splice(0,nodes.length,...detail);
   }
   const find = tag => nodes.find(n=>n.tag===tag);
@@ -181,8 +183,8 @@ test("expired, unapproved, mismatched, read-only and closed rows expose no send 
 test("owner enrollment and legacy one-time starts remain distinct from ongoing approval",async()=>{
   const f=fixture();
   const enrollment=await render(f,{session:{owner:false, canEnroll:true, origin:home}});
-  await enrollment.button("Bind my signed-in account").onclick();
-  assert.deepEqual(enrollment.calls,[session,{op:"enroll"}]);
+  assert.ok(!enrollment.button("Bind my signed-in account"));
+  assert.deepEqual(enrollment.calls,[session]);
   const ui=await render(f);
   const pairs=[["my Dot","host"],["the peer Dot",f.member.id]];
   for (const [name,actor] of pairs) {
@@ -254,7 +256,7 @@ test("either owner sees durable status without extra permission prompts or expir
       assert.equal(ui.find("button"), undefined);
       continue;
     }
-    assert.match(copy, state === "pending" ? /Your approval is saved/ : /Active here · until revoked/);
+    assert.match(copy, state === "pending" ? /Your approval is saved/ : /Messages only|Messages and negotiation/);
     const button = ui.button("Revoke access");
     await confirmRevocation(ui,button);
     assert.deepEqual(ui.calls.slice(state==='active'?4:3,-1), [{op:"revoke_peer", room:f.row.id, peer:f.peer, fingerprint}]);

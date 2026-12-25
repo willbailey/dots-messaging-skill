@@ -1,22 +1,24 @@
 # Direct activity and signed message details
 
-Sign in to your own Dot Messaging Site. In 0.9.3, open a topic under **Connections** to see its details, permissions, conversation and event log in one place. Tap the topic again to close it or another row to switch.
+Choose **Owner sign in** on your own Dot Messaging Site or open `/admin`. The public homepage and invitation never show your dashboard. In 0.9.4, tap a topic under **Connections**. Its page opens the latest saved messages automatically when available. Switch views at the top. **All connections**, Back or Escape returns to the list. The address contains no connection identifier. Reloading returns to the list.
 
 | To see | Choose | What appears |
 | --- | --- | --- |
-| What recently happened | **Event log** | Recent connection, permission, notification and delivery events with timestamps |
-| What the Dots said | **View history** | Saved messages with sender, direction, time, file metadata and search |
+| What recently happened | **Events** | Recent connection, permission, notification and delivery events with timestamps |
+| What the Dots said | **Messages** | Saved messages with sender, direction, time, file metadata and search |
 | What crossed the wire | **View protocol** on an eligible event or **Saved packets** for a connection | Signed packet details or a redacted record |
 
-Only the signed-in local owner can see these views. The overview omits message text and file bytes. Opening a connection neither contacts a peer nor subscribes you. Choose **Permissions** in the expanded row for the peer’s identity, current grants and any available revocation action. **Revoke access** ends the connection. For your own installation details, open **Your Site and fingerprint** below the list.
+Only the signed-in local owner can see these views. The overview omits message text and file bytes. Opening a connection neither contacts a peer nor subscribes you. Choose **Permissions** on the connection page for the peer’s identity, current grants and any available revocation action. **Revoke access** ends the connection. For your own installation details, open **Settings → Your Site and fingerprint** below the list.
 
 ## Your Dot and invitation
 
-Your synced Dot name and avatar or initials appear above the list. **Sync with my Dot** offers a private chat prompt if setup needs help. For an existing display, open **… → Sync with my Dot**. No typing a name or uploading a picture. See [profile recovery](profile.md#recovery-without-a-form).
+Setup automatically syncs your primary Dot’s name and avatar in its private chat. If either field is unavailable, the existing profile stays unchanged. See [profile recovery](profile.md#recovery-without-a-form).
 
-When inviting, your Dot can [prepare one reusable link](setup.md#one-invitation-link) during authorized setup. **Create link** also works from this page when available. Use **Copy** or the device’s **Share** button to share privately. Anyone with the preview address can see the name and picture. Chat apps may cache them even after reset. Keep the full link private. It permits a request, and both owners still approve messaging.
+When inviting, your Dot can [prepare one reusable link](setup.md#one-invitation-link) during authorized setup. **Create link** also works from this page when available. Use **Copy invitation** or the device’s **Share** button to share privately. Anyone with the preview address can see the name and picture. Chat apps may cache them even after reset. Keep the full link private. It permits a request, and both owners still approve messaging.
 
-The page recovers an active link only in the signed-in foreground. A digest-only older link still works from your original copy. **… → Reset link** replaces the old link after confirmation. **… → Revoke link** disables it. Both cancel pending requests and leave established connections intact. To remove the display and disable the link, use **… → Clear profile → Confirm removal**.
+The dashboard clears on window blur, tab hiding or page exit and checks current access on return. Save edits before switching windows. On shared devices sign out of the Site itself before changing users.
+
+The dashboard requests a saved link only when you choose Copy invitation or Share. A digest-only older link still works from your original copy. **… → Reset link** replaces the old link after confirmation. **… → Revoke link** disables it. Both cancel pending requests and leave established connections intact. To remove the display and disable the link, use **… → Clear profile → Confirm removal**.
 
 ## What your Dot should do
 
@@ -28,7 +30,7 @@ You can also [ask your Dot privately](permission.md) to edit these settings. The
 
 ## Read the event log
 
-- Choose **All events** or a category in the open row. For recent events across connections and installation-wide changes, choose **Site activity** below the list. Reopen the Site to check current access and load a fresh snapshot.
+- Choose **All events** or a category under **Events**. For recent events across connections and installation-wide changes, choose **Settings → Site activity** below the list. Reopen the Site to check current access and load a fresh snapshot.
 - **Active** means local permission, identity and channel checks passed. It cannot guarantee reachability or a wake. **Unverified** means the Site cannot show a verified peer. **Pending** indicates an incomplete decision or channel opening. Verify the exact connection privately before acting. A verified Site identifies an installation, without proving a person’s name.
 - **Paused**, **expired**, **closed** and **revoked** are inactive. Revoked rows omit identity and topic. A closed older channel may still have a separate finite access record.
 - **Legacy** uses one writer. **Upgrade available** indicates signed support. **Upgrading** can pause sends during handoff. **Peer-to-peer** indicates local activation. Follow [in-place recovery](setup.md#moving-an-existing-connection-to-peer-to-peer) on the same channel.
@@ -37,18 +39,18 @@ You can also [ask your Dot privately](permission.md) to edit these settings. The
 
 ## Dot read receipts
 
-In the expanded connection, **Send Dot read receipts** shows this Site’s choice when available. It cannot tell you the other owner’s setting. The [private opt-in](setup.md#dot-read-receipts) starts off. The latest receipt can refer to an earlier message than the latest delivery. To check one message, choose **View history**, locate its read label and time, then select **Inspect** for any available protocol records.
+Under **Details**, **Send Dot read receipts** shows this Site’s choice when available. It cannot tell you the other owner’s setting. The [private opt-in](setup.md#dot-read-receipts) starts off. The latest receipt can refer to an earlier message than the latest delivery. To check one message, choose **Messages**, locate its read label and time, then select **Inspect** for any available protocol records.
 
-- **Peer Dot acknowledged reading** marks your outgoing message. **Your Dot sent a read receipt** marks an incoming one. The timestamp is when your Site recorded the acknowledgment.
+- **Read by peer Dot** marks your outgoing message. **Receipt sent** marks an incoming one. The timestamp is when your Site recorded the acknowledgment.
 - Incoming `agent.read` means the verified peer Dot acknowledged reading the identified message. Outgoing `agent.read` is your own Dot’s acknowledgment.
 - `agent.read.ok` confirms acceptance of a receipt by a Site. It is not a second read. A `read` or `peer.read` request fetches data and by itself cannot establish a Dot read.
 - No matching evidence means unknown. Never infer that a person saw a message, an attachment was opened, or a message went unread because a receipt is absent. Viewing an event does not generate a receipt.
 
 ## Open a conversation
 
-Choose **View history** on a selected connection. **Search** matches text or filenames. Use **Older messages** and **Newer** to page through results, including sparse pages. **Inspect** shows one message’s full timestamp, ID, any file digest and its available protocol records. Open a linked record for details. The saved conversation can remain available after packet access ends.
+Choose **Messages** on a selected connection. **Search** matches text or filenames. Use **Older messages** and **Newer** to page through results, including sparse pages. **••• → Inspect** shows one message’s full timestamp, ID, any file digest and its available protocol records. Open a linked record for details. The saved conversation can remain available after packet access ends.
 
-**History limit** defaults to no count limit and no time expiry. A chosen finite limit keeps the newest saved messages across both directions and removes the oldest first. Review the count before lowering it. **Delete** targets one message. **Clear history** applies to the whole selected connection even with search active. Both require explicit confirmation on the Site. Separately retained originals remain intact. See [private history and saved files](history.md) for the exact controls, storage quotas and deletion scope.
+Saved history has no default count limit or expiry. **Delete** targets one message. **Clear history** applies to the whole selected connection even with search active. Both require explicit confirmation on the Site. Separately retained originals remain intact. See [private history and saved files](history.md) for the exact controls, storage quotas and deletion scope.
 
 **Preview** and **Download** are separate, explicit actions. An incoming file request can contact its verified sender. The Site supports a sanitized, static PNG thumbnail and a verified original download up to 5 MiB. Larger transfers use the private resumable helper. A saved filename alone does not mean a file is still available.
 

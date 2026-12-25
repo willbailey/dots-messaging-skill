@@ -69,13 +69,13 @@ async function rehearse(dest) {
         body:JSON.stringify({method,id:1,jsonrpc:"2.0",params:{}})
       })).json();
       const version=JSON.parse(read(dest,"package.json")).version;
-      const ownerSettings=["0.9.2","0.9.3"].includes(version);
+      const ownerSettings=["0.9.2","0.9.3","0.9.4"].includes(version);
       assert.equal((await rpc("initialize")).result.serverInfo.version,version);
       const catalog=(await rpc("tools/list")).result.tools;
       for (const operation of ["connect_peer","sync_peer","claim_notice","claim_offer","receive_image","set_image_receipt","set_sharing","revoke_peer","channel_message"])
         assert.ok(catalog.some(t=>t.name===operation));
       if(ownerSettings)assert.ok(catalog.some(t=>t.name==="conversation_history"));
-      if(version==="0.9.3"){
+      if(["0.9.3","0.9.4"].includes(version)){
         // This harness builds a Site without a primary Dot. A working owner
         // catalog cannot attest that a personal skill or event task was installed.
         const {nextSetup}=await load(skill,"scripts/onboarding.mjs");
@@ -83,13 +83,14 @@ async function rehearse(dest) {
         const direct=nextSetup({context,intent:"install",skill:"missing",direct:"available",installApproved:true});
         assert.equal(direct.step,"install_direct");
         const fallback={context,intent:"setup",skill:"missing",direct:"unavailable",installApproved:true};
-        assert.equal(nextSetup({...fallback,work:"delegate"}).step,"install_via_work");
+        assert.equal(nextSetup({...fallback,intent:"install",work:"delegate"}).step,"install_via_work");
         const codex=nextSetup({...fallback,work:"unavailable",site:"missing",plugin:"missing",
-          sites:"unavailable",codex:"delegate",siteApproved:true});
+          sites:"unavailable",codex:"delegate",siteApproved:true,
+          ...("profileVerified" in direct ? {profile:"ready",profileApproved:true} : {})});
         assert.equal(codex.step,"provision_site_via_codex");
         assert.equal(codex.skillVerified,false);
         const siteOnly=nextSetup({context,intent:"site-only",skill:"missing",site:"current",
-          plugin:"verified",events:"registered"});
+          plugin:"verified",events:"registered",...("profileVerified" in direct ? {profile:"verified"} : {})});
         assert.equal(siteOnly.step,"await_genuine_wake");
         assert.equal(siteOnly.skillVerified,false);
         assert.equal(siteOnly.siteVerified,true);
@@ -151,9 +152,10 @@ async function rehearse(dest) {
         assert.equal((await syncPrimaryProfile(plan,tools)).state,"profile_unavailable");
         assert.equal((await tools.profile_status({})).mode,"unset");
         tools.get_dot_profile=async()=>({name:"Juniper",avatar_url:"https://invalid.example/secret"});
-        assert.equal((await syncPrimaryProfile(plan,tools)).state,"avatar_unavailable");
+        const oldProfile=["0.9.2","0.9.3"].includes(version);
+        assert.equal((await syncPrimaryProfile(plan,tools)).state,oldProfile?"avatar_unavailable":"avatar_required");
         const view=await (await api("activity")).json();
-        assert.equal(view.identity.name,"Juniper");
+        assert.equal(view.identity.name,oldProfile?"Juniper":null);
         assert.equal(view.identity.avatar,null);
         assert.equal(view.identity.invite.active,false);
         assert.ok(!JSON.stringify(view).includes("invalid.example"));
@@ -172,7 +174,10 @@ async function rehearse(dest) {
         ].join("\n")]);
         const packet={structuredContent:{name:"Birch",avatar_type:"custom",profile_id:"synthetic-private-tag",
           avatar_url:"https://invalid.example/secret"},content:[{type:"image",mimeType:"image/png",data:image.toString("base64")}]};
-        const lookup=async options=>{assert.deepEqual(options,{include_image:true});return packet;};
+        const lookup=async options=>{
+          assert.deepEqual(options,{include_image:true});
+          return oldProfile ? packet : {content:[{type:"text",text:JSON.stringify(packet.structuredContent)},...packet.content]};
+        };
         assert.deepEqual(await checkDisplay(installer,preflight,lookup),{state:"name_and_avatar_ready"});
         assert.deepEqual(await applyDisplay(installer,{...plan,operation:"refresh"},lookup,tools),{state:"approval_needed"});
         assert.deepEqual(await applyDisplay(installer,plan,tools.get_dot_profile,tools),{state:"avatar_required"});

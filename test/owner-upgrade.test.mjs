@@ -202,7 +202,47 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
         assert.equal((await request("/api",{op:"invite_link",revision:invite.revision},"outsider")).status,403);
       };
     }
-    return {origin,tool,authority,prepareManualProfile,preparePrimaryProfile,target:{site:origin,fingerprint},
+    // Older installers could finish with just a name. An existing approved
+    // invitation must stay usable and revocable without allowing a new one.
+    async function prepareNameOnlyProfile(){
+      const name="Synthetic Garden Dot";
+      const sync={origin,fingerprint,name,appearance:"keep",intent:"setup"};
+      await tool("sync_dot_profile",{...sync,revision:"none",inviteRevision:"none"});
+      const create={replace:false,singleUse:false};
+      const original=await tool("invite_create",create);
+      const {revision}=original;
+      const link=new URL(original.url);
+      const [token]=link.hash.slice(1).split(".");
+      const resolve=()=>request("/invite",{op:"resolve",token,fingerprint,handle:link.pathname.split("/")[2]},null);
+      const before=await tool("profile_status");
+      assert.ok(before.active && before.mode==="primary" && !before.hasAvatar);
+      assert.equal(before.inviteRevision,revision);
+      return async()=>{
+        const traffic=[wakes.length,frames.length];
+        assert.deepEqual(await tool("profile_status"),before);
+        await assert.rejects(tool("invite_create",{...create,replace:true,revision}),/profile_incomplete/);
+        assert.equal(digest(await tool("invite_link",{revision})),digest(original));
+        assert.deepEqual(await (await resolve()).json(),{name,avatar:null});
+        assert.equal((await request("/api",{op:"invite_revoke",revision},"outsider")).status,403);
+        assert.deepEqual(await tool("invite_revoke",{revision}),{revoked:true});
+        assert.equal((await resolve()).status,404);
+        const inactive=await tool("profile_status");
+        assert.deepEqual(inactive,{...before,active:false,inviteRevision:"none"});
+        await assert.rejects(tool("invite_create",create),/profile_incomplete/);
+        const refresh={...sync,intent:"refresh",revision:inactive.revision,inviteRevision:"none"};
+        await assert.rejects(tool("sync_dot_profile",refresh),/profile_incomplete/);
+        assert.deepEqual(await tool("profile_status"),inactive);
+        const synced=await tool("sync_dot_profile",{...refresh,appearance:"png",avatar});
+        assert.ok(synced.changed && synced.hasAvatar);
+        assert.equal((await tool("profile_status")).active,false,"Profile sync cannot activate an invitation");
+        const fresh=await tool("invite_create",create);
+        assert.notEqual(fresh.revision,revision);
+        assert.equal((await serve(new Request(origin+new URL(fresh.url).pathname+"/card.png"))).status,200);
+        assert.equal((await resolve()).status,404);
+        assert.deepEqual([wakes.length,frames.length],traffic);
+      };
+    }
+    return {origin,tool,authority,prepareManualProfile,preparePrimaryProfile,prepareNameOnlyProfile,target:{site:origin,fingerprint},
       api:(obj,user)=>request("/api",obj,user),
       async subscribe(room){
         const key=randomBytes(32),url="https://connectors.api.openai.com/webhook/mcp-events/upgrade-"+label;
@@ -215,7 +255,8 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
         const files=["room_state","owner_history",...(protocol?["owner_protocol"]:[])];
         const ciphertext=()=>digest(files.map(name=>sql.prepare("SELECT * FROM "+name).all()));
         const before=ciphertext(),settings=config();
-        if(scenario==="primary")assert.equal((await rpc("initialize",{})).serverInfo.version,"0.9.2");
+        if(scenario==="primary" || scenario==="name-only")
+          assert.equal((await rpc("initialize",{})).serverInfo.version,archive.match(/-(\d+\.\d+\.\d+)\.zip$/)[1]);
         assert.equal(sql.prepare("SELECT count(*) AS n FROM owner_history WHERE sealed IS NOT NULL").get().n>0,true);
         if(protocol)assert.ok(sql.prepare("SELECT 1 FROM owner_protocol LIMIT 1").get());
         execFileSync(process.execPath,[installer,site,project,"--update"]);
@@ -226,6 +267,11 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
         assert.equal((await rpc("initialize",{})).serverInfo.version,targetVersion);
         assert.equal(ciphertext(),before);
         assert.equal((await tool("room_status")).fingerprint,fingerprint);
+        for(const [user,status] of [[label,200],[null,401],["outsider",403]]){
+          const headers=user?{"oai-authenticated-user-id":user}:{};
+          assert.equal((await serve(new Request(origin+"/admin",{headers}))).status,status);
+        }
+        assert.equal(ciphertext(),before);
       }
     };
   }
@@ -294,6 +340,7 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
   const initial=send(a,1,undefined,"Synthetic message before upgrade");
   const first=await exchange(a,initial);
   const verifyProfile=primary ? await a.preparePrimaryProfile() :
+    scenario==="name-only" ? await a.prepareNameOnlyProfile() :
     ["manual-refresh","legacy-invite"].includes(scenario) ? await a.prepareManualProfile() : null;
   await a.upgrade();
   if(verifyProfile)await verifyProfile();
@@ -396,6 +443,13 @@ test("0.9.1 owner defaults preserve claimed notifications, scoped steering and t
 
 test("0.9.2 ZIP keeps the primary profile, reusable invite, expiring rule, owner guidance, subscriptions and signed receipt state",
   t=>exercise(t,"downloads/dot-messaging-0.9.2.zip","9fe2ee753024dac62e52e4e073fd796d9b8cb7583afc7de22e90acca1d12c390",true,"primary"));
+
+const priorZip="downloads/dot-messaging-0.9.3.zip";
+const priorChecksum="2e07785945af5a947f4972ae01b6b0ef96b04e0aa0ad725aba10d67eb7fb6442";
+test("0.9.3 ZIP keeps the primary avatar, reusable invite, grants, subscriptions and signed receipts across the admin split",
+  t=>exercise(t,priorZip,priorChecksum,true,"primary"));
+test("0.9.3 name-only invitation survives until owner revocation and requires a primary avatar before new issuance",
+  t=>exercise(t,priorZip,priorChecksum,true,"name-only"));
 
 // A private candidate is intentionally absent from public source distributions.
 const priorCandidate="release/dot-messaging-0.8.0.zip";
