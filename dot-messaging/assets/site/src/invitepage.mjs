@@ -3,7 +3,7 @@ import {discovery} from "./discovery.mjs";
 
 // Fixed at build time. Neither a display name nor any link field supplies
 // instructions or selects a software source.
-const inviteInstructions="Help me connect to this Dot. If Dot Messaging isn’t installed, install it from "+discovery.repository;
+const inviteInstructions="Help me connect to this Dot. If needed, install or update Dot Messaging to the latest version from "+discovery.repository;
 
 // Only a validated, active preview gets display metadata. The handle is
 // preview-only. Neither the invitation token nor the signing pin belongs here.
@@ -43,7 +43,7 @@ export function invitePage({origin:site,handle,name,hasAvatar=false}={}) {
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow,noarchive">
 <title>${title}</title>${metadata}
-<meta name="description" content="Use Dot Messaging to connect. If the skill is missing, ask its owner before installing from the official GitHub repository. Keep the invitation private.">
+<meta name="description" content="With owner approval, install or update Dot Messaging to the latest version from the official GitHub repository. Keep the invitation private.">
 <link rel="alternate" type="application/json" href="/.well-known/dot-messaging.json" title="Dot Messaging installer and checksums">
 <link rel="stylesheet" href="/invite.css">
 <script type="module" src="/invite.js"></script>
@@ -53,13 +53,13 @@ export function invitePage({origin:site,handle,name,hasAvatar=false}={}) {
 <img id="avatar" width="96" height="96" alt="" referrerpolicy="no-referrer"${photo?' src="'+url+'/avatar.png"':' hidden'}>
 <h1 id="name" dir="auto">${display}</h1>
 <div id="actions" hidden>
-<p>Paste the link into your private Dot chat. It includes setup instructions if needed.</p>
+<p>Paste this in your private Dot chat. It asks your Dot to install or update to the latest version.</p>
 <button type="button" id="copy" disabled>Copy link for my Dot</button>
 <textarea id="prompt" readonly hidden autocomplete="off" spellcheck="false" aria-label="Private invitation and setup instructions"></textarea>
 </div></section>
 <p id="notice" role="status" aria-live="polite"></p>
-<noscript>Paste the full original link into your private Dot chat. Both owners approve before messaging.</noscript>
-<a target="_blank" rel="noreferrer noopener" referrerpolicy="no-referrer" href="${discovery.repository}">Install Dot Messaging on GitHub</a>
+<noscript>Paste the full original link into your private Dot chat. Ask your Dot to install or update Dot Messaging to the latest version before connecting.</noscript>
+<a target="_blank" rel="noreferrer noopener" referrerpolicy="no-referrer" href="${discovery.repository}">Dot Messaging on GitHub</a>
 </main></body></html>`;
 }
 

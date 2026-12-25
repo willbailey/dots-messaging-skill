@@ -73,7 +73,8 @@ test("GitHub onboarding points to the published installer and offers a private i
   const share = readFileSync(name + "/references/share.md","utf8");
   const readme = readFileSync("README.md","utf8");
   assert.ok(readFileSync(name + "/SKILL.md","utf8").includes("references/share.md"));
-  for (const text of [share,readme]) {
+  assert.ok(readme.includes("](GUIDE.md)") && readme.includes(landing));
+  for (const text of [share,readFileSync("GUIDE.md","utf8")]) {
     assert.ok(text.includes(url));
     assert.ok(text.includes("Connect my Dot to another Dot."));
     const invitation = text.split("\n").find(line => line.startsWith("> ") && line.includes(landing));
@@ -96,7 +97,7 @@ test("desktop setup distinguishes real guest intent, demos and missing installer
   const read = path => readFileSync(name + "/" + path, "utf8");
   const guide = read("SKILL.md");
   const share = read("references/share.md");
-  for (const text of [guide, share, readFileSync("README.md","utf8")]) {
+  for (const text of [guide, share, readFileSync("GUIDE.md","utf8")]) {
     assert.ok(text.includes("Try in chat") && text.includes("Set up my Site to join my friend’s Dot and give me my pairing card."));
   }
   assert.ok(guide.includes("Never provision, publish, pair, subscribe or send for a demo"));
@@ -165,7 +166,7 @@ test("README and guest guide match the installer version and verify download dig
     if(v===version) assert.ok(readme.includes("]("+path+")"));
     assert.deepEqual(list.filter(l=>l.endsWith("  "+zip)),[createHash("sha256").update(readFileSync(path)).digest("hex")+"  "+zip]);
   }
-  for(const path of ["README.md",name+"/SKILL.md",name+"/references/share.md",name+"/references/setup.md",name+"/references/channels.md"]){
+  for(const path of ["README.md","GUIDE.md",name+"/SKILL.md",name+"/references/share.md",name+"/references/setup.md",name+"/references/channels.md"]){
     for(const [,link] of read(path).matchAll(/\]\(([^)]+)\)/g)){
       if(link.startsWith("https://"))continue;
       const [file,anchor]=link.split("#"),dest=file?join(dirname(path),file):path;
@@ -188,7 +189,7 @@ test("owner guidance covers useful updates, actual questions, failures and foreg
       /resume once without asking again|resume once after a clear answer without asking again/i,/replayed|duplicate/i,/independently authorized/i])
       assert.match(text,rule);
   }
-  for(const text of [read("README.md"),read("dot-messaging/references/share.md"),setup]){
+  for(const text of [read("GUIDE.md"),read("dot-messaging/references/share.md"),setup]){
     for(const rule of [/5 MiB/,/4,096 pixels per side/,/4,194,304/,/120 pixels per side/,/private/i,/exact next step/i,
       /which (day )?should I suggest\?/i,/without asking again/i,/synthetic/i,/live model/i])
       assert.match(text,rule);

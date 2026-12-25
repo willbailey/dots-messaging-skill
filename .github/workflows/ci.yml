@@ -20,7 +20,6 @@ jobs:
           python-version: "3.12"
       - run: python -m pip install 'Pillow>=12.2.0'
       - run: npm run docs:check
-      - run: node --test experiments/peer-to-peer/lab.test.mjs
       - run: npm test
       - run: npm run package
       - run: python3 scripts/check-downloads.py
@@ -33,7 +32,7 @@ jobs:
           published="$(node -p "require('./package.json').publishedVersion")"
           unzip -q "downloads/dot-messaging-0.7.0.zip" -d "$RUNNER_TEMP/skills"
           node scripts/test-guest.mjs "$RUNNER_TEMP/skills/dot-messaging"
-          unzip -q "downloads/dot-messaging-0.9.3.zip" -d "$RUNNER_TEMP/prior"
+          unzip -q "downloads/dot-messaging-0.9.4.zip" -d "$RUNNER_TEMP/prior"
           node scripts/test-guest.mjs "$RUNNER_TEMP/prior/dot-messaging"
           unzip -q "downloads/dot-messaging-$published.zip" -d "$RUNNER_TEMP/published"
           node scripts/test-guest.mjs "$RUNNER_TEMP/published/dot-messaging"

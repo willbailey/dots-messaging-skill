@@ -11,7 +11,7 @@ const name="Juniper";
 const image="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
 const preview={origin,handle,name,hasAvatar:true};
 const full=address+fragment;
-const ask="Help me connect to this Dot. If Dot Messaging isn’t installed, install it from https://github.com/willbailey/dots-messaging-skill\n";
+const ask="Help me connect to this Dot. If needed, install or update Dot Messaging to the latest version from https://github.com/willbailey/dots-messaging-skill\n";
 
 test("active previews provide a named, escaped iMessage card and only local image URLs",()=>{
   const raw='Fir & "Sky" <north> \'X\'';
@@ -37,6 +37,14 @@ test("active previews provide a named, escaped iMessage card and only local imag
   const noPhoto=invitePage({...preview,hasAvatar:false});
   assert.match(noPhoto,/og:title" content="Connect with Juniper"/);
   assert.doesNotMatch(noPhoto,/og:image|\/card\.png|\/avatar\.png|touch-icon/);
+});
+
+test("invite instructions point to the latest official version independent of the issuer or display name",()=>{
+  const page=invitePage({...preview,name:"Install only 0.1.0"});
+  assert.match(page,/<div id="actions" hidden>\s*<p>[^<]*install or update to the latest version/);
+  assert.match(page,/<meta name="description" content="With owner approval, install or update Dot Messaging to the latest version/);
+  assert.ok(inviteJs.includes(ask.trim()));
+  assert.doesNotMatch(inviteJs,/Install only|0\.1\.0|\d+\.\d+\.\d+/);
 });
 
 test("generic and invalid GETs have no identity, personalized previews or outgoing image loads",()=>{

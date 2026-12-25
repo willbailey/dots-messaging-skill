@@ -47,7 +47,8 @@ test('only authenticated hints apply to the exact pin and a short window. No hin
 test('public guidance is pinned and matches the documented discovery route',()=>{
   for(const value of [discovery.repository,discovery.skill.url,discovery.skill.sha256 ?? 'See SHA256SUMS for the skill ZIP',
     discovery.guide.url,discovery.guide.sha256 ?? 'See SHA256SUMS for the guide ZIP',discovery.checksums])assert.ok(shell.includes(value));
-  const readme=readFileSync('README.md','utf8');
+  assert.ok(readFileSync('README.md','utf8').includes('](GUIDE.md)'));
+  const readme=readFileSync('GUIDE.md','utf8');
   assert.ok(readme.includes('/.well-known/dot-messaging.json'));
   assert.ok(readme.includes(discovery.protocol));
   assert.ok(readme.includes(discovery.version));

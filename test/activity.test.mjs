@@ -442,7 +442,7 @@ test("landing clears the fragment, never forwards it, and offers a private copy 
   assert.ok(!copied);
   await elements.copy.onclick();
   assert.deepEqual(copied.split("\n"),[
-    "Help me connect to this Dot. If Dot Messaging isn’t installed, install it from https://github.com/willbailey/dots-messaging-skill",url
+    "Help me connect to this Dot. If needed, install or update Dot Messaging to the latest version from https://github.com/willbailey/dots-messaging-skill",url
   ]);
   assert.equal(elements.prompt.value,"");
   assert.equal(calls,1);
@@ -459,7 +459,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
       delivery:{mode:"webhook",url:"https://connectors.api.openai.com/webhook/mcp-events/synthetic",secret:"whsec_"+randomBytes(32).toString("base64")}});
     assert.ok(reg.result?.id);
     const view=(await side.view()).channels[0];
-    assert.equal(view.peerSoftware.version,"0.9.4");assert.ok(!view.agentRead);
+    assert.equal(view.peerSoftware.version,"0.9.5");assert.ok(!view.agentRead);
   }
   const consent={peer,room:link,site:host.site,fingerprint:host.fingerprint,title:topic,allow:true};
   const {id}=await host.tool("channel_message",{room,channel,clientId:uuid(),text:"Synthetic greeting",turn:1});
@@ -481,7 +481,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
   const sent=frames.filter(x=>JSON.parse(x.body).kind==="agent.read");
   assert.equal(sent.length,1);
   const receipt=JSON.parse(sent[0].body);
-  assert.equal(receipt.software,"0.9.4");
+  assert.equal(receipt.software,"0.9.5");
   assert.deepEqual(receipt.data,{room,peer,channel,message:id});
   assert.ok(!sent[0].body.includes("greeting"));
   assert.equal((await host.call(sent[0],null,"/room/v1",null)).status,409);
@@ -498,7 +498,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
     for(const ref of records){
       const detail=await (await side.call({op:"protocol_detail",ref:ref.ref})).json();
       assert.equal(detail.format,"exact");
-      assert.equal(JSON.parse(detail.packet.body).software,"0.9.4");
+      assert.equal(JSON.parse(detail.packet.body).software,"0.9.5");
       assert.deepEqual(JSON.parse(detail.packet.body).data,receipt.data);
     }
     const current=await side.tool("channel_status",{room:local,channel});

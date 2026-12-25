@@ -129,7 +129,7 @@ export async function https(url, body, headers = {}) {
 }
 // Wire v1 remains stable across releases. A version is an authenticated
 // self-report from the peer, never evidence of permissions or installed code.
-export const softwareVersion = "0.9.4";
+export const softwareVersion = "0.9.5";
 export function validSoftwareVersion(value) {
   return typeof value === "string" && value.length <= 20 &&
     /^(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}$/.test(value);

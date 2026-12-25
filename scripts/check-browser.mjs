@@ -66,7 +66,15 @@ try{
   }
   await page.goto(origin);
   await page.getByText('Owner sign in',{exact:true}).waitFor();
+  const mark=page.locator('main > svg.chat-mark');
+  await mark.waitFor();
+  assert.equal(await mark.getAttribute('aria-hidden'),'true');
+  assert.equal(await mark.locator('circle,image,use,script').count(),0);
+  assert.equal(await mark.locator('path').count(),1);
   await shot('welcome');
+  await page.setViewportSize({width:1240,height:860});
+  await shot('welcome-desktop');
+  await page.setViewportSize({width:390,height:844});
   const publicHome=await page.content();
   for(const [viewer,expected] of [[false,401],['other',403],[true,200]]){
     signedIn=viewer;
@@ -110,6 +118,7 @@ try{
   assert.ok((await page.title()).includes('Birch'));
   const img=await page.locator('meta[property="og:image"]').getAttribute('content');
   assert.ok(img.startsWith(origin+'/invite/') && !img.includes('#'));
+  assert.match(await page.locator('#actions p').innerText(),/install or update to the latest version/);
   await shot('invitation');
   await page.setViewportSize({width:1240,height:860});
   await shot('invitation-desktop');
@@ -117,7 +126,7 @@ try{
   assert.equal(await page.locator('link[rel=alternate]').getAttribute('href'),'/.well-known/dot-messaging.json');
   await button('Copy link for my Dot').click();
   assert.deepEqual(await page.evaluate(()=>window.testCopies),[
-    'Help me connect to this Dot. If Dot Messaging isn’t installed, install it from '+repo+'\n'+url
+    'Help me connect to this Dot. If needed, install or update Dot Messaging to the latest version from '+repo+'\n'+url
   ]);
   assert.equal(await page.locator('#prompt').inputValue(),'');
   assert.ok(!(await page.content()).includes(new URL(url).hash));
@@ -133,7 +142,7 @@ try{
       await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
     });
     await bare.goto(url);
-    const install=bare.getByRole('link',{name:'Install Dot Messaging on GitHub'});
+    const install=bare.getByRole('link',{name:'Dot Messaging on GitHub'});
     assert.ok(await install.isVisible());
     assert.equal(await install.getAttribute('href'),repo);
     assert.equal(await install.getAttribute('referrerpolicy'),'no-referrer');

@@ -13,7 +13,7 @@ assert.match(version, /^\d+\.\d+\.\d+$/);
 const out = name + "-" + version + ".zip";
 const tracked = new Set(git("ls-files").split("\n"));
 for (const p of tracked) {
-  if (p === "downloads/" + out || p === "downloads/" + name + "-guide-" + version + ".zip" || ["0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.3.0", "0.4.0", "0.4.1", "0.4.2", "0.5.0", "0.5.1", "0.5.2", "0.6.0", "0.7.0","0.9.0","0.9.1","0.9.2","0.9.3"].some(v => p === "downloads/" + name + "-" + v + ".zip") || ["0.2.5", "0.2.6", "0.3.0", "0.4.0", "0.4.1", "0.4.2", "0.5.0", "0.5.1", "0.5.2", "0.6.0", "0.7.0","0.9.0","0.9.1","0.9.2","0.9.3"].some(v => p === "downloads/" + name + "-guide-" + v + ".zip")) continue;
+  if (p === "downloads/" + out || p === "downloads/" + name + "-guide-" + version + ".zip" || ["0.2.1", "0.2.2", "0.2.3", "0.2.4", "0.2.5", "0.2.6", "0.3.0", "0.4.0", "0.4.1", "0.4.2", "0.5.0", "0.5.1", "0.5.2", "0.6.0", "0.7.0","0.9.0","0.9.1","0.9.2","0.9.3","0.9.4"].some(v => p === "downloads/" + name + "-" + v + ".zip") || ["0.2.5", "0.2.6", "0.3.0", "0.4.0", "0.4.1", "0.4.2", "0.5.0", "0.5.1", "0.5.2", "0.6.0", "0.7.0","0.9.0","0.9.1","0.9.2","0.9.3","0.9.4"].some(v => p === "downloads/" + name + "-guide-" + v + ".zip")) continue;
   assert.ok(!/(^|\/)(?:\.env.*|\.openai|dist|\.wrangler|node_modules|.*\.(?:db|key|pem|bundle|zip))(?:\/|$)/.test(p), p);
 }
 const files = new Map(layout(name));
@@ -25,7 +25,7 @@ for (const path of files.values()) assert.ok(tracked.has(path), path);
 mkdirSync("release", { recursive: true });
 git("archive","--format=zip","--output=release/"+out,"HEAD",name);
 const source = name + "-source-" + version + ".zip";
-git("archive","--format=zip","--prefix="+name+"/","--output=release/"+source,"HEAD","--","package.json","README.md","RELEASE.md","PROTOCOL.md","CHANGELOG.md","scripts","test","experiments/peer-to-peer",name,
+git("archive","--format=zip","--prefix="+name+"/","--output=release/"+source,"HEAD","--","package.json","README.md","GUIDE.md","RELEASE.md","PROTOCOL.md","CHANGELOG.md","scripts","test",name,
   "downloads"); // Include the README's local installers, their manifest and upgrade fixtures.
 const guide = name + "-guide-" + version + ".zip";
 execFileSync("python3", ["scripts/package-guide.py"]);

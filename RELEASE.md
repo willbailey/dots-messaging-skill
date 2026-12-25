@@ -9,7 +9,7 @@
 - [ ] Reconcile the current public commit, previous installers and the production version. Resolve any mismatch before starting a new release. Work privately until the live checks pass. A branch, tag or draft on a public repository can disclose a build.
 - [ ] Review the changes, migration and compatibility. Match the software version across the Site, MCP initialization, signed software claim, installer, guide, discovery metadata, README, change log and protocol references. Keep the wire version separate.
 - [ ] From a clean source commit, run `npm run package`. Stage the skill ZIP and guide ZIP with their SHA-256 entries in `downloads/`. Keep prior downloads intact. Freeze the release tree and record the source commit, tree ID, file names and both SHA-256 values privately. Exclude deployment credentials, profile material, account identifiers, invitation URLs and private data.
-- [ ] Rehearse the [CI workflow](.github/workflows/ci.yml) locally on the frozen tree, including documentation, both Node versions, regression and peer tests, ZIP contents, checksum verification, fresh setup and upgrades from the deployed release. Test the actual frozen downloads. Use isolated synthetic installations for signed exchanges, invitation previews, revocation and failure recovery. Run the [browser rehearsal](README.md#local-development).
+- [ ] Rehearse the [CI workflow](.github/workflows/ci.yml) locally on the frozen tree, including documentation, both Node versions, regression and peer tests, ZIP contents, checksum verification, fresh setup and upgrades from the deployed release. Test the actual frozen downloads. Use isolated synthetic installations for signed exchanges, invitation previews, revocation and failure recovery. Run the [browser rehearsal](#local-development).
 - [ ] Keep the frozen ZIPs. A rebuild may differ in archive metadata. Compare the rebuilt payload to the frozen files and publish only the original verified bytes.
 
 ## 2. Upgrade the existing production installation
@@ -35,3 +35,21 @@
 ## If a check fails
 
 Hold publication and notices. For an uncertain operation, inspect the actual deployment, installed skill and repository before retrying. If a live change is unsafe, restrict exposure using supported controls and alert the owner. Restore a previous build only when it safely preserves the current schema, retained files, approvals and revocations. Otherwise use a compatible forward fix. Never restore stale permissions from a backup, rotate credentials, reset invitations or recreate subscriptions as a release shortcut. If publication already occurred, pause notices, disclose the mismatch and publish a corrected version through the full checklist. Never replace a published ZIP in place.
+
+## Local development
+
+For the optional browser rehearsal install Playwright and its Chromium runtime in a development environment. Run `node scripts/check-browser.mjs` or set `CHROMIUM` to your local executable. The check intercepts requests locally and writes synthetic screenshots to a temporary directory.
+
+Run `npm run docs:check` to check links, version alignment, installer hashes, signing behavior and the event schema. Use `npm run docs:sync` to regenerate the protocol table after a reviewed change. CI runs the checks with the tests. The standard test run includes the [peer model](test/fixtures/peer-model/README.md) and production migration tests.
+
+Use Node 22.13 or newer, Git and Python 3. No package installation is required. Run these commands from a clean checkout.
+
+```sh
+npm test
+npm run package
+python3 scripts/check-downloads.py
+python3 scripts/package-guide.py --check
+(cd release && sha256sum --check SHA256SUMS)
+```
+
+The comparison checks each payload against a fresh build. Git archive metadata can differ. For a local Codex installation, run `node scripts/install.mjs`. The installer refuses to overwrite an existing skill. Site enrollment is a separate authenticated step. Use only synthetic data for offline tests.

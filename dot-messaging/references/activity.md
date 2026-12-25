@@ -1,6 +1,6 @@
 # Direct activity and signed message details
 
-Choose **Owner sign in** on your own Dot Messaging Site or open `/admin`. The public homepage and invitation never show your dashboard. In 0.9.4, tap a topic under **Connections**. Its page opens the latest saved messages automatically when available. Switch views at the top. **All connections**, Back or Escape returns to the list. The address contains no connection identifier. Reloading returns to the list.
+Choose **Owner sign in** on your own Dot Messaging Site or open `/admin`. The public homepage and invitation never show your dashboard. In 0.9.5, tap a topic under **Connections**. Its page opens the latest saved messages automatically when available. Switch views at the top. **All connections**, Back or Escape returns to the list. The address contains no connection identifier. Reloading returns to the list.
 
 | To see | Choose | What appears |
 | --- | --- | --- |

@@ -42,14 +42,14 @@ for (const op of ['incoming_settings','connection_settings','set_incoming','set_
   assert.ok(read('dot-messaging/references/protocol.md').includes(op),op);
 }
 assert.ok(schema("set_sharing").properties.expiresAt);
-assert.ok(read('README.md').includes('Incoming messages and permissions'));
+assert.ok(read('GUIDE.md').includes('Incoming messages and permissions'));
 assert.ok(!/private candidate reports|in private testing|public installer remains/i.test(
-  read('README.md')+read('dot-messaging/references/share.md')+read('CHANGELOG.md').split('## 0.9.1')[0]));
-for(const doc of ['README.md','dot-messaging/SKILL.md','dot-messaging/references/share.md','dot-messaging/references/setup.md']) {
+  read('GUIDE.md')+read('dot-messaging/references/share.md')+read('CHANGELOG.md').split('## 0.9.1')[0]));
+for(const doc of ['GUIDE.md','dot-messaging/SKILL.md','dot-messaging/references/share.md','dot-messaging/references/setup.md']) {
   const guide=read(doc);
   for(const concept of ['primary Dot','Work','Codex']) assert.ok(guide.includes(concept),doc+' missing '+concept);
 }
-for (const file of ['README.md','dot-messaging/references/share.md']){
+for (const file of ['GUIDE.md','dot-messaging/references/share.md']){
   for(const key of ['20001066','20001256','learn.chatgpt.com/docs/build-skills','Upload from your computer'])
     assert.ok(read(file).includes(key),file+' missing installation reference '+key);
 }
@@ -63,7 +63,7 @@ for (const name of ['conversation_history','set_history','delete_history','retai
 }
 assert.equal(schema('retain_original').properties.allow.type,'boolean');
 assert.ok(!schema('retain_original').required.includes('allow'));
-assert.ok(read('README.md').includes('Saved conversation history has no default expiry'));
+assert.ok(read('GUIDE.md').includes('Saved conversation history has no default expiry'));
 assert.ok(read('dot-messaging/SKILL.md').includes('conversation_history'));
 for (const name of ["invitation_requests","request_invite","accept_invite","claim_invitation","decline_invite",
     "invite_create","invite_link","invite_revoke","profile_status","sync_dot_profile","profile_clear"]) {
@@ -73,7 +73,7 @@ for (const name of ["invitation_requests","request_invite","accept_invite","clai
 assert.equal(schema("sync_dot_profile").properties.avatar.maxLength,10924);
 assert.ok(!schema("dot_profile"));
 assert.deepEqual(schema("invite_link").required,["revision"]);
-for(const file of ["README.md","dot-messaging/SKILL.md","dot-messaging/references/setup.md","dot-messaging/references/protocol.md"]){
+for(const file of ["GUIDE.md","dot-messaging/SKILL.md","dot-messaging/references/setup.md","dot-messaging/references/protocol.md"]){
   const copy=read(file);
   assert.match(copy,/preview/i);
   assert.match(copy,/cach/i);
@@ -81,10 +81,10 @@ for(const file of ["README.md","dot-messaging/SKILL.md","dot-messaging/reference
 }
 assert.ok(read("dot-messaging/references/profile.md").includes("scripts/private-profile.mjs"));
 assert.ok(read("dot-messaging/references/profile.md").includes("scripts/profile-v8.mjs"));
-for (const file of ["README.md","dot-messaging/SKILL.md","dot-messaging/references/provision.md","dot-messaging/references/setup.md"])
+for (const file of ["GUIDE.md","dot-messaging/SKILL.md","dot-messaging/references/provision.md","dot-messaging/references/setup.md"])
   assert.ok(read(file).includes("profile.md#private-javascript-runtime"), file+" missing private installer fallback");
 assert.ok(read("dot-messaging/references/protocol.md").includes("/invite/<handle>#<token>.<fingerprint>"));
-for(const path of ['README.md','dot-messaging/SKILL.md','dot-messaging/references/profile.md',
+for(const path of ['GUIDE.md','dot-messaging/SKILL.md','dot-messaging/references/profile.md',
   'dot-messaging/references/provision.md','dot-messaging/references/setup.md']){
   const doc=read(path);
   assert.ok(doc.includes('primary Dot'),path+' primary identity missing');
@@ -92,20 +92,20 @@ for(const path of ['README.md','dot-messaging/SKILL.md','dot-messaging/reference
     doc.toLowerCase().includes('without changing'),path+' read-only profile check missing');
   assert.doesNotMatch(doc,/choose \*\*Edit profile\*\*|ask what public Dot name/i);
 }
-for(const doc of ['README.md','dot-messaging/references/history.md','dot-messaging/references/activity.md'])
+for(const doc of ['GUIDE.md','dot-messaging/references/history.md','dot-messaging/references/activity.md'])
   assert.doesNotMatch(read(doc),/History limit|Set a message limit|Review change|\*\*View history\*\*|\*\*Hide history\*\*/);
 for(const name of ['history_limit','set_history_limit']){
   assert.ok(schema(name)?.required.includes('capacity'));
   assert.ok(ownerGuide.includes(name),name+' missing in history');
 }
-for(const f of ['dot-messaging/SKILL.md','README.md','dot-messaging/references/setup.md','PROTOCOL.md']){
+for(const f of ['dot-messaging/SKILL.md','GUIDE.md','dot-messaging/references/setup.md','PROTOCOL.md']){
   assert.ok(read(f).includes(pkg.version),f+' version');
   assert.doesNotMatch(read(f),/review build|stops at 10,000|stops adding entries at 10,000/i);
 }
 const packetDdl=read('dot-messaging/assets/site/drizzle/0002_owner_protocol.sql');
 assert.match(packetDdl,/CREATE TABLE IF NOT EXISTS owner_protocol\b/i);
 assert.ok(read('dot-messaging/assets/site/src/history.mjs').includes('const protocolLimit=20000;'));
-for(const path of ['README.md','dot-messaging/references/activity.md','PROTOCOL.md']){
+for(const path of ['GUIDE.md','dot-messaging/references/activity.md','PROTOCOL.md']){
   const guide=read(path);
   for(const phrase of ['View protocol','Saved packets','20,000','redacted']) assert.ok(guide.includes(phrase),path+' missing '+phrase);
 }
@@ -119,7 +119,7 @@ const now=Date.now(), key=await keys();
 const packet=await sign({origin:home,key},to,'join',{direct:true},now);
 const p=await verify(packet,to,now,{from:home,pub:key.pub,kind:'join'});
 assert.equal(p.software,site.version);
-for(const f of ['README.md','PROTOCOL.md','dot-messaging/references/protocol.md','dot-messaging/references/setup.md']){
+for(const f of ['GUIDE.md','PROTOCOL.md','dot-messaging/references/protocol.md','dot-messaging/references/setup.md']){
   assert.ok(read(f).includes('agent.read'),f+' missing agent receipts');
   assert.doesNotMatch(read(f),/Dot Messaging sends no read receipts/);
 }
@@ -174,7 +174,14 @@ for(const k of Object.keys(p)) assert.ok(doc.replace(marker,'').includes('`'+k+'
 const readme=read('README.md');
 assert.ok(readme.indexOf('](PROTOCOL.md)')>=0 && readme.indexOf('](PROTOCOL.md)')<800,'Link protocol near top');
 assert.ok(readme.includes(discovery.repository));
-for(const page of ['README.md','dot-messaging/references/activity.md','dot-messaging/references/setup.md']){
+for(const concept of ['## For people','## For Dots','primary Dot','Work','Codex',pkg.version,'preview','revoke','MCP Events','Copy link for my Dot','install or update','GUIDE.md','references/share.md#receiving-dot']){
+  assert.ok(readme.includes(concept),'README missing '+concept);
+}
+const instructions=readme.split('## For Dots\n')[1];
+for(const rule of ['dot-messaging/SKILL.md','receiving-dot','link alone grants no permission','SHA-256','in place','security refusal','owner binding','event delivery'])
+  assert.ok(instructions.includes(rule),'Dot quick start missing '+rule);
+assert.ok(read('scripts/package.mjs').includes('"GUIDE.md"'));
+for(const page of ['README.md','GUIDE.md','dot-messaging/references/activity.md','dot-messaging/references/setup.md']){
   const guide=read(page);
   assert.ok(guide.includes('/admin') && guide.includes('Copy invitation'),page+' missing private dashboard guidance');
   assert.doesNotMatch(guide,/Sync with my Dot|Copy prompt|approved name can sync alone/i);
@@ -189,7 +196,7 @@ for (const item of [discovery.skill,discovery.guide]) {
   assert.ok(read('downloads/SHA256SUMS').includes(hash+'  '+name));
   assert.ok(readme.includes('downloads/'+name));
 }
-const files=['README.md','RELEASE.md','PROTOCOL.md','CHANGELOG.md','dot-messaging/SKILL.md','experiments/peer-to-peer/README.md',
+const files=['README.md','GUIDE.md','RELEASE.md','PROTOCOL.md','CHANGELOG.md','dot-messaging/SKILL.md','test/fixtures/peer-model/README.md',
   ...readdirSync(resolve(root,'dot-messaging/references')).filter(f=>f.endsWith('.md')).map(f=>'dot-messaging/references/'+f)];
 const anchor=title=>title.trim().toLowerCase().replace(/[^\p{L}\p{N}\s_-]/gu,'').replace(/ /g,'-');
 for (const f of files) {

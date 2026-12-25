@@ -76,8 +76,8 @@ test("anonymous Applebot and iMessage-style previews GET only active presentatio
         assert.equal(record.repository,repo);
         assert.equal(record.consentRequired,true);
         for(const field of [token,handle,fingerprint,"Birch"])assert.ok(!JSON.stringify(record).includes(field));
-        assert.ok(html.includes('rel="noreferrer noopener" referrerpolicy="no-referrer" href="'+repo+'">Install Dot Messaging on GitHub</a>'));
-        assert.match(html,/<noscript>[^<]+private Dot chat/);
+        assert.ok(html.includes('rel="noreferrer noopener" referrerpolicy="no-referrer" href="'+repo+'">Dot Messaging on GitHub</a>'));
+        assert.match(html,/<noscript>[^<]+private Dot chat[^<]+install or update Dot Messaging to the latest version/);
         assert.equal(html.match(/<button\b/g)?.length,1);
         assert.doesNotMatch(html,/<form|<input|<iframe|<script[^>]+src="https/);
       }

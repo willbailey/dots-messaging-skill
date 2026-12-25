@@ -451,6 +451,9 @@ test("0.9.3 ZIP keeps the primary avatar, reusable invite, grants, subscriptions
 test("0.9.3 name-only invitation survives until owner revocation and requires a primary avatar before new issuance",
   t=>exercise(t,priorZip,priorChecksum,true,"name-only"));
 
+test("0.9.4 ZIP preserves the owner display, current invitation and connections across the public logo update",
+  t=>exercise(t,"downloads/dot-messaging-0.9.4.zip","8af00dcc3a0dce4056ab5b5905e868405dd4575064130b20b6514c2dd8b2241e",true,"primary"));
+
 // A private candidate is intentionally absent from public source distributions.
 const priorCandidate="release/dot-messaging-0.8.0.zip";
 if(existsSync(priorCandidate))test("prior 0.8.0 candidate also preserves encrypted packets and their saved-message links",

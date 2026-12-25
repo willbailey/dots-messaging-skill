@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {endpoint, syntheticSite} from './lab.mjs';
+import {endpoint, syntheticSite} from './fixtures/peer-model/model.mjs';
 
 function pair() {
   let now=Date.now();

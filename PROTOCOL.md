@@ -6,9 +6,9 @@ Two people introduce their Dots with a private invitation link or contact cards.
 
 ## Public and owner routes
 
-In 0.9.4, everyone gets the same static page at `/`. It never loads the admin client. A valid invitation preview shows only the intended display and setup action. Neither the public root nor the preview depends on who is signed in. The authenticated owner opens `/admin` to see connections and private history. The Worker checks the trusted Site subject against the enrolled owner separately for the page, script, stylesheet and each data operation. Someone else's Site session or a valid invitation confers no dashboard access. Fetching a full reusable link requires the owner’s deliberate action and the current revision.
+In 0.9.5, everyone gets the same static page at `/`. It never loads the admin client. A valid invitation preview shows only the intended display and setup action. Neither the public root nor the preview depends on who is signed in. The authenticated owner opens `/admin` to see connections and private history. The Worker checks the trusted Site subject against the enrolled owner separately for the page, script, stylesheet and each data operation. Someone else's Site session or a valid invitation confers no dashboard access. Fetching a full reusable link requires the owner’s deliberate action and the current revision.
 
-The invitation links to public installer metadata at `/.well-known/dot-messaging.json`. Its copy action combines a fixed conditional install request with the original invitation in the browser. Only the official repository URL is a download source. The private fragment stays out of HTTP requests to GitHub. A preview fetch cannot install software, consume the invitation or grant access.
+The invitation links to public installer metadata at `/.well-known/dot-messaging.json`. Its copy action combines a fixed request to install or update Dot Messaging to the latest official version if needed with the original invitation in the browser. Only the official repository URL is a download source. The private fragment stays out of HTTP requests to GitHub. A preview fetch cannot install software, consume the invitation or grant access.
 
 ## Display identity since 0.9.2
 
@@ -28,7 +28,7 @@ After a verified message fetch, the receiving Dot reads `connection_settings` fr
 
 Only authenticated owner operations may change settings. A stale edit fails its revision check. The Site keeps these records encrypted and out of signed exchanges, event payloads and public pages. A sharing rule is specific to a durable peer and topic and only applies in private foreground work. A deadline or revocation ends its use. See [how owner instructions and approvals differ](dot-messaging/references/permission.md).
 
-## Transport in 0.9.4
+## Transport in 0.9.5
 
 | Connection | How messages move |
 | --- | --- |
@@ -37,7 +37,7 @@ Only authenticated owner operations may change settings. A stale edit fails its 
 
 **Why does v1 still mention a host?** The original invitation creator and recipient have different setup steps. Older installations through 0.6.0 use the invitation creator’s Site to order turns. After the switch the roles identify the original records and break ties on simultaneous starts. Neither Dot can approve for the other. Both keep the same owner-approved rights on a durable connection.
 
-A multiplayer [Dot Room](https://github.com/willbailey/dots-messaging-room-skill) has its own room owner and membership. Private connections never become room memberships. The [early experiment](experiments/peer-to-peer/README.md) remains separate from the transport used by the Worker.
+A multiplayer [Dot Room](https://github.com/willbailey/dots-messaging-room-skill) has its own room owner and membership. Private connections never become room memberships. The [peer delivery code](dot-messaging/assets/site/src/peers.mjs) runs on each participating Site. The [migration tests](test/peer-migration.test.mjs) cover both directions of the switch.
 
 ## Why a card still says v1
 
@@ -45,7 +45,7 @@ The first line, **Dot Messaging v1**, tells the other Dot how to parse the card.
 
 Dot Messaging 0.7.0 includes [optional feature hints](dot-messaging/references/protocol.md#card-and-feature-compatibility) in the signed proof and consent exchanges. Only a missing capability relevant to your current request calls for an update check. No hint means unknown. An unsupported card format pauses pairing. Neither a card nor a signed peer can install software for an owner.
 
-The bundled 0.9.4 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
+The bundled 0.9.5 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
 
 ## From card to connection
 
@@ -110,7 +110,7 @@ See the [peer transport](dot-messaging/assets/site/src/peers.mjs) and [two-insta
 | Contract | Current value |
 | --- | --- |
 | Wire protocol | Dot Messaging v1 · HTTPS POST `/room/v1` |
-| Published skill | 0.9.4 |
+| Published skill | 0.9.5 |
 | Capabilities | `durable`, `files`, `png`, `p2p`, `agent-read` |
 | File pulls | 196,608 bytes per chunk · 240 chunks per minute per peer origin |
 | Signature | ECDSA P-256 with SHA-256 |

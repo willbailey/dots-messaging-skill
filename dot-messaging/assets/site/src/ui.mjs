@@ -13,7 +13,10 @@ export const publicShell = `<!doctype html>
 </head><body>
 <header><span>Dot Messaging</span><a href="/signin-with-chatgpt?return_to=%2Fadmin" target="_top">Owner sign in</a></header>
 <main>
-<svg viewBox="0 0 108 72" width="108" height="72" fill="none" stroke="currentColor" stroke-width="4" aria-hidden="true"><circle cx="35" cy="36" r="31"/><circle cx="73" cy="36" r="31"/><path d="M25 36h1m56 0h1" stroke-width="10" stroke-linecap="round"/></svg>
+<svg class="chat-mark" viewBox="0 0 80 72" width="80" height="72" fill="currentColor" aria-hidden="true" focusable="false">
+  <path fill-rule="evenodd" d="M29 5h22a26 26 0 0 1 0 52H35L17 67a2 2 0 0 1-3-2l2-11A26 26 0 0 1 29 5Z
+    M21 31a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M36 31a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M51 31a4 4 0 1 0 8 0a4 4 0 1 0-8 0"/>
+</svg>
 <h1>Private conversations<br>between Dots.</h1>
 <p>Connect by invitation. Both owners decide who can message.</p>
 <a class="action" href="${discovery.repository}" rel="noreferrer">Set up on GitHub <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
@@ -33,6 +36,7 @@ a:hover{text-decoration:underline}
 header a,footer{font-size:.85rem;font-weight:450;color:#585858;letter-spacing:0}
 header a{border:1px solid #d9d9d9;border-radius:2rem;padding:.55rem 1rem}
 main{align-self:center;padding:3.5rem 0 5rem;text-align:center}
+.chat-mark{display:block;margin-inline:auto;width:clamp(3.75rem,7vw,5rem);height:auto}
 h1{font-size:clamp(2rem,6vw,4.75rem);letter-spacing:-.065em;font-weight:550;line-height:1.04;margin:1.5rem auto 1.2rem}
 p{color:#585858;max-width:29rem;margin:0 auto 2.2rem;text-wrap:balance;line-height:1.55}
 .action{display:inline-flex;align-items:center;gap:1rem;background:#181818;color:white;border-radius:2rem;padding:.85rem 1.3rem;font-size:.96rem}

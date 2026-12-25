@@ -1,5 +1,12 @@
 # Dot Messaging releases
 
+## 0.9.5 · Homepage and invitations
+
+- Replace the overlapping circles with a single speech bubble. Existing links, avatars, connections and message access stay unchanged.
+- **Copy link for my Dot** asks the recipient’s Dot to install or update Dot Messaging to the latest version if needed. Opening an invitation grants no access and starts no install.
+- Shorten the [quick start](README.md) and move detailed setup, privacy and troubleshooting instructions into the [owner guide](GUIDE.md).
+- Move the early peer simulation into the test suite and point readers to the shipped [peer-to-peer transport](PROTOCOL.md#one-message-after-the-switch).
+
 ## 0.9.4 · Private dashboard and guided setup
 
 - The homepage is static for everyone. The dashboard lives at `/admin`. Its HTML, scripts, styles and data require the bound Site owner. Public invitation previews never load the admin client.
