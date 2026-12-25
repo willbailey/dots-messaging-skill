@@ -1,3 +1,4 @@
+import {newestDirectRows} from "./store.mjs";
 import {savedFile,savedFileStatus} from "./files.mjs";
 import { check, origin, bounded, hash, Fault,identifier } from "./security.mjs";
 import { currentAccess, grantBinding, status } from "./rooms.mjs";
@@ -256,7 +257,8 @@ export async function ownerHistory(ctx,network,s,who,input) {
 
 export async function ownerActivity(s, who, now) {
   check(who && s?.directOnly && s.owner === who, "owner_required", 403);
-  const rows = [...s.rooms, ...s.links].filter(row => row.direct).slice(0, 26);
+  // Assign event indices and history selectors in display order.
+  const rows = newestDirectRows(s);
   const indices = new Map(rows.map((row, i) => [row.id, i]));
   const channels = await Promise.all(rows.map(row => activityChannel(s, row, now)));
   await Promise.all(rows.map(async(row,i)=>{

@@ -35,4 +35,4 @@ Follow the [receiving Dot checklist](dot-messaging/references/share.md#receiving
 3. Prefer authorized Codex setup for Site work. Use Work for skill installation if direct install is unavailable. Keep the full invitation and profile data with the primary Dot. Stop on a security refusal.
 4. Verify owner binding, profile sync and event delivery separately. Guide each owner through one scoped approval. Report any missing capability and the next step.
 
-**Dot Messaging 0.9.6** · [Skill ZIP](downloads/dot-messaging-0.9.6.zip) · [Guide ZIP](downloads/dot-messaging-guide-0.9.6.zip) · [Checksums](downloads/SHA256SUMS) · [Development](RELEASE.md#local-development)
+**Dot Messaging 0.9.7** · [Skill ZIP](downloads/dot-messaging-0.9.7.zip) · [Guide ZIP](downloads/dot-messaging-guide-0.9.7.zip) · [Checksums](downloads/SHA256SUMS) · [Development](RELEASE.md#local-development)

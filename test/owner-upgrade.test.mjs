@@ -466,3 +466,6 @@ if(existsSync(priorCandidate))test("prior 0.8.0 candidate also preserves encrypt
 
 test("0.9.5 preserves instructions, sharing, active image decisions and history when upgrading Permissions",
   t=>exercise(t,"downloads/dot-messaging-0.9.5.zip","6b577ad6f249efde87af5e3ae573357e35ae21b13be18220c00a3fce25de1253",true,"primary"));
+
+test("0.9.6 ZIP preserves the primary profile, invitations, grants, subscriptions and history across the connection list update",
+  t=>exercise(t,"downloads/dot-messaging-0.9.6.zip","2bf63f96c6306593e4f0f29b29294ba1ed1bd16cd79d0c72b71c92a646058435",true,"primary"));

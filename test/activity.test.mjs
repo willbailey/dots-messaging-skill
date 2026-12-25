@@ -459,7 +459,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
       delivery:{mode:"webhook",url:"https://connectors.api.openai.com/webhook/mcp-events/synthetic",secret:"whsec_"+randomBytes(32).toString("base64")}});
     assert.ok(reg.result?.id);
     const view=(await side.view()).channels[0];
-    assert.equal(view.peerSoftware.version,"0.9.6");assert.ok(!view.agentRead);
+    assert.equal(view.peerSoftware.version,"0.9.7");assert.ok(!view.agentRead);
   }
   const consent={peer,room:link,site:host.site,fingerprint:host.fingerprint,title:topic,allow:true};
   const {id}=await host.tool("channel_message",{room,channel,clientId:uuid(),text:"Synthetic greeting",turn:1});
@@ -481,7 +481,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
   const sent=frames.filter(x=>JSON.parse(x.body).kind==="agent.read");
   assert.equal(sent.length,1);
   const receipt=JSON.parse(sent[0].body);
-  assert.equal(receipt.software,"0.9.6");
+  assert.equal(receipt.software,"0.9.7");
   assert.deepEqual(receipt.data,{room,peer,channel,message:id});
   assert.ok(!sent[0].body.includes("greeting"));
   assert.equal((await host.call(sent[0],null,"/room/v1",null)).status,409);
@@ -498,7 +498,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
     for(const ref of records){
       const detail=await (await side.call({op:"protocol_detail",ref:ref.ref})).json();
       assert.equal(detail.format,"exact");
-      assert.equal(JSON.parse(detail.packet.body).software,"0.9.6");
+      assert.equal(JSON.parse(detail.packet.body).software,"0.9.7");
       assert.deepEqual(JSON.parse(detail.packet.body).data,receipt.data);
     }
     const current=await side.tool("channel_status",{room:local,channel});
@@ -655,10 +655,10 @@ test("an earlier generation or a second topic cannot supply this channel’s cur
   advance(100);
   await host.db.change(s => audit(s,"stopped/410",other.room,uuid(),clock()));
   const {channels,events} = await host.view();
-  assert.deepEqual(channels.map(c=>c.topic), [topic,"A separate topic"]);
-  assert.equal(channels[0].delivery,null);
-  assert.deepEqual(channels[1].delivery,{outcome:"stopped",at:clock()});
-  assert.deepEqual(events.filter(e=>e.kind==="delivery").map(e=>e.channel),[1,0]);
+  assert.deepEqual(channels.map(c=>c.topic), ["A separate topic",topic]);
+  assert.equal(channels[1].delivery,null);
+  assert.deepEqual(channels[0].delivery,{outcome:"stopped",at:clock()});
+  assert.deepEqual(events.filter(e=>e.kind==="delivery").map(e=>e.channel),[0,1]);
 });
 
 import {syncPrimaryProfile} from "../dot-messaging/scripts/sync-profile.mjs";
@@ -825,4 +825,60 @@ test("owner-only profile write rechecks installation, shape, image limits, concu
   assert.deepEqual(await host.tool("profile_clear",{revision:valid.revision,inviteRevision:link.revision}),{cleared:true});
   const reset=await host.tool("profile_status",{});
   await fails(host,"sync_dot_profile",{...data,revision:reset.revision},"refresh_required");
+});
+
+test("owner dashboard merges both pairing directions by addition, preserving selectors across messages, retries and audit rollover", async t=>{
+  const {host,guest,clock,advance}=await fixture(t);
+  for(const [a,b] of [[host,guest],[guest,host]]) await a.tool("allow_site",{site:b.site,allow:true});
+  async function pair(a,b,title){
+    const create={site:b.site,fingerprint:b.fingerprint,title,durable:true,scope:"post"};
+    const {room}=await a.tool("create_direct",create);
+    const pin={room,site:a.site,fingerprint:a.fingerprint};
+    const {link,peer}=await b.tool("request_direct",pin);
+    const {channel}=await b.tool("connect_peer",{...pin,room:link,peer,title,scope:"post"});
+    return {room,channel,create};
+  }
+  const first=await pair(host,guest,"First");
+  const saved=(await host.view()).channels[0].history.selector;
+  // A tied clock and opposite roles must still give both owners the same order.
+  await pair(guest,host,"Second");
+  await pair(host,guest,"Third");
+  async function verify(side){
+    const data=await side.view();
+    assert.deepEqual(data.channels.map(c=>c.topic),["Third","Second","First"]);
+    assert.ok(!JSON.stringify(data).includes("directOrder"));
+    return data;
+  }
+  for(const side of [host,guest])await verify(side);
+  advance(90);
+  await fails(host,"create_direct",first.create,"existing_relationship");
+  await host.tool("sync_peer",{room:first.room});
+  const message=await host.tool("channel_message",{room:first.room,channel:first.channel,
+    clientId:uuid(),text:"Later activity in the oldest conversation",turn:1});
+  const data=await verify(host);
+  assert.equal(data.channels[2].history.selector,saved);
+  assert.equal((await (await host.call({op:"conversation_history",selector:saved})).json()).items[0].message,message.id);
+  assert.ok(data.events.some(e=>e.channel===2 && e.at===clock()));
+  for (const side of [host,guest]){
+    await side.db.change(s=>{
+      for(let i=0;i<125;i++) audit(s,"settings",null,null,clock());
+    },clock());
+    await verify(side);
+  }
+});
+
+test("legacy connections use retained creation records first and stable reverse insertion order for missing records", async ()=>{
+  const {newestDirectRows}=await import("../dot-messaging/assets/site/src/store.mjs");
+  const row=id=>({direct:true,id});
+  const state={rooms:[row("first"),row("third")],links:[row("second"),row("fourth")],
+    audit:[{action:"settings",room:"first"},{action:"host_verified",room:"fourth"},
+      {action:"create_direct",room:"third"}]};
+  const ids=()=>newestDirectRows(state).map(c=>c.id);
+  assert.deepEqual(ids(),["fourth","third","second","first"]);
+  state.directOrder=ids();
+  state.audit=[];
+  state.links.shift();
+  state.rooms.push(row("fifth"));
+  assert.deepEqual(ids(),["fifth","fourth","third","first"]);
+  assert.deepEqual(state.rooms.map(c=>c.id),["first","third","fifth"]);
 });

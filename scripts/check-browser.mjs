@@ -8,6 +8,8 @@ import {join} from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {application} from '../dot-messaging/assets/site/src/worker.mjs';
+import {storage} from '../dot-messaging/assets/site/src/store.mjs';
+import {keys} from '../dot-messaging/assets/site/src/security.mjs';
 import {database} from '../dot-messaging/assets/site/scripts/local-db.mjs';
 const {chromium}=createRequire(import.meta.url)('playwright');
 const folder=mkdtempSync(join(tmpdir(),'dot-messaging-visual-'));
@@ -110,6 +112,30 @@ try{
   const guidance='Notify me privately when messages arrive. Ask before sharing personal context unless I’ve already approved it. Keep these instructions up to date based on my feedback in our private chat.';
   await page.getByText(guidance,{exact:true}).first().waitFor();
   assert.equal((await tool('incoming_settings',{})).instructions,(await tool('incoming_settings',{})).defaultInstructions);
+  // Exercise the owner route and actual list with local synthetic pending peers.
+  const fixtureDB=storage(env,true);
+  for (const title of ['First','Second','Third']){
+    const site='https://dot.'+title.toLowerCase()+'.chatgpt.site';
+    const {kid:pin,pub}=await keys();
+    await tool('allow_site',{site,allow:true});
+    const {room}=await tool('create_direct',{site,fingerprint:pin,title});
+    await fixtureDB.change(s=>{
+      s.rooms.find(r=>r.id===room).members.push({kind:'dot',id:crypto.randomUUID(),
+        site,fingerprint:pin,pub,status:'pending'});
+    });
+  }
+  for (const width of [390,1240]){
+    await page.setViewportSize({width,height:844});
+    await page.reload();
+    const topics=page.locator('.channel .topic');
+    await topics.first().waitFor();
+    assert.deepEqual(await topics.allTextContents(),['Third','Second','First']);
+    await topics.last().click();
+    assert.equal(await page.locator('.peer-title').textContent(),'First');
+    await button('All connections').click();
+    await topics.first().waitFor();
+  }
+  await page.setViewportSize({width:390,height:844});
   signedIn=false;
   await page.goto(url);
   await button('Copy link for my Dot').waitFor();

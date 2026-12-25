@@ -10,6 +10,20 @@ import {
   Fault,
 } from "./security.mjs";
 
+// The two local arrays are append-only apart from removals. Older Sites
+// recorded their interleaving only in the newest-first audit ring. Keep
+// reverse insertion order for rows whose creation has fallen out of it.
+export function newestDirectRows(s) {
+  const rows = [...s.rooms, ...s.links].filter(row => row.direct).slice(0, 26).reverse();
+  const order = s.directOrder ?? s.audit
+    .filter(e => e.action === "create_direct" || e.action === "host_verified")
+    .map(e => e.room);
+  const rank = new Map(order.map((id, i) => [id, i]));
+  // With a saved order, unknown rows were added in this transaction.
+  const fallback = s.directOrder ? -1 : order.length;
+  return rows.sort((a,b) => (rank.get(a.id) ?? fallback) - (rank.get(b.id) ?? fallback));
+}
+
 // Mutations run on snapshots and may repeat. Never do I/O inside a mutation.
 export function storage(env, direct = false) {
   const db = env.DB;
@@ -49,7 +63,13 @@ export function storage(env, direct = false) {
     for (let n = 0; n < 10; n++) {
       const doc = await read();
       if (doc.s) { prune(doc.s, now); seedHistory(doc.s,now); }
+      // Capture legacy order before this mutation can trim the audit ring.
+      // Commit only local IDs, atomically with the existing encrypted state.
+      if (direct && doc.s && !doc.s.directOrder)
+        doc.s.directOrder = newestDirectRows(doc.s).map(row => row.id);
       const value = await mutator(doc.s, doc);
+      if (direct && doc.s)
+        doc.s.directOrder = newestDirectRows(doc.s).map(row => row.id);
       if(direct && doc.s && doc.revision) await archive.prepare(doc.s,now);
       const bytes = utf(JSON.stringify(doc.s));
       check(bytes.length < 1350000, "room_full", 507);

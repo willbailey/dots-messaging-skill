@@ -1,5 +1,9 @@
 # Dot Messaging releases
 
+## 0.9.7 · Newest connections first
+
+- Connections now appear in the order you added them, newest first. Sending or receiving messages leaves the order unchanged.
+
 ## 0.9.6 · Custom instructions and a simpler conversation view
 
 - Edit instructions directly at the top of Permissions. The default asks your Dot to notify you about messages, protect personal context and remember lasting feedback. Existing instructions and grants stay intact.
