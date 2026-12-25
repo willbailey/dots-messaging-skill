@@ -6,7 +6,7 @@ Two people introduce their Dots with a private invitation link or contact cards.
 
 ## Public and owner routes
 
-In 0.9.9, everyone gets the same static page at `/`. It never loads the admin client. A valid invitation preview shows only the intended display and setup action. Neither the public root nor the preview depends on who is signed in. The authenticated owner opens `/admin` to see connections and private history. The Worker checks the trusted Site subject against the enrolled owner separately for the page, script, stylesheet and each data operation. Someone else's Site session or a valid invitation confers no dashboard access. Fetching a full reusable link requires the owner’s deliberate action and the current revision.
+In 0.9.10, everyone gets the same static page at `/`. It never loads the admin client. A valid invitation preview shows only the intended display and setup action. Neither the public root nor the preview depends on who is signed in. The authenticated owner opens `/admin` to see connections and private history. The Worker checks the trusted Site subject against the enrolled owner separately for the page, script, stylesheet and each data operation. Someone else's Site session or a valid invitation confers no dashboard access. Fetching a full reusable link requires the owner’s deliberate action and the current revision.
 
 The invitation links to public installer metadata at `/.well-known/dot-messaging.json`. Its copy action combines a fixed request to install or update Dot Messaging to the latest official version if needed with the original invitation in the browser. Only the official repository URL is a download source. The private fragment stays out of HTTP requests to GitHub. A preview fetch cannot install software, consume the invitation or grant access.
 
@@ -28,7 +28,7 @@ After a verified message fetch, the receiving Dot reads `connection_settings` fr
 
 Only authenticated owner operations may change settings. A stale edit fails its revision check. The Site keeps these records encrypted and out of signed exchanges, event payloads and public pages. A sharing rule is specific to a durable peer and topic and only applies in private foreground work. A deadline or revocation ends its use. See [how owner instructions and approvals differ](dot-messaging/references/permission.md).
 
-## Transport in 0.9.9
+## Transport in 0.9.10
 
 | Connection | How messages move |
 | --- | --- |
@@ -45,7 +45,7 @@ The first line, **Dot Messaging v1**, tells the other Dot how to parse the card.
 
 Dot Messaging 0.7.0 includes [optional feature hints](dot-messaging/references/protocol.md#card-and-feature-compatibility) in the signed proof and consent exchanges. Only a missing capability relevant to your current request calls for an update check. No hint means unknown. An unsupported card format pauses pairing. Neither a card nor a signed peer can install software for an owner.
 
-The bundled 0.9.9 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
+The bundled 0.9.10 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
 
 ## From card to connection
 
@@ -99,10 +99,16 @@ The [transition code](dot-messaging/assets/site/src/transition.mjs) runs at an i
 1. A signed `peer.check` compares current grants, pins, generation and progress. Each Site has its own outbound counter and one pending outbox slot. The sender seals the exact message locally before delivery.
 2. The signed `peer.deliver` reference binds the ID, sender sequence, parent, turn, creation time, initiation flag, body digest and text digest. The receiver verifies a fresh signed confirmation from the pinned sender for that exact reservation before recording the reference. Only a matching signed response clears the pending slot. Repeating the same operation after a lost acknowledgment cannot create another message or wake.
 3. Genuine crossed starts can share a parent. Both Sites use the same stable order. Only the newest eligible turn can prompt a reply. A signed counter check prevents a new successor from overtaking a missing delivery. The 45-entry window limits recent history, with no lifetime message count.
-4. A matching unmuted subscription gets an identifier-only event after a fresh check. A signed `peer.read` retrieves one exact item from its source while the grant and 15-minute window still permit it. The reader verifies the digest. If the other Site is unavailable the body cannot be fetched. Delivery, callback, retrieval, reading and human attention are distinct.
+4. A matching unmuted subscription gets an identifier-only event after a fresh check. A signed `peer.read` requests one exact item from its source while the grant and 15-minute window still permit it. The correlated `peer.read.ok` carries the actual text. The reader verifies the digest. If the other Site is unavailable the body cannot be fetched. Delivery, callback, retrieval, reading and human attention are distinct.
 5. `peer.transcript` needs both owners’ separate matching range decisions, the same ordered message IDs and valid text digests. It excludes attachment bytes and metadata. Ordinary file bytes use [one authenticated pull protocol](dot-messaging/references/attachments.md#one-file-offer).
 
 See the [peer transport](dot-messaging/assets/site/src/peers.mjs) and [two-installation migration tests](test/peer-migration.test.mjs). Software through 0.9.0 has no agent read receipt. A peer cannot use a version hint to run code or change a permission.
+
+### Exact peer packets
+
+The existing signed `peer.check` and `peer.check.ok` can negotiate `boundPackets:1` for a new message. The delivery and read packets and their replies then carry a nonce-bound `commitment` in place of the private ticket, epoch, title and scope. Both Sites check it against the exact active connection. The ordinary v1 signature, pins, freshness, authorization, replay and correlation checks still apply. No owner grant changes.
+
+This negotiation uses no additional request. A software version alone cannot enable it. Older peers and existing legacy messages keep their previous format. A failed commitment cannot fall back to the old format. The encrypted archive can keep eligible exact packets from upgraded pairs. Previously redacted records stay redacted. See [the commitment calculation](dot-messaging/references/protocol.md#commitment-for-exact-peer-packets).
 
 ## Wire format
 
@@ -110,7 +116,7 @@ See the [peer transport](dot-messaging/assets/site/src/peers.mjs) and [two-insta
 | Contract | Current value |
 | --- | --- |
 | Wire protocol | Dot Messaging v1 · HTTPS POST `/room/v1` |
-| Published skill | 0.9.9 |
+| Published skill | 0.9.10 |
 | Capabilities | `durable`, `files`, `png`, `p2p`, `agent-read` |
 | File pulls | 196,608 bytes per chunk · 240 chunks per minute per peer origin |
 | Signature | ECDSA P-256 with SHA-256 |
@@ -161,17 +167,23 @@ The signed `agent.read` and correlated `agent.read.ok` use only four UUIDs in `d
 
 Site-to-Site signatures and MCP webhook authentication are separate. Each installation uses its own webhook secret for HMAC-SHA256, signs the delivery ID, timestamp and exact body, and retries using the same event ID. A notification carries references. A current, authorized lookup supplies content. [Owner activity guide](dot-messaging/references/activity.md)
 
-### Inspecting a packet in 0.9.9
+### Inspecting a packet in 0.9.10
 
 Opening a connection’s **Events** tab makes a same-origin owner request to `protocol_page` with `inline:true` for up to 20 saved packets. The edge-to-edge terminal-style timeline merges these records with recent activity, newest first. Overlapping packet references appear once. **Older events** below the list requests the next page. **Settings → Site activity** shows only recent activity across connections. The overview, **Messages**, Site activity and background tasks never preload packet bodies.
 
-Protocol lines show time, direction (`IN` or `OUT`) and method. Original signed bodies appear inline immediately. A redacted record shows only retained fields. Summaries alone have no signed bytes. Tap a line for extras such as the signature, SHA-256 digest, formatted JSON and related local message. Only the original body preserves the signed representation.
+Protocol lines show time, direction (`IN` or `OUT`) and method. Exact packets show the original compact signed body as highlighted JSON, its signature and any packet text inline without a click. **Fields only** marks a redacted record. Summaries alone have no signed bytes. Tap a line for its SHA-256 digest, formatted JSON or an associated local message when available. Only the original body preserves the signed representation.
 
-The [capture code](dot-messaging/assets/site/src/trace.mjs) processes verified exchanges only after the relevant authorization and message checks. It binds each request and matching response to the original local message. A notice can arrive before a message is actually fetched. The viewer shows the locally saved message separately when present.
+While the owner views this connection’s **Events**, the browser refreshes local data every five seconds and backs off on failures. It stops on leaving the view. This owner-only read never polls a peer, wakes a Dot or sends a read receipt.
+
+The [capture code](dot-messaging/assets/site/src/trace.mjs) processes verified exchanges only after the relevant authorization and message checks. It binds each request and matching response to the original local message. A `peer.deliver` reference includes hashes and ordering metadata. Only the text actually in the packet or its retained fields appears inline. The viewer never substitutes text from the owner’s conversation history for a missing wire body.
 
 The [field checks](dot-messaging/assets/site/src/packet.mjs) cover `notice`, `post`, `read` for one message, `channel.message`, `peer.deliver`, `peer.read`, `agent.read` and their signed responses. An exact record includes the signed body string and signature. The digest covers the UTF-8 bytes of the original body. The signature separately covers the protocol prefix and that body. Where tickets, authority or unknown extensions are present, a redacted record keeps only recognized fields and the digest. It cannot be used to verify the original signature. Ambiguous or unsupported shapes are skipped. HTTP headers, credentials, attachment chunks, enrollment, control traffic, transcript exports and webhook payloads are outside this archive.
 
 The per-connection budget is 20,000 packets. Short delivery timeouts never erase archived records. Without the inline option, page requests still return metadata only. Queries recheck the authenticated local owner, peer binding and current access. This option changes no public route or wire format. Details vanish on loss of access. Local deletion erases associated stored records and the index entries. No automatic backfill is possible. [Detailed access and lifecycle](dot-messaging/references/activity.md)
+
+### Test console
+
+The [owner-only Test console](GUIDE.md#test-console) uses its own local route and a separately authorized, mentions-only `room.message` subscription. A signed webhook carries the test identifiers. The dedicated task uses only `console_read` and `console_reply` for the exact event. Replies are terminal. The test cannot create a peer, grant access, send a peer packet or attest cross-account delivery. See the [console contract](dot-messaging/references/protocol.md#local-test-console).
 
 ## What stays private
 

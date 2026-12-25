@@ -139,6 +139,71 @@ test("legacy links resolve privately without a handle and remain usable when the
   }
 });
 
+test("the visitor module strips known sharing decoration before resolution and copying",async()=>{
+  for(const search of ["?igsh=Aa_1-2==","?igsh=synthetic%3D%3d","?fbclid=sample_42","?fbclid="+"x".repeat(512)]){
+    const browser=open({url:address+search+fragment});
+    await browser.ready;
+    assert.equal(browser.location.href,prefix);
+    assert.deepEqual(browser.events,["/invite","resolve"]);
+    assert.equal(browser.uploads.length,1);
+    const [req]=browser.uploads;
+    assert.equal(req.path,"/invite");
+    assert.equal(req.mode,"same-origin");
+    assert.equal(req.credentials,"omit");
+    assert.equal(req.redirect,"error");
+    assert.equal(req.referrerPolicy,"no-referrer");
+    assert.equal(req.cache,"no-store");
+    assert.deepEqual(JSON.parse(req.body),{op:"resolve",token,fingerprint,handle});
+    assert.deepEqual(browser.copied,[]);
+    await browser.elements.copy.onclick();
+    assert.deepEqual(browser.copied,[ask+full]);
+    assert.equal(browser.elements.prompt.value,"");
+  }
+  const fallback=open({url:address+"?igsh=synthetic"+fragment,noClipboard:true});
+  await fallback.ready;
+  await fallback.elements.copy.onclick();
+  assert.equal(fallback.elements.prompt.value,ask+full);
+  fallback.leave();
+  assert.equal(fallback.elements.prompt.value,"");
+});
+
+test("a stripped preview explains how to recover privately without a POST or partial copy",async()=>{
+  for(const suffix of ["","?igsh=synthetic","?fbclid=synthetic"+fragment.slice(0,-1),
+    "#"+token,"#"+fingerprint,"#%23"+token+"."+fingerprint]){
+    const browser=open({url:address+suffix});
+    await browser.ready;
+    const e=browser.elements;
+    assert.equal(browser.location.href,prefix);
+    assert.equal(e.name.textContent,name);
+    assert.match(e.notice.textContent,/entire original message.*everything after #.*private Dot chat.*install or update.*connect/i);
+    for(const value of [token,fingerprint,handle,"synthetic"])assert.ok(!e.notice.textContent.includes(value));
+    assert.deepEqual(browser.uploads,[]);
+    assert.deepEqual(browser.copied,[]);
+    assert.equal(e.actions.hidden,true);
+    assert.equal(e.copy.disabled,true);
+    assert.equal(e.copy.onclick,undefined);
+    assert.equal(e.prompt.value,"");
+  }
+});
+
+test("unknown, mixed, malformed and overlong decoration never authorizes a resolution",async()=>{
+  for(const url of [
+    ...["?igsh=","?fbclid","?Igsh=a","?igsh=abc%26x","?igsh=ab=c","?igsh=abc===",
+      "?fbclid=abc&igsh=xyz","?igsh=xyz&igsh=abc","?fbclid=https://example.invalid",
+      "?fbclid="+"x".repeat(513),"?extra=1","?%69gsh=abc","?igsh=abc&next=external"].map(search=>address+search+fragment),
+    prefix+"?fbclid=abc"+fragment,full+"?igsh=abc",address+"/card.png?igsh=abc"+fragment
+  ]){
+    const browser=open({url});
+    await browser.ready;
+    assert.equal(browser.location.href,prefix);
+    assert.deepEqual(browser.uploads,[]);
+    assert.deepEqual(browser.copied,[]);
+    assert.equal(browser.elements.actions.hidden,true);
+    assert.equal(browser.elements.copy.disabled,true);
+    assert.equal(browser.elements.prompt.value,"");
+  }
+});
+
 test("a preview path alone, stripped or malformed link, or failed history cleanup never resolves",async()=>{
   for(const options of [
     {url:address},{url:prefix,show:false},{url:full.slice(0,-1)},

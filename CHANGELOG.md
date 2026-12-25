@@ -1,5 +1,12 @@
 # Dot Messaging releases
 
+## 0.9.10 · Live Events and a private Test console
+
+- The edge-to-edge **Events** log shows readable message text when present, highlighted JSON, and the original compact signed body and signature inline for exact records. The browser refreshes your local view while you watch. Dot wakes still use MCP Events.
+- Compatible peers can now retain exact delivery and read packets without recording private authorization fields. Signed capability negotiation preserves existing permissions and works with older peers. Previously redacted records stay redacted.
+- An invitation opened through an in-app browser can ignore a single supported tracking parameter. If the original fragment is missing, the preview shows how to connect from the original message. A preview alone cannot start a connection.
+- Try a synthetic message in the owner-only **Test console** using its own scoped subscription. It needs no peer or messaging grant. A console reply cannot wake the Dot again.
+
 ## 0.9.9 · Read signed bodies directly in Events
 
 - Opening a connection’s **Events** tab shows up to 20 saved packets in an edge-to-edge terminal. Exact signed bodies appear inline immediately. Redacted records show only retained fields. **Older events** loads the next page.

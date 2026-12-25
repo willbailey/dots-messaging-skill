@@ -129,7 +129,7 @@ export async function https(url, body, headers = {}) {
 }
 // Wire v1 remains stable across releases. A version is an authenticated
 // self-report from the peer, never evidence of permissions or installed code.
-export const softwareVersion = "0.9.9";
+export const softwareVersion = "0.9.10";
 export function validSoftwareVersion(value) {
   return typeof value === "string" && value.length <= 20 &&
     /^(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}$/.test(value);
@@ -152,7 +152,7 @@ export async function keys() {
   };
 }
 export async function sign(state, to, kind, data, now, reply = null) {
-  const body = JSON.stringify({
+  const header = {
     v: 1,
     software: softwareVersion,
     from: state.origin,
@@ -163,8 +163,11 @@ export async function sign(state, to, kind, data, now, reply = null) {
     iat: now,
     exp: now + 60000,
     reply,
-    data,
-  });
+  };
+  // Internal packet builders can bind their proof to the actual fresh nonce.
+  // Only the resulting JSON goes on the wire, under the usual v1 signature.
+  if (typeof data==="function") data=await data(Object.freeze(header));
+  const body = JSON.stringify({...header,data});
   const k = await crypto.subtle.importKey(
     "pkcs8",
     decode(state.key.priv),
@@ -187,6 +190,8 @@ export async function verify(packet, here, now, expect = {}) {
         sig.length < 100,
     );
     const p = JSON.parse(body);
+    if (p?.data && Object.hasOwn(p.data,"commitment"))
+      check(JSON.stringify(p)===body); // No duplicate keys or ambiguous ordering.
     check(
       p.v === 1 &&
         (!Object.hasOwn(p,"software") || validSoftwareVersion(p.software)) &&

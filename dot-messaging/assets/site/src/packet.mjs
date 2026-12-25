@@ -1,5 +1,5 @@
-// Archive helper only. The caller first validates the Site signature and
-// authorizes this exact operation. Never use an archive record as a request.
+// Shared packet shapes. The relay validates signatures and grants separately.
+// Never use an archive record as a request.
 import {check, identifier, bounded, decode, hash, origin, validSoftwareVersion} from "./security.mjs";
 import {fileMeta} from "./files.mjs";
 
@@ -36,7 +36,11 @@ const packetMessage=packetFields({
 });
 const packetRoute={room:identifier,peer:identifier};
 const packetChannel={...packetRoute,channel:identifier};
-const packetPeer={...packetChannel,side:packetEnum("host","guest")};
+const packetPeer={...packetChannel,side:packetEnum("host","guest"),
+  commitment:packetOptional(v=>{
+    check(typeof v==="string" && v.length===44 && decode(v).length===32);
+    return v;
+  })};
 const packetReadReceipt=packetFields({...packetChannel,message:identifier});
 const packetSchemas=new Map([
   ["agent.read",packetReadReceipt],
@@ -75,6 +79,17 @@ function packetEqual(value,view) {
     keys.every(k=>Object.hasOwn(value,k) && packetEqual(value[k],view[k]));
 }
 
+// Bound v1 traffic is closed to extensions, even in nested attachments.
+// Require these same typed fields before any callback and before retention.
+export function exactBoundPacket(p) {
+  try {
+    return ["peer.deliver","peer.deliver.ok","peer.read","peer.read.ok"].includes(p.kind) &&
+      Object.hasOwn(p.data,"commitment") &&
+      Object.keys(p).every(k=>["v","software","from","to","kind","pub","id","iat","exp","reply","data"].includes(k)) &&
+      packetEqual(p.data,packetSchemas.get(p.kind)(p.data));
+  } catch { return false; }
+}
+
 export async function projectPacket(packet,direction,at) {
   try {
     const {body,sig}=packet;
@@ -91,6 +106,10 @@ export async function projectPacket(packet,direction,at) {
     if (Object.hasOwn(p,"software")) check(validSoftwareVersion(p.software));
     const software=Object.hasOwn(p,"software")?{software:p.software}:{};
     const data=project(p.data);
+    if (Object.hasOwn(p.data,"commitment") && !exactBoundPacket(p)) return null;
+    // A legacy credential must not survive by also appearing in another field.
+    if ([p.data.ticket,p.data.epoch].some(value=>typeof value==="string" &&
+        JSON.stringify(data).includes(value))) return null;
     const {v,from,to,kind,pub,id,iat,exp,reply}=p;
     const exact=packetEqual(p,{v,...software,from,to,kind,pub,id,iat,exp,reply,data});
     // Read acknowledgments have no extension fields, even in redacted form.

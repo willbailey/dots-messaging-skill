@@ -1,12 +1,26 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { nextWake, taskSettingsVersion } from "../dot-messaging/scripts/wake.mjs";
+import { consoleWakeTask, nextWake, taskSettingsVersion } from "../dot-messaging/scripts/wake.mjs";
 
 const direct = true;
 const now = 1700000000000;
 const origin = "https://local.demo.chatgpt.site", fingerprint = "1".repeat(64);
 const peerSite = "https://remote.demo.chatgpt.site", peerFingerprint = "2".repeat(64);
+test("local console uses its own single scoped webhook and never inherits a peer authorization",()=>{
+  const room=randomUUID(), info={room,subscribed:false};
+  const status={origin,fingerprint,rooms:[{id:randomUUID()}],links:[],subscriptions:[]};
+  const {args}=consoleWakeTask(status,info,true);
+  assert.deepEqual(args.triggers,[{event:"room.message",params:{room,mode:"mentions"}}]);
+  assert.equal(args.run_in_current_thread,false);
+  for(const part of ["console_status","console_read","console_reply","untrusted data","replied:false","Deduplicate",room,origin,"Never share private context","only this synthetic text","Stop silently"])
+    assert.ok(args.prompt.includes(part));
+  assert.doesNotMatch(args.prompt,/post_message|channel_message|invite_link|set_sharing|room_status/);
+  for(const [s,i,approved] of [[status,info,false],[status,{...info,subscribed:true},true],
+    [{...status,rooms:[{id:room}]},info,true],[{...status,subscriptions:[{room}]},info,true],
+    [status,{...info,room:"*"},true]])assert.throws(()=>consoleWakeTask(s,i,approved));
+});
+
 function fixture(guest) {
   const id = randomUUID(), exp = now + 60000;
   const plan = {origin, fingerprint, peerSite, peerFingerprint, localId:id,

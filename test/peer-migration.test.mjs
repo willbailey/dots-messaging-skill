@@ -11,13 +11,24 @@ import { pathToFileURL } from "node:url";
 import { application } from "../dot-messaging/assets/site/src/worker.mjs";
 import { database, migrateHistory } from "../dot-messaging/assets/site/scripts/local-db.mjs";
 import { storage } from "../dot-messaging/assets/site/src/store.mjs";
-import { keys, sign } from "../dot-messaging/assets/site/src/security.mjs";
+import { keys, sign, verify } from "../dot-messaging/assets/site/src/security.mjs";
 import { retention } from "../dot-messaging/assets/site/src/rooms.mjs";
 
 const title = "Synthetic walking group", scope = "negotiate";
 const digest = data => createHash("sha256").update(data).digest("hex");
 const ownerA = "synthetic-alder", ownerB = "synthetic-birch";
 const peerRow = s => s.rooms[0] ?? s.links[0];
+
+// Independent Node HMAC implementation for the private, synthetic v1 fixture.
+function fixtureCommitment(state,p,data) {
+  const {ticket,peer:{epoch},binding}=peerRow(state).dialog;
+  return createHmac("sha256",ticket).update(JSON.stringify(["dot-room/peer-packet/1",
+    p.id,p.kind,p.from,p.to,p.reply,p.iat,p.exp,epoch,binding.scope,binding.title,data])).digest("base64");
+}
+async function signedFixture(sender,target,kind,fields,now,alter={}) {
+  const state=await sender.state(), {commitment,...data}=fields;
+  return sign(state,target.site,kind,p=>({...data,commitment:fixtureCommitment(state,{...p,...alter},data)}),now);
+}
 
 async function pair(t, {finite=false, muted=false, pending=false, initial=application}={}) {
   const sites = new Map(), frames = [], events = [], callbacks = new Map();
@@ -437,6 +448,205 @@ async function directPair(t) {
   return w;
 }
 
+test("both owners retain the exact bound signed requests and replies with no extra round trip or grant fields",async t=>{
+  const w=await pair(t,{muted:true}), {a,b}=w;
+  await a.sync();
+  const recorded=new Map();
+  for(const side of [a,b]){
+    const receive=side.receive;
+    side.receive=async packet=>{
+      const response=await receive(packet);
+      if(response.ok)recorded.set(packet,await response.clone().json());
+      return response;
+    };
+  }
+  const start=w.frames.length;
+  const sent=await a.post();
+  w.restart();
+  await b.read(sent.id);
+  const answer=await b.post({turn:2,reply:sent.id});
+  await a.read(answer.id);
+  const frames=w.frames.slice(start);
+  assert.deepEqual(frames.map(f=>f.kind),Array(2).fill(["peer.check","peer.check","peer.deliver","peer.read"]).flat());
+  const exact=new Map();
+  for(const {packet,target,kind} of frames){
+    const sender=target===a?b:a;
+    const response=recorded.get(packet);
+    for(const [wire,from,to,method,reply] of [[packet,sender,target,kind,null],
+      [response,target,sender,kind+".ok",JSON.parse(packet.body).id]]){
+      const state=await from.state();
+      const p=await verify(wire,to.site,w.clock(),{from:from.site,pub:state.key.pub,kind:method,reply});
+      if(kind==="peer.check"){
+        assert.equal(p.data.boundPackets,1);
+        continue;
+      }
+      const {commitment,...data}=p.data;
+      assert.equal(commitment,fixtureCommitment(state,p,data));
+      for(const key of ["ticket","epoch","scope","title"])assert.ok(!Object.hasOwn(data,key));
+      assert.equal(p.v,1);
+      exact.set(p.id,wire);
+    }
+  }
+  assert.equal(exact.size,8);
+  for(const side of [a,b]){
+    const {archive}=(await wireView(side)).channels[0];
+    const {items}=await wireView(side,"protocol_page",{archive,inline:true});
+    const {ticket,peer:{epoch}}=(await side.row()).dialog;
+    for(const excluded of [ticket,epoch,title,"Private A","Private B"])assert.ok(!JSON.stringify(items).includes(excluded));
+    const archived=new Map();
+    for(const {detail} of items){
+      assert.equal(detail.format,"exact");
+      archived.set(JSON.parse(detail.packet.body).id,detail.packet);
+    }
+    assert.deepEqual(archived,exact);
+  }
+  assert.equal(w.events.length,0);
+});
+
+test("invalid signed commitments and mixed formats fail before reservation callbacks, commits or wakes",async t=>{
+  const w=await directPair(t), {a,b,room,peer,channel}=w;
+  w.before("peer.deliver",()=>new Response(null,{status:503}));
+  await assert.rejects(a.post());
+  const ref=(await a.phase()).pending;
+  const d={room,peer,channel,side:"host",ref};
+  const state=await a.state();
+  const before=digest(JSON.stringify(await b.state())), traffic=w.frames.length;
+  const good=await signedFixture(a,b,"peer.deliver",d,w.clock());
+  const invalid=[await sign(state,b.site,"peer.deliver",JSON.parse(good.body).data,w.clock()),
+    await sign(state,b.site,"peer.deliver",{...d,commitment:null},w.clock()),
+    await signedFixture(a,b,"peer.deliver",{...d,ticket:peerRow(state).dialog.ticket},w.clock()),
+    await signedFixture(a,b,"peer.deliver",{...d,ref:{...ref,id:peerRow(state).dialog.ticket}},w.clock()),
+    await signedFixture(a,b,"peer.deliver",{...d,ref:{...ref,note:"hidden"}},w.clock()),
+    await signedFixture(a,b,"peer.deliver",d,w.clock()-60001)];
+  for(const altered of [{kind:"peer.read"},{from:b.site},{to:a.site},{id:uuid()},{reply:uuid()},{exp:w.clock()+100}])
+    invalid.push(await signedFixture(a,b,"peer.deliver",d,w.clock(),altered));
+  for(const field of ["epoch","ticket","scope","title"]){
+    const wrong=structuredClone(state), dialog=peerRow(wrong).dialog;
+    if(field==="epoch")dialog.peer.epoch=uuid();
+    else if(field==="ticket")dialog.ticket=uuid();
+    else dialog.binding[field]=field==="scope"?"post":"Synthetic mismatch";
+    invalid.push(await sign(state,b.site,"peer.deliver",p=>({...d,commitment:fixtureCommitment(wrong,p,d)}),w.clock()));
+  }
+  for(const packet of invalid)assert.equal((await b.receive(packet)).status,403);
+  assert.equal(digest(JSON.stringify(await b.state())),before);
+  assert.equal(w.frames.length,traffic);
+  assert.equal(w.events.length,0);
+  assert.equal((await b.receive(good)).status,200);
+  assert.equal((await b.receive(good)).status,409);
+  assert.equal(w.events.length,1);
+});
+
+test("a signed downgrade or stale reply cannot clear a bound outbox or return a body, and retries stay bound",async t=>{
+  const w=await directPair(t), {a,b}=w;
+  const original=b.receive;
+  b.receive=async packet=>{
+    const response=await original(packet), p=JSON.parse(packet.body);
+    if(p.kind!=="peer.deliver" || !response.ok)return response;
+    const {commitment,...data}=JSON.parse((await response.json()).body).data;
+    const {ticket,peer:{epoch}}=(await b.row()).dialog;
+    return Response.json(await sign(await b.state(),a.site,p.kind+".ok",
+      {...data,ticket,epoch,scope,title},w.clock(),p.id));
+  };
+  await assert.rejects(a.post());
+  const {pending}=await a.phase();
+  assert.ok(pending);
+  assert.equal((await a.history()).count,0);
+  assert.equal(w.events.length,1);
+  b.receive=original;
+  w.restart();
+  await a.sync();
+  assert.ok(!(await a.phase()).pending);
+  assert.equal(w.events.length,1);
+  const attempts=w.frames.filter(f=>f.kind==="peer.deliver").map(f=>JSON.parse(f.packet.body));
+  assert.equal(attempts.length,2);
+  assert.notEqual(attempts[0].data.commitment,attempts[1].data.commitment);
+  const reader=a.receive;
+  a.receive=async packet=>{
+    const response=await reader(packet), p=JSON.parse(packet.body);
+    if(p.kind!=="peer.read" || !response.ok)return response;
+    const {data}=JSON.parse((await response.json()).body);
+    // The Site signature and correlation are fresh, but the proof is from the old nonce.
+    return Response.json(await sign(await a.state(),b.site,p.kind+".ok",data,w.clock(),p.id));
+  };
+  await assert.rejects(b.read(pending.id));
+  assert.equal((await b.history()).count,0);
+  a.receive=reader;
+  await b.read(pending.id);
+  const request=w.frames.find(f=>f.kind==="peer.read").packet;
+  const {commitment,...data}=JSON.parse(request.body).data;
+  const {ticket,peer:{epoch}}=(await b.row()).dialog;
+  const legacy=await sign(await b.state(),a.site,"peer.read",{...data,ticket,epoch,scope,title},w.clock());
+  assert.equal((await a.receive(legacy)).status,403);
+  const revoked=await signedFixture(b,a,"peer.read",data,w.clock());
+  await a.revoke();
+  assert.equal((await a.receive(revoked)).status,403);
+});
+
+test("revocation while a bound delivery is confirming its reservation prevents commit and wake",async t=>{
+  const w=await directPair(t), {a,b}=w;
+  const receive=a.receive;
+  let stopped=false;
+  a.receive=async packet=>{
+    const response=await receive(packet), p=JSON.parse(packet.body);
+    if(p.kind==="peer.check" && p.data.reserved && response.ok){
+      await b.revoke();
+      stopped=true;
+    }
+    return response;
+  };
+  await assert.rejects(a.post());
+  assert.ok(stopped);
+  for(const side of [a,b]){
+    assert.equal((await side.row()).connection.state,"revoked");
+    assert.equal((await side.history()).count,0);
+    assert.equal(side.sql.prepare("SELECT COUNT(*) AS n FROM owner_protocol").get().n,0);
+  }
+  assert.equal(w.events.length,0);
+});
+
+test("a 0.9.9 peer, held delivery and pre-upgrade reference keep their original mode until the next new message",async t=>{
+  const zip="downloads/dot-messaging-0.9.9.zip";
+  assert.equal(digest(readFileSync(zip)),"04717460deafb6c04d709fbc8ce0b774e9e0ee385d0fddd0ae03302867fe1c35");
+  const root=mkdtempSync(join(tmpdir(),"legacy-peer-"));
+  t.after(()=>rmSync(root,{recursive:true,force:true}));
+  execFileSync("unzip",["-q",zip,"dot-messaging/assets/site/src/*.mjs","-d",root]);
+  const old=(await import(pathToFileURL(join(root,"dot-messaging/assets/site/src/worker.mjs")).href)).application;
+  const w=await directPair(t), {a,b}=w;
+  const before=await Promise.all([a,b].map(unchanged));
+  b.restart(old);
+  const first=await a.post();
+  await b.read(first.id);
+  w.drop("peer.deliver");
+  await assert.rejects(b.post({turn:2,reply:first.id}));
+  const second=(await b.phase()).pending;
+  const {ticket,peer:{epoch}}=(await a.row()).dialog;
+  w.restart();
+  w.drop(null);
+  await b.sync();
+  await a.read(second.id);
+  for(const f of w.frames.filter(f=>["peer.deliver","peer.read"].includes(f.kind))){
+    const {data}=JSON.parse(f.packet.body);
+    assert.equal(data.ticket,ticket);
+    assert.ok(!Object.hasOwn(data,"commitment"));
+  }
+  for(const side of [a,b]){
+    const {archive}=(await wireView(side)).channels[0];
+    const {items}=await wireView(side,"protocol_page",{archive,inline:true});
+    assert.ok(items.length>=8);
+    for(const {detail} of items){
+      assert.equal(detail.format,"redacted");
+      assert.equal(detail.packet,null);
+    }
+    for(const secret of [ticket,epoch,title])assert.ok(!JSON.stringify(items).includes(secret));
+  }
+  const start=w.frames.length, third=await a.post({turn:3,reply:second.id});
+  await b.read(third.id);
+  for(const f of w.frames.slice(start).filter(f=>["peer.deliver","peer.read"].includes(f.kind)))
+    assert.ok(JSON.parse(f.packet.body).data.commitment);
+  assert.deepEqual(await Promise.all([a,b].map(unchanged)),before);
+  assert.deepEqual(w.events.map(e=>e.data.message),[first.id,second.id,third.id]);
+});
+
 test("simultaneous P2P starts settle on the same head with one actionable reply",async t=>{
   const w=await directPair(t), {a,b}=w;
   const left={text:"First route",clientId:uuid()},right={text:"Second route",clientId:uuid()};
@@ -487,7 +697,9 @@ test("a lost P2P acknowledgment recovers the same outbox item without a second w
   const {data}=JSON.parse(original.body);
   const changed=await sign(await b.state(),a.site,"peer.deliver",
     {...data,ref:{...data.ref,digest:digest("changed")}},w.clock());
-  assert.equal((await a.receive(changed)).status,409);
+  assert.equal((await a.receive(changed)).status,403); // Fresh signature, stale commitment.
+  const conflict=await signedFixture(b,a,"peer.deliver",JSON.parse(changed.body).data,w.clock());
+  assert.equal((await a.receive(conflict)).status,409); // Valid commitment, conflicting retry.
   w.drop(null);
   w.advance(61000); w.restart();
   assert.equal((await b.head()).pending,true);
@@ -745,7 +957,7 @@ test("a signed but unreserved successor cannot trigger a callback to the owner",
   const sent=w.frames.find(f=>f.kind==="peer.deliver");
   const d=JSON.parse(sent.packet.body).data;
   const ref={...d.ref,id:uuid(),rank:2,seq:2,parent:first.id,initiate:true};
-  const packet=await sign(await a.state(),b.site,"peer.deliver",{...d,ref},w.clock());
+  const packet=await signedFixture(a,b,"peer.deliver",{...d,ref},w.clock());
   assert.equal((await b.receive(packet)).status,403);
   assert.equal((await b.receive(packet)).status,409);
   assert.equal(w.events.length,1);
@@ -1254,7 +1466,7 @@ test("wire viewer distinguishes signed P2P delivery from an approved body read, 
   const text="Synthetic activity A";
   const first=await a.post({text});
   const input=w.frames.find(f=>f.kind==="peer.deliver").packet;
-  const ticket=JSON.parse(input.body).data.ticket;
+  const {ticket}=(await a.row()).dialog;
   for(const side of [a,b]){
     const v=await wireView(side);
     const e=v.events.find(e=>e.label.endsWith("peer.deliver"));
@@ -1263,15 +1475,17 @@ test("wire viewer distinguishes signed P2P delivery from an approved body read, 
     assert.ok(v.events.some(e=>e.kind==="delivery" && e.protocol===ref));
     const detail=await wireView(side,"protocol_detail",{ref});
     assert.equal(detail.digest,digest(input.body));
-    assert.equal(detail.data.ref.id,first.id);
-    assert.equal(detail.format,"redacted");
+    assert.deepEqual(detail.packet,input);
+    assert.equal(JSON.parse(detail.packet.body).data.ref.id,first.id);
+    assert.equal(detail.format,"exact");
     assert.equal(detail.saved?.text,side===a?text:undefined);
     assert.ok(!JSON.stringify(detail).includes(ticket));
   }
   await b.read(first.id);
   const response=(await wireView(b)).events.find(e=>e.label.endsWith("peer.read.ok"));
   const detail=await wireView(b,"protocol_detail",{ref:response.protocol});
-  assert.equal(detail.data.body.text,text);
+  assert.equal(detail.format,"exact");
+  assert.equal(JSON.parse(detail.packet.body).data.body.text,text);
   assert.ok(!JSON.stringify(detail).includes(ticket));
   const n=b.sql.prepare("SELECT COUNT(*) AS n FROM owner_protocol").get().n;
   await b.record(false);

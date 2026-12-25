@@ -97,6 +97,7 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
       delivery
     ];
   });
+  packets.unshift({message:rows[1].message,ref:'body-demo',at:ago(2.5),direction:'incoming',kind:'peer.read.ok'});
   const saved=new Map();
   for(const [i,channel] of channels.entries()){
     const selector='demo-'+i;
@@ -107,6 +108,7 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
   }
   channels[0].archive = 'sample-archive';
   const events=[
+    [2.5,0,'protocol','Received · peer.read.ok','body-demo'],
     [3,0,'protocol','Sent · agent.read.ok','ack-0'],
     [3,0,'protocol','Received · agent.read','read-0'],
     [4,0,'delivery','Peer Site accepted delivery','sample-0'],
@@ -142,7 +144,14 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
         active:i===1,expiresAt:i===1?time+86400000:null,revision:i===1?next():'none',
         source:i===1?'owner_site':'default',updatedAt:i===1?ago(10):null}}];
   }));
+  const demoConsole={room:'demo',subscribed:true,messages:[]};
   const call=async (op,args={})=>{
+    if(op==='console_view')return structuredClone(demoConsole);
+    if(op==='console_send'){
+      const now=Date.now();
+      demoConsole.messages.push({id:args.clientId,at:now,text:args.text,reply:{at:now+1000,text:'Test received. This preview stays on your device.'}});
+      return structuredClone(demoConsole);
+    }
     const kept=saved.get('demo-0').rows;
     const visible=packets.filter(p=>kept.some(m=>m.message===p.message));
     if(op==='invite_link'){
@@ -223,6 +232,8 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
         const receipt=item.kind==='agent.read' || item.kind==='agent.read.ok';
         const data=receipt?{room:'3eb52887-cf14-4303-86db-8c033e18f564',channel:'49cef766-f05d-4fd5-8234-25db8cb106e3',
           peer:'d76d271d-03b3-40d5-ae3f-1c2ce80b3136',message:item.message}:
+          item.kind==='peer.read.ok'?{room:'3eb52887-cf14-4303-86db-8c033e18f564',peer:'d76d271d-03b3-40d5-ae3f-1c2ce80b3136',
+            channel:'49cef766-f05d-4fd5-8234-25db8cb106e3',side:'guest',message:item.message,body:{text:message.text,negotiate:false},commitment:'0a'.repeat(32)}:
           item.kind==='read.ok'?{untrusted:[message]}:{message:item.message};
         const fields={v:1,software,kind:item.kind,iat:item.at,data};
         const exact=item.kind!=='peer.deliver';

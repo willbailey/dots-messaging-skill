@@ -71,6 +71,36 @@ test("ticket-bearing and extension-bearing packets retain typed message details 
   }
 });
 
+test("bound peer archives preserve exact v1 bytes only for closed, typed request and reply shapes",async()=>{
+  const commitment=Buffer.alloc(32,23).toString("base64");
+  const body={text,negotiate:false,attachment};
+  for(const [kind,fields] of [
+    ["peer.deliver",{ref}],["peer.deliver.ok",{receipt:ref}],
+    ["peer.read",{message,digest:ref.digest}],["peer.read.ok",{message,body}]
+  ]){
+    const data={...route,channel,side:"guest",...fields,commitment};
+    const packet=await signed(kind,data);
+    const exact=await projectPacket(packet,"incoming",now);
+    assert.deepEqual(exact,{kind,at:now,direction:"incoming",format:"exact",packet,
+      data:null,digest:digest(packet.body)});
+    const extension={...packet,body:JSON.stringify({...JSON.parse(packet.body),privateNote:secret})};
+    assert.equal(await projectPacket(extension,"incoming",now),null);
+    for(const extra of [{ticket},{epoch:id()},{scope:"negotiate"},{title:secret},
+      {commitment:null},{commitment:secret},{commitment:commitment.slice(0,-1)+"!"},
+      {commitment:Buffer.alloc(33).toString("base64")},{extra:secret},
+      {body:{...body,attachment:{...attachment,token:secret}}}]){
+      assert.equal(await projectPacket(await signed(kind,{...data,...extra}),"incoming",now),null);
+    }
+  }
+  for(const kind of ["peer.check","peer.check.ok"]){
+    assert.equal(await projectPacket(await signed(kind,{...envelope,boundPackets:1}),"incoming",now),null);
+  }
+  for(const value of [ticket,envelope.epoch]){
+    const reflected=await signed("peer.deliver",{...envelope,ref:{...ref,id:value}});
+    assert.equal(await projectPacket(reflected,"incoming",now),null);
+  }
+});
+
 test("unknown envelope fields cannot be promoted to exact retention, including escaped duplicate keys",async()=>{
   const packet=await signed("notice",notice);
   const extra={...packet,body:JSON.stringify({...JSON.parse(packet.body),auth:secret})};

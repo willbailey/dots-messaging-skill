@@ -1,4 +1,5 @@
 import {ownerArchive,seedHistory} from "./history.mjs";
+import {pruneConsole} from "./console.mjs";
 import {
   check,
   decode,
@@ -68,6 +69,7 @@ export function storage(env, direct = false) {
       if (direct && doc.s && !doc.s.directOrder)
         doc.s.directOrder = newestDirectRows(doc.s).map(row => row.id);
       const value = await mutator(doc.s, doc);
+      if (direct && doc.s) pruneConsole(doc.s,now);
       if (direct && doc.s)
         doc.s.directOrder = newestDirectRows(doc.s).map(row => row.id);
       if(direct && doc.s && doc.revision) await archive.prepare(doc.s,now);

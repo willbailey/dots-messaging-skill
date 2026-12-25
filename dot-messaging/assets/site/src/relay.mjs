@@ -163,7 +163,7 @@ export function relay(ctx) {
     const change = (fn) =>
       db.change((st) => {
         check(
-          st.key.kid === s.key.kid && admitted(st),
+          st.key.kid === s.key.kid && st.owner === s.owner && admitted(st),
           "removed",
           403,
         );
@@ -197,23 +197,23 @@ export function relay(ctx) {
     if (typeof p.kind==="string" && p.kind.startsWith("transport.")) {
       out=await change(st=>transitionIncoming(st,p,clock(),fingerprint));
     } else if (p.kind==="peer.deliver") {
-      const probe=await change(st=>{
+      const probe=await change(async st=>{
         const r=d.side==="host" ? st.links.find(l=>l.room===room && l.host===p.from && l.peer===d.peer)
           : st.rooms.find(r=>r.id===room);
         if (r?.dialog?.peer?.received===d.ref?.seq)
-          return {duplicate:peerIncoming(st,p,clock(),fingerprint,fileBounds(ctx))};
-        return {target:deliveryTarget(st,p,clock(),fingerprint)};
+          return {duplicate:await peerIncoming(st,p,clock(),fingerprint,fileBounds(ctx))};
+        return {target:await deliveryTarget(st,p,clock(),fingerprint)};
       });
       if (probe.duplicate) out=probe.duplicate;
       else {
         await peerAction({db,clock,exchange},"verify_delivery",probe.target);
-        out=await db.change(st=>{
-          check(st.key.kid===s.key.kid && st.allowed.includes(p.from),"removed",403);
-          return finish(st,peerIncoming(st,p,clock(),fingerprint,fileBounds(ctx)));
+        out=await db.change(async st=>{
+          check(st.key.kid===s.key.kid && st.owner===s.owner && st.allowed.includes(p.from),"removed",403);
+          return finish(st,await peerIncoming(st,p,clock(),fingerprint,fileBounds(ctx)));
         },clock());
       }
     } else if (typeof p.kind==="string" && p.kind.startsWith("peer.")) {
-      out=await change(st=>finish(st,peerIncoming(st,p,clock(),fingerprint,fileBounds(ctx))));
+      out=await change(async st=>finish(st,await peerIncoming(st,p,clock(),fingerprint,fileBounds(ctx))));
     } else if (p.kind === "prove") {
       out = await change((st) => {
         const i = st.intents.find(

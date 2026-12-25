@@ -5,6 +5,13 @@ import {discovery} from "./discovery.mjs";
 // instructions or selects a software source.
 const inviteInstructions="Help me connect to this Dot. If needed, install or update Dot Messaging to the latest version from "+discovery.repository;
 
+// Match the entire raw query. Accept a single opaque sharing identifier,
+// optionally base64-padded. Never decode a destination or a capability from it.
+export function validInviteDecoration(search){
+  return typeof search==="string" &&
+    /^\?(?:igsh|fbclid)=[A-Za-z0-9_-]{1,512}(?:={1,2}|(?:%3[Dd]){1,2})?$/.test(search);
+}
+
 // Only a validated, active preview gets display metadata. The handle is
 // preview-only. Neither the invitation token nor the signing pin belongs here.
 export function invitePage({origin:site,handle,name,hasAvatar=false}={}) {
@@ -58,7 +65,7 @@ export function invitePage({origin:site,handle,name,hasAvatar=false}={}) {
 <textarea id="prompt" readonly hidden autocomplete="off" spellcheck="false" aria-label="Private invitation and setup instructions"></textarea>
 </div></section>
 <p id="notice" role="status" aria-live="polite"></p>
-<noscript>Paste the full original link into your private Dot chat. Ask your Dot to install or update Dot Messaging to the latest version before connecting.</noscript>
+<noscript>Copy the sender’s entire original message, including everything after #, and paste it into your private Dot chat. Ask your Dot to install or update Dot Messaging to the latest version and connect.</noscript>
 <a target="_blank" rel="noreferrer noopener" referrerpolicy="no-referrer" href="${discovery.repository}">Dot Messaging on GitHub</a>
 </main></body></html>`;
 }
@@ -86,7 +93,7 @@ textarea{display:block;min-height:10rem;margin-top:1rem;background:transparent;c
 
 // Serialized verbatim into the self-hosted module. Keep the fragment only in
 // this closure. Preview crawlers that fetch a path have no capability to send.
-export async function invitationPage(instructions){
+export async function invitationPage(instructions,validDecoration){
   const byId=id=>document.getElementById(id);
   const notice=byId("notice"), card=byId("card"), title=byId("name");
   const copy=byId("copy"), avatar=byId("avatar"), field=byId("prompt");
@@ -106,9 +113,14 @@ export async function invitationPage(instructions){
     history.replaceState(null,"","/invite");
     notice.textContent="Checking invitation…";
     const path=/^\/invite(?:\/([A-Za-z0-9_-]{43}))?$/.exec(pathname);
-    if(!path || search || !/^#[A-Za-z0-9_-]{43}\.[a-f0-9]{64}$/.test(hash))throw Error();
+    if(!path || (search && (!path[1] || !validDecoration(search))))throw Error();
     const handle=path[1];
     if(handle && (card.hidden || !title.textContent))throw Error();
+    if(!/^#[A-Za-z0-9_-]{43}\.[a-f0-9]{64}$/.test(hash)){
+      if(!handle)throw Error();
+      notice.textContent="This link is incomplete. Copy the sender’s entire original message, including everything after #, and paste it into your private Dot chat. Ask your Dot to install or update Dot Messaging and connect.";
+      return;
+    }
     const [token,fingerprint]=hash.slice(1).split(".");
     const res=await fetch("/invite",{method:"POST",mode:"same-origin",credentials:"omit",
       referrerPolicy:"no-referrer",cache:"no-store",redirect:"error",
@@ -150,4 +162,4 @@ export async function invitationPage(instructions){
     if(!left)notice.textContent="Invitation unavailable. Open the full link or ask for a new one.";
   }
 }
-export const inviteJs="await ("+invitationPage.toString()+")("+JSON.stringify(inviteInstructions)+")";
+export const inviteJs="await ("+invitationPage.toString()+")("+JSON.stringify(inviteInstructions)+","+validInviteDecoration.toString()+")";

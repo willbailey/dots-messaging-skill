@@ -59,7 +59,7 @@ async function view(data, query, preview) {
   const all=()=>Object.values(selectors).flatMap(collect);
   const strings=()=>all().filter(x=>!x.hidden).map(n=>n.textContent).join(' ');
   const get=label=>all().find(n=>n.textContent===label);
-  return {calls,doc,hooks,timers,strings,get,all,icons,change:d=>response=d,
+  return {win,calls,doc,hooks,timers,strings,get,all,icons,change:d=>response=d,
     reload:()=>hooks.pageshow({persisted:true}),
     filter:()=>all().find(n=>n.className==='filter-events'),
     channel:(index=0)=>all().filter(n=>n.className==='channel')[index],
@@ -130,22 +130,23 @@ test('connection Events show exact and redacted payloads inline and fetch privat
     assert.equal(row['aria-expanded'],'false');
     assert.ok(!row['aria-label'].includes('malicious'));
   }
-  assert.match(v.strings(),/Redacted/);
-  assert.doesNotMatch(v.strings(),/signed-data|Saved message|View saved message|Formatted JSON|unsafe label/);
+  assert.match(v.strings(),/Fields only/);
+  assert.equal(v.get('signed-data').tag,'code');
+  assert.doesNotMatch(v.strings(),/Saved message|View saved message|Formatted JSON|unsafe label/);
   assert.ok(!v.strings().includes(linked.digest));
   assert.ok(!v.all().some(n=>['a','img','script','iframe'].includes(n.tag)));
   const btn=eventButton(v,'Delivery accepted');
   await btn.onclick();
   assert.deepEqual(v.calls.slice(3),[inlinePage(archive),{op:'protocol_detail',ref}]);
   assert.equal(v.all().filter(n=>n.textContent===body).length,1);
-  assert.equal(v.get(linked.packet.sig).tag,'pre');
+  assert.equal(v.get(linked.packet.sig).tag,'code');
   assert.equal(v.get(linked.digest).tag,'pre');
   assert.equal(v.get(JSON.stringify(JSON.parse(body),null,2)).tag,'pre');
   assert.equal(v.get(linked.saved.text).tag,'bdi');
   assert.equal(v.get('View saved message').tag,'button');
   await btn.onclick();
   assert.deepEqual(payloads(v).map(n=>n.textContent),[body,projection]);
-  assert.doesNotMatch(v.strings(),/signed-data|Saved message|View saved message|Formatted JSON|unsafe label/);
+  assert.doesNotMatch(v.strings(),/Saved message|View saved message|Formatted JSON|unsafe label/);
   assert.equal(v.calls.length,5);
 });
 
@@ -316,7 +317,7 @@ test('metadata-only fallback merges recent and paged events by exact reference w
   assert.equal(v.calls.length,3);
   await eventButton(v,'notice').onclick();
   assert.deepEqual(v.calls.at(-1),{op:'protocol_detail',ref:ref2});
-  assert.match(v.strings(),/Redacted for privacy/);
+  assert.doesNotMatch(v.strings(),/Redacted for privacy|Original body and signature unavailable/);
   assert.match(v.strings(),/sample-id/);
   assert.doesNotMatch(v.strings(),/signed-data|Raw signed packet|malicious/);
   filter.value='';filter.onchange();
@@ -661,6 +662,68 @@ function withHistory(data=snapshot(),capacity=null){
   data.channels[0].history={selector,capacity};
   return data;
 }
+test('a visible connection refreshes only on change, follows its pinned selector across reorder, and drops deleted packets',async()=>{
+  const {data,archive,items,body}=inlineFixture();
+  let page={items:items.slice(1),next:null};
+  const v=await view(withHistory(data),a=>a.op==='conversation_history'?emptyHistory():Response.json(page));
+  const ticks=[];
+  v.win.setTimeout=(fn,ms)=>{ticks.push({fn,ms});return 123;};
+  await v.channel().onclick();
+  assert.equal(ticks.length,0);
+  await v.get('Events').onclick();
+  assert.equal(ticks.length,1);
+  const tick=async()=>{const {fn,ms}=ticks.shift();assert.equal(ms,5000);await fn();};
+  const before=v.calls.length;
+  await tick();
+  assert.deepEqual(v.calls.slice(before),[{op:'activity'}]);
+  assert.equal(payloads(v).length,1);
+  const local=structuredClone(data.channels[0]);
+  page={items,next:null};
+  const fresh={asOf:Date.now(),channels:[{status:'active',history:{selector:'other'}},local],
+    events:[{...data.events[0],channel:1,at:Date.now()},{channel:0,kind:'permission',at:Date.now(),label:'Out of scope'}]};
+  v.change(fresh);
+  await tick();
+  assert.deepEqual(v.calls.at(-1),inlinePage(archive));
+  assert.equal(payloads(v).length,2);
+  assert.ok(v.get(body));
+  assert.doesNotMatch(v.strings(),/Out of scope/);
+  local.history.generation=[1,0];
+  page={items:[],next:null};fresh.events=[];
+  await tick();
+  assert.equal(payloads(v).length,0);
+  assert.ok(!v.get('signed-data'));
+  await v.get('Details').onclick();
+  const end=v.calls.length;
+  await tick();
+  assert.equal(v.calls.length,end);
+  assert.equal(ticks.length,0);
+});
+test('the active log starts on an empty archive, resumes after a transient failure, and forgets a revoked peer',async()=>{
+  const {data,archive,items}=inlineFixture();
+  const initial=withHistory(structuredClone(data));delete initial.channels[0].archive;initial.events=[];
+  let fail=true;
+  const v=await view(initial,a=>a.op==='conversation_history'?emptyHistory():
+    fail?Response.reject(Error('offline')):Response.json({items,next:null}));
+  const ticks=[];
+  v.win.setTimeout=(fn,ms)=>{ticks.push({fn,ms});return 100;};
+  await v.channel().onclick();
+  await v.get('Events').onclick();
+  assert.equal(payloads(v).length,0);
+  v.change(withHistory(data));
+  await ticks.shift().fn();
+  assert.equal(v.calls.at(-1).archive,archive);
+  assert.ok(v.get('Reconnecting'));
+  assert.equal(ticks[0].ms,15000);
+  fail=false;
+  await ticks.shift().fn();
+  assert.equal(payloads(v).length,2);
+  v.change({...data,channels:[{...data.channels[0],status:'revoked'}]});
+  await ticks.shift().fn();
+  assert.equal(payloads(v).length,0);
+  assert.equal(ticks.length,0);
+  assert.ok(!v.get('signed-data'));
+});
+
 test('history remains readable without a limit editor for existing capped and uncapped connections',async()=>{
   assert.doesNotMatch(client,/history_limit|history-limit-editor|capacityControl/);
   for(const capacity of [null,2]){
@@ -879,7 +942,7 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   await v.get('Events').onclick();
   assert.equal(messages().length,0);
   assert.ok(payloads(v).some(n=>n.tag==='pre' && JSON.parse(n.textContent).kind==='agent.read.ok'));
-  assert.ok(!v.get('synthetic-preview-only') && !v.get('View saved message'));
+  assert.ok(v.get('synthetic-preview-only') && !v.get('View saved message'));
   await eventRows(v).find(n=>n.tag==='button' && rowText(n).includes('agent.read.ok')).onclick();
   v.get('View saved message').onclick();
   await new Promise(done=>setImmediate(done));

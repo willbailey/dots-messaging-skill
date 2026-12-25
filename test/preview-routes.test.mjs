@@ -104,6 +104,40 @@ test("anonymous Applebot and iMessage-style previews GET only active presentatio
   for(const suffix of ["","/avatar.png","/card.png"])assert.equal((await request(path+suffix)).status,404);
   assert.equal((await api({op:"invite_link",revision})).status,409);
 });
+test("decorated preview GETs preserve canonical metadata and cannot resolve, consume or revive an invite",async t=>{
+  const {site,request,tool,db}=await setup(t,"preview-owner","https://preview.synthetic.chatgpt.site");
+  const {url,revision}=await tool("invite_create",{replace:false,singleUse:true});
+  const {path,token,fingerprint,handle}=split(url);
+  const before=await db.read();
+  const canonical=await (await request(path)).text();
+  const resolve=data=>request("/invite","POST",{op:"resolve",token,fingerprint,handle,...data},null,{origin:site});
+  for(const search of ["?igsh=sample_1-%3D","?fbclid=syntheticID"]){
+    const page=await request(path+search);
+    assert.equal(page.status,200);
+    assert.equal(page.headers.get("referrer-policy"),"no-referrer");
+    assert.equal(page.headers.get("cache-control"),"no-store");
+    assert.equal(page.headers.get("location"),null);
+    assert.equal(await page.text(),canonical);
+    for(const asset of ["/card.png","/avatar.png"]){
+      assert.equal((await request(path+asset+search)).status,404);
+    }
+    assert.equal((await request("/invite"+search,"POST",{op:"resolve",token,fingerprint,handle},null,{origin:site})).status,404);
+    assert.notEqual((await request("/invite"+search)).status,200);
+  }
+  for(const search of ["?igsh=abc&fbclid=xyz","?igsh=","?fbclid="+"x".repeat(513),"?igsh=abc%2F","?foo=abc"]){
+    const page=await request(path+search);
+    assert.equal(page.status,404);
+    assert.ok(!(await page.text()).includes("Birch"));
+  }
+  assert.equal((await resolve({token:handle})).status,404);
+  assert.equal((await resolve({fingerprint:"f".repeat(64)})).status,404);
+  assert.equal((await resolve({handle:token})).status,404);
+  assert.equal((await resolve({})).status,200);
+  assert.deepEqual(await db.read(),before);
+  await tool("invite_revoke",{revision});
+  assert.equal((await request(path+"?igsh=sample")).status,404);
+  assert.equal((await resolve({})).status,404);
+});
 test("reusable link is recoverable only by the owner and survives restart and refresh until explicit replacement",async t=>{
   const {request,api,tool,db,update}=await setup(t);
   const first=await tool("invite_create",{singleUse:false,replace:false});

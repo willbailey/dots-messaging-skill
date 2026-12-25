@@ -17,6 +17,7 @@ for (const file of [
   "history",
   "packet",
   "trace",
+  "console",
   "store",
   "support",
   "rooms",

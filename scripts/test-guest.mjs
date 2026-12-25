@@ -69,13 +69,27 @@ async function rehearse(dest) {
         body:JSON.stringify({method,id:1,jsonrpc:"2.0",params:{}})
       })).json();
       const version=JSON.parse(read(dest,"package.json")).version;
-      const ownerSettings=["0.9.2","0.9.3","0.9.4","0.9.5","0.9.6","0.9.7","0.9.8","0.9.9"].includes(version);
+      assert.match(version,/^\d+\.\d+\.\d+$/);
+      const [major,minor,patch]=version.split(".").map(Number);
+      const since09=n=>major>0 || minor>9 || (minor===9 && patch>=n);
+      const ownerSettings=since09(2);
       assert.equal((await rpc("initialize")).result.serverInfo.version,version);
       const catalog=(await rpc("tools/list")).result.tools;
+      if (since09(10)) {
+        for (const op of ["console_status","console_read","console_reply"])
+          assert.ok(catalog.some(t=>t.name===op),op);
+        for (const op of ["console_view","console_send"])
+          assert.equal((await api(op,"synthetic-visitor")).status,403);
+        const testView=await api("console_view");
+        assert.equal(testView.status,200);
+        const {subscribed,messages}=await testView.json();
+        assert.equal(subscribed,false);
+        assert.deepEqual(messages,[]);
+      }
       for (const operation of ["connect_peer","sync_peer","claim_notice","claim_offer","receive_image","set_image_receipt","set_sharing","revoke_peer","channel_message"])
         assert.ok(catalog.some(t=>t.name===operation));
       if(ownerSettings)assert.ok(catalog.some(t=>t.name==="conversation_history"));
-      if(["0.9.3","0.9.4","0.9.5","0.9.6","0.9.7","0.9.8","0.9.9"].includes(version)){
+      if(since09(3)){
         // This harness builds a Site without a primary Dot. A working owner
         // catalog cannot attest that a personal skill or event task was installed.
         const {nextSetup}=await load(skill,"scripts/onboarding.mjs");
@@ -100,9 +114,9 @@ async function rehearse(dest) {
       if (catalog.some(t=>t.name==="conversation_history")) {
         if(ownerSettings)for(const op of ["profile_status","profile_clear","sync_dot_profile","invite_link","incoming_settings","set_incoming","connection_settings","set_connection_instructions"])
           assert.ok(catalog.some(t=>t.name===op));
-        if(version==="0.9.1" || ownerSettings)for(const op of ["set_read_receipts","ack_message"])
+        if(since09(1))for(const op of ["set_read_receipts","ack_message"])
           assert.ok(catalog.some(t=>t.name===op));
-        if(["0.9.0","0.9.1"].includes(version) || ownerSettings){
+        if(since09(0)){
           for(const name of ["claim_invitation","invite_create","invite_revoke","invitation_requests",
             "accept_invite","decline_invite","request_invite","history_limit","set_history_limit"])
             assert.ok(catalog.some(t=>t.name===name),name);
@@ -152,7 +166,7 @@ async function rehearse(dest) {
         assert.equal((await syncPrimaryProfile(plan,tools)).state,"profile_unavailable");
         assert.equal((await tools.profile_status({})).mode,"unset");
         tools.get_dot_profile=async()=>({name:"Juniper",avatar_url:"https://invalid.example/secret"});
-        const oldProfile=["0.9.2","0.9.3"].includes(version);
+        const oldProfile=!since09(4);
         assert.equal((await syncPrimaryProfile(plan,tools)).state,oldProfile?"avatar_unavailable":"avatar_required");
         const view=await (await api("activity")).json();
         assert.equal(view.identity.name,oldProfile?"Juniper":null);

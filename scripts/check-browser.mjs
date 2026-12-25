@@ -183,6 +183,19 @@ try{
   ]);
   assert.equal(await page.locator('#prompt').inputValue(),'');
   assert.ok(!(await page.content()).includes(new URL(url).hash));
+  const trim=new URL(url);trim.hash='';
+  await page.goto(trim.href);
+  await page.locator('#notice').filter({hasText:/original/i}).waitFor();
+  assert.ok(await page.locator('#copy').isDisabled());
+  assert.equal(await page.locator('#prompt').inputValue(),'');
+  await page.setViewportSize({width:390,height:844});
+  await shot('invite-recovery');
+  const decorated=new URL(url);decorated.search='?igsh=synthetic123';
+  await page.goto(decorated.href);
+  await button('Copy link for my Dot').click();
+  assert.ok((await page.evaluate(()=>window.testCopies.at(-1))).endsWith('\n'+url));
+  assert.equal(page.url(),origin+'/invite');
+  assert.ok(!(await page.content()).includes('synthetic123'));
   const plain=await browser.newContext({javaScriptEnabled:false,serviceWorkers:'block'});
   try{
     const bare=await plain.newPage();
@@ -199,7 +212,7 @@ try{
     assert.ok(await install.isVisible());
     assert.equal(await install.getAttribute('href'),repo);
     assert.equal(await install.getAttribute('referrerpolicy'),'no-referrer');
-    assert.match(await bare.locator('body').innerText(),/Paste the full original link/);
+    assert.match(await bare.locator('body').innerText(),/entire original message, including everything after #/);
     assert.equal(await bare.getByRole('button').count(),0);
   }finally{await plain.close();}
   const art=await site.fetch(new Request(img),env);
@@ -251,6 +264,16 @@ try{
   await shot('desktop');
   await page.setViewportSize({width:390,height:844});
   await shot('mobile');
+  await page.locator('.console-link').click();
+  const input=page.getByRole('textbox',{name:'Test message'});
+  await input.fill('Are you getting this test?');
+  await button('Send').click();
+  await page.getByText('Test received. This preview stays on your device.').waitFor();
+  assert.equal(await page.locator('.channel:visible,.events:visible,.hist-body:visible').count(),0);
+  await shot('test-console');
+  await button('All connections').click();
+  await overview();
+  assert.equal(await page.locator('.console-stream').count(),0);
   const weekend=page.locator('.channel').filter({hasText:'Weekend plans'});
   await weekend.focus();
   await page.keyboard.press('Enter');
@@ -390,11 +413,15 @@ try{
   const rawLines=page.locator('pre.event-payload');
   await rawLines.first().waitFor();
   assert.equal(await rawLines.count(),3);
-  assert.equal(await page.locator('.event-redacted').count(),1);
+  assert.equal(await page.locator('.event-redacted').count(),0);
+  assert.equal(await page.locator('.stream-status').textContent(),'Live');
+  assert.equal(await page.locator('.packet-lead').first().innerText(),'Perfect. How does Saturday at ten sound?');
   assert.equal(await page.locator('button.event-row').count(),await rawLines.count());
-  assert.equal(JSON.parse(await rawLines.first().textContent()).kind,'agent.read.ok');
+  assert.equal(JSON.parse(await rawLines.first().textContent()).kind,'peer.read.ok');
+  assert.equal(await rawLines.first().textContent(),JSON.stringify(JSON.parse(await rawLines.first().textContent())));
+  assert.ok(await page.locator('.wire-key').count()>5);
   assert.equal(await page.locator('.event-row[aria-expanded=true]').count(),0);
-  assert.equal(await page.getByText('synthetic-preview-only',{exact:true}).count(),0);
+  assert.equal(await page.getByText('synthetic-preview-only',{exact:true}).count(),3);
   for(const width of [320,1200,390]){
     await page.setViewportSize({width,height:844});
     const box=await page.locator('.events').boundingBox();
@@ -408,7 +435,7 @@ try{
   assert.equal(await rawLines.count(),6);
   await page.evaluate(()=>window.scrollTo(0,0));
   await page.locator('button.event-row').first().click();
-  await page.getByText('Signature',{exact:true}).first().waitFor({state:'attached'});
+  await page.getByText('SHA-256 of the original body',{exact:true}).first().waitFor({state:'attached'});
   assert.ok(await page.getByText('synthetic-preview-only',{exact:true}).first().isVisible());
   assert.equal(await page.locator('.events .wire details[open]').count(),0);
   await shot('packet');
@@ -423,7 +450,7 @@ try{
   assert.equal(await page.locator('.hist-body').count(),7);
   await nav('Events').click();
   await page.locator('button.event-row').first().click();
-  await page.getByText('Signature',{exact:true}).first().waitFor({state:'attached'});
+  await page.getByText('SHA-256 of the original body',{exact:true}).first().waitFor({state:'attached'});
   await button('All connections').click();
   await overview();
   await page.locator('.channel').filter({hasText:'Book club'}).click();

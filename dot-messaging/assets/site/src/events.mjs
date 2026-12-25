@@ -1,4 +1,5 @@
 import {inviteNotice} from "./invites.mjs";
+import {consoleRoom,consoleWake} from "./console.mjs";
 import {recordExchange} from "./trace.mjs";
 import {canPeerWake} from "./peers.mjs";
 import {
@@ -35,7 +36,7 @@ const schema = (properties) => ({
 export const catalog = {
   name: eventName,
   description:
-    "An eligible message or private connection status mention. Resolve the ID locally. Never approve on wake.",
+    "An eligible message, private connection status or isolated Test mention. Resolve the ID locally. Never approve on wake.",
   delivery: ["webhook"],
   inputSchema: schema({
     room: { type: "string", description: "Local room ID or local link ID" },
@@ -96,6 +97,15 @@ function canWatch(s, id, now) {
     check(l.mode !== "off" && (currentWatch(l,now) || l.connection?.state==="pending"), "enable_watch_first", 403);
   }
 }
+async function watchConsoleOrRoom(s,room,mode,now) {
+  if(s.directOnly && !s.rooms.some(r=>r.id===room) && !s.links.some(l=>l.id===room) &&
+     s.inviteRoute!==room && room===await consoleRoom(s)){
+    check(mode==="mentions","bad_event");
+    return true;
+  }
+  canWatch(s,room,now);
+  return false;
+}
 // Only emit fixed vocabulary. Never expose the request, key, query string,
 // arbitrary path components, full hostname, challenge, or response body.
 export function callbackShape(raw) {
@@ -143,9 +153,9 @@ export async function subscription(ctx, p, owner, remove = false) {
   secretBytes(d.secret);
   const ttl = p.ttlMs ?? 86400000;
   check(Number.isSafeInteger(ttl) && ttl > 0, "bad_ttl");
-  const { cached, kid } = await db.change((s) => {
+  const { cached, kid } = await db.change(async (s) => {
     check(s.owner === owner, "forbidden", 403);
-    canWatch(s, room, clock());
+    await watchConsoleOrRoom(s,room,mode,clock());
     rate(s, "subscribe", clock(), 12);
     const old = s.subs.find(
       (x) =>
@@ -177,15 +187,15 @@ export async function subscription(ctx, p, owner, remove = false) {
       throw new Fault("challenge_failed", 502);
     }
   }
-  return db.change((s) => {
+  return db.change(async (s) => {
     check(s.owner === owner && s.key.kid === kid, "forbidden", 403);
-    canWatch(s, room, clock());
+    const testing=await watchConsoleOrRoom(s,room,mode,clock());
     const prev = s.subs.find((x) => x.id === id);
     const target=[...s.rooms,...s.links].find(x=>x.id===room);
     // A retry may refresh its own URL/secret. Do not install a second
     // owner task for this relationship under a different callback.
     if(s.inviteRoute===room)check(mode==="mentions","bad_event");
-    if (target?.connection || target?.invitation || s.inviteRoute===room)
+    if (target?.connection || target?.invitation || s.inviteRoute===room || testing)
       check(prev || !s.subs.some(x=>x.room===room),"subscription_exists",409);
     check(prev || s.subs.length < 12, "subscription_limit");
     const exp = clock() + Math.min(ttl, 7 * 86400000);
@@ -197,6 +207,9 @@ export async function subscription(ctx, p, owner, remove = false) {
       secret: d.secret,
       verified: cached || start,
       exp,
+      // A renewal preserves a test session. Recreating an unsubscribed
+      // callback with the same deterministic subscription ID never does.
+      ...(testing?{consoleEpoch:prev?.consoleEpoch??uid()}:{}),
     };
     if (prev?.secret && prev.secret !== d.secret)
       Object.assign(sub, { old: prev.secret, oldUntil: clock() + 60000 });
@@ -216,6 +229,8 @@ export async function subscription(ctx, p, owner, remove = false) {
 export function dispatcher(ctx, network) {
   const { db, clock } = ctx;
   async function attempt(job) {
+    if(job.console && (job.peer || job.remote || job.peerEpoch || job.channel || job.invite || job.control))
+      return 403;
     if (job.peerEpoch) {
       const grant=await network.peer("check",job);
       if (!grant.eligible || grant.mention!==job.mention) return 403;
@@ -251,8 +266,10 @@ export function dispatcher(ctx, network) {
     }
     const sub = s.subs.find((x) => x.id === job.sub && x.exp > now);
     if (!sub || sub.room!==job.room || !["all","mentions"].includes(sub.mode)) return 403;
-    canWatch(s, job.room, now);
-    if(job.invite){
+    if(!job.console)canWatch(s, job.room, now);
+    if(job.console || sub.consoleEpoch){
+      if(job.room!==await consoleRoom(s) || !consoleWake(s,job,sub,now))return 403;
+    }else if(job.invite){
       if(inviteNotice(s,job.room,job.message,now)?.route!==sub.id)return 403;
     }else if (job.peerEpoch) {
       const row=[...s.rooms,...s.links].find(x=>x.id===job.room);
@@ -326,9 +343,10 @@ export function dispatcher(ctx, network) {
       await ctx.sleep(250 * 2 ** job.attempt);
     }
   }
-  return async ({invitesOnly=false}={}) => {
+  return async ({invitesOnly=false,consoleEvent}={}) => {
     const { s } = await db.read();
     const ids = s.jobs
+      .filter(j=>consoleEvent ? j.console && j.id===consoleEvent : !j.console)
       .filter((j) => (!invitesOnly || j.invite) && j.exp > clock() && (!j.lease || j.lease <= clock()))
       .map((j) => j.id);
     while (ids.length) await Promise.all(ids.splice(0, 2).map(run));

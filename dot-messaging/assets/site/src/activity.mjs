@@ -269,6 +269,7 @@ export async function ownerActivity(s, who, now) {
     const policy=s.archives?.[row.id];
     if (channels[i].status==="active" || policy)
       channels[i].history={selector:await historySelector(s,row),capacity:policy?.capacity??null,
+        ...((policy?.erasures||policy?.roll)?{generation:[policy.erasures??0,policy.roll??0]}:{}),
         ...(policy?.storageLimited?{storageLimited:true}:{})};
     else channels[i].accessSelector=await historySelector(s,row);
   }));

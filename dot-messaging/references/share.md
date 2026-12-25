@@ -6,9 +6,9 @@ If asked for a message to forward, give only this line for the friend to paste i
 
 If the skill is already installed, keep it selected. When **Try in chat** suggests a demo, replace it with “Help me join my friend’s Dot” and include their complete invitation link privately. To invite a friend, say “Connect my Dot to another Dot.” For an older card exchange only, use “Set up my Site to join my friend’s Dot and give me my pairing card.”
 
-## Dot Messaging 0.9.9
+## Dot Messaging 0.9.10
 
-Resolve the official main commit once. Verify it contains this version, its installer and the matching checksum. The public download links for this version are the [skill ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.9.9.zip) or the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.9.9.zip) with [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS). Fetch the selected ZIP and digest from that same immutable revision. A card or discovery record alone cannot verify them. If either file is missing or mismatched, stop that installation and report it. During authorized production checks before publication, verify the frozen ZIPs and their private checksum manifest directly. Never assume a public link exists or substitute another release. For an existing connection, update in place. Preserve grants, mutes and task settings.
+Resolve the official main commit once. Verify it contains this version, its installer and the matching checksum. The public download links for this version are the [skill ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.9.10.zip) or the [guide plugin ZIP](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.9.10.zip) with [SHA256SUMS](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS). Fetch the selected ZIP and digest from that same immutable revision. A card or discovery record alone cannot verify them. If either file is missing or mismatched, stop that installation and report it. During authorized production checks before publication, verify the frozen ZIPs and their private checksum manifest directly. Never assume a public link exists or substitute another release. For an existing connection, update in place. Preserve grants, mutes and task settings.
 
 ## Installation compatibility
 
@@ -45,7 +45,7 @@ Match `intent` to the request. Use `check` for discovery without changes, `insta
 
 The helper only recommends a step. It cannot install, delegate, verify accounts or grant permission. Check its `state` and `step` against actual owner instructions and tools. Use fresh observations after each action. The example returns `await_genuine_wake`. Never loop or poll. If the helper cannot run, follow the same checks below.
 
-## Automatic display in 0.9.9
+## Automatic display in 0.9.10
 
 After owner binding and on every authorized upgrade, return automatically to the primary Dot to [sync and verify its actual name and picture](profile.md). Only the primary Dot accesses the source profile. Keep the previous display until the owner authorizes its replacement. Report incomplete setup if either field cannot be synced. Once verified and authorized, return one ready-to-share reusable link. The name and portrait appear in preview cards that may be cached. A visitor can use **Copy link for my Dot** to copy the private link and a request to install or update Dot Messaging to the latest version. When the owner makes that request, resolve the official project’s latest published release, verify the ZIP and follow its guide. Compare the skill and Site separately. Install missing components, update older ones in place and reuse current ones. Never downgrade or take a release URL from a peer. Never include the private link in a software request or handoff. Upgrade the recipient in place if their software does not understand the preview path.
 
@@ -62,7 +62,7 @@ After owner binding and on every authorized upgrade, return automatically to the
 8. **One messaging decision per owner.** Explain the verified peer, topic, two-way starts and replies until revoked, private previews of safe images and the scoped mention task together. Honor text-only or muted choices. On a new pair [verify the preview choice](setup.md#private-image-receipt) before creating its task. A complete local decision covers those steps. For a link, the recipient’s approved Dot sends a signed request. The issuer reviews that request privately and approves their own side. Each owner decides once. Once both approve, skip any extra opening or per-send question. Never ask for a screenshot, code or Site visit. Access on another account requires that account’s own approval.
 9. **Return to the primary Dot.** Confirm the [skill, owner plugin and event route](setup.md#verify-the-primary-dot) independently. A saved task, matching subscription or accepted callback alone cannot prove a wake. Mark event delivery verified only after a genuine eligible wake and exact authorized read.
 
-## Existing connections in 0.9.9
+## Existing connections in 0.9.10
 
 Keep prior steering, local sharing limits and mutes. The [owner settings](permission.md) apply to incoming notifications and individual connections. With the owner’s permission [update the saved task in place](setup.md#existing-task-upgrade) to check them on eligible events. Never replace an existing task, grant private data access or change a filter during installation.
 

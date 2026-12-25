@@ -28,6 +28,17 @@ assert.equal(info.version,site.version,'Worker and Site package disagree');
 assert.equal(pkg.version,site.version,'Skill and Site package disagree');
 const catalog=(await meta('tools/list')).tools;
 const schema=name=>catalog.find(t=>t.name===name)?.inputSchema;
+for(const [name,fields] of Object.entries({
+  console_status:[],console_read:['room','message'],console_reply:['room','message','text']
+})){
+  assert.deepEqual(schema(name)?.required,fields,name+' input contract');
+  assert.equal(schema(name).additionalProperties,false);
+  assert.ok(read('dot-messaging/references/protocol.md').includes(name),name+' missing from reference');
+}
+assert.equal(schema('console_reply').properties.text.maxLength,500);
+for(const doc of ['README.md','GUIDE.md','PROTOCOL.md','dot-messaging/references/protocol.md'])
+  assert.ok(read(doc).includes('Test console'),doc+' missing console guidance');
+assert.ok(read('GUIDE.md').includes('mentions-only `room.message`'));
 for (const name of ['sync_peer','channel_message']) {
   assert.equal(schema(name)?.properties.preferPeer.type,'boolean');
   assert.ok(!schema(name).required.includes('preferPeer'));
@@ -44,7 +55,7 @@ for (const op of ['incoming_settings','connection_settings','set_incoming','set_
 assert.ok(schema("set_sharing").properties.expiresAt);
 assert.ok(read('GUIDE.md').includes('Incoming messages and permissions'));
 assert.ok(!/private candidate reports|in private testing|public installer remains/i.test(
-  read('GUIDE.md')+read('dot-messaging/references/share.md')+read('CHANGELOG.md').split('## 0.9.1')[0]));
+  read('GUIDE.md')+read('dot-messaging/references/share.md')+read('CHANGELOG.md').split(/^## 0\.9\.1\s/m)[0]));
 for(const doc of ['GUIDE.md','dot-messaging/SKILL.md','dot-messaging/references/share.md','dot-messaging/references/setup.md']) {
   const guide=read(doc);
   for(const concept of ['primary Dot','Work','Codex']) assert.ok(guide.includes(concept),doc+' missing '+concept);
@@ -109,11 +120,12 @@ for(const path of ['GUIDE.md','dot-messaging/references/activity.md','PROTOCOL.m
     'dot-messaging/SKILL.md','dot-messaging/references/protocol.md']){
   const guide=read(path);
   for(const phrase of ['timeline','newest first','Older events','redacted','up to 20 saved packets',
-      'Settings → Site activity','only recent','Original signed bodies appear inline immediately',
-      'never preload packet bodies','Tap a line for extras','signature','SHA-256'])
+      'Settings → Site activity','only recent','original compact signed body','highlighted JSON',
+      'never preload packet bodies','Fields only','signature','SHA-256','five seconds',
+      '`peer.deliver`','`peer.read.ok`'])
     assert.ok(guide.includes(phrase),path+' missing '+phrase);
   assert.match(guide,/formatted JSON/i,path+' missing optional formatted view');
-  assert.doesNotMatch(guide,/View protocol|Saved packets|Back to recent|About these events|first page of metadata|original body and signature on selection/,
+  assert.doesNotMatch(guide,/View protocol|Saved packets|Back to recent|About these events|first page of metadata|original body and signature on selection|Tap a line for extras such as the signature|Current peer-to-peer (packets|envelopes) carry a/,
     path+' still refers to a retired Events control');
 }
 for(const path of ['GUIDE.md','dot-messaging/references/activity.md','PROTOCOL.md']){
@@ -122,8 +134,13 @@ for(const path of ['GUIDE.md','dot-messaging/references/activity.md','PROTOCOL.m
     assert.ok(guide.includes(phrase),path+' missing '+phrase);
 }
 for(const path of ['PROTOCOL.md','dot-messaging/references/protocol.md']){
-  for(const phrase of ['`protocol_page`','`inline:true`','metadata only'])
+  for(const phrase of ['`protocol_page`','`inline:true`','metadata only','`boundPackets:1`',
+      '`peer.check.ok`','`commitment`'])
     assert.ok(read(path).includes(phrase),path+' missing '+phrase);
+}
+for(const token of ['dot-room/peer-packet/1','boundPackets']){
+  assert.ok(read('dot-messaging/references/protocol.md').includes(token));
+  assert.ok(read('dot-messaging/assets/site/src/peers.mjs').includes(token));
 }
 assert.match(read('README.md'),/up to 20 saved packets inline/);
 const ddl=read('dot-messaging/assets/site/drizzle/0001_owner_history.sql');

@@ -30,7 +30,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
     time.title = when(ms);
     return time;
   };
-  let ownerIcon, navigate;
+  let ownerIcon, navigate, liveTimer;
   // History entries contain a fresh opaque key. No topic, peer or selector
   // goes in a URL. Forgetting the dashboard also forgets the key map.
   window.addEventListener('popstate', e => navigate?.(e.state));
@@ -56,6 +56,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
   }
   function forget() {
     generation++;
+    clearTimeout(liveTimer);
     navigate = null;
     for(const key of editors.keys())closeEditor(key);
     if (typeof cleanupIdentity === 'function') cleanupIdentity();
@@ -95,9 +96,8 @@ export async function activityDashboard({call, add, list, status, when, historyB
     if (terminal) {
       if(exact) {
         if(!inline)block(panel,'Raw signed packet',packet.body);
-        block(panel,'Signature',packet.sig);
+        if(!inline)block(panel,'Signature',packet.sig);
       } else {
-        add(panel,'p','Redacted for privacy. Original body and signature unavailable.','wire-warning');
         if(!inline)block(panel,'Retained fields',JSON.stringify(fields,null,2));
       }
       block(panel,'SHA-256 of the original body',digest);
@@ -131,7 +131,6 @@ export async function activityDashboard({call, add, list, status, when, historyB
       }
     }
     if(terminal)return;
-    if (!exact) add(panel,'p','Redacted for privacy. Only recognized fields were kept. The original body and signature are unavailable.','wire-warning');
     if (fields && typeof fields === 'object') {
       block(panel, exact ? 'Formatted body' : 'Retained fields', JSON.stringify(fields,null,2));
     }
@@ -179,6 +178,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
       ['connection','Connections'],['notification','Notifications'],['attachment','Attachments']];
     for (const [value,label] of categories) add(kinds,'option',label).value = value;
     kinds.value='';
+    const live=add(journal,'span','','stream-status');
     const feed=add(journal,'ol','','events');
     const earlierError=add(journal,'p','Couldn’t load earlier events.','hint');
     earlierError.setAttribute('role','status');
@@ -282,8 +282,94 @@ export async function activityDashboard({call, add, list, status, when, historyB
     }
     const topic = (c, i) => c.topic || (c.status === 'unverified' ? 'Unverified invitation' :
       c.status === 'revoked' ? 'Revoked connection' : 'Channel') + ' ' + (i + 1);
+    function testConsole(valid){
+      journal.hidden=info.hidden=true;
+      historyTools.hidden=false;
+      const back=add(head,'button','All connections','back-link');
+      back.onclick=()=>{if(valid())leave();};
+      add(head,'h2','Test console','peer-title');
+      add(head,'p','Only you and your Dot · Last 15 minutes','console-context');
+      const transcript=add(historyTools,'ol','','console-stream');
+      transcript.setAttribute('aria-live','polite');
+      const form=add(historyTools,'form','','console-form');
+      const field=add(form,'textarea');
+      field.setAttribute('aria-label','Test message');
+      field.rows=2;field.maxLength=500;field.placeholder='Message your Dot';
+      field.autocomplete='off';field.spellcheck=false;
+      const send=add(form,'button','Send');send.type='submit';send.disabled=true;
+      const note=add(historyTools,'p','','console-note');
+      note.setAttribute('role','status');
+      let room,ready=false,busy=false,loading=false,prev='',retry=null,readID=0;
+      const controls=()=>{send.disabled=!ready || busy || !field.value.trim();field.disabled=busy;};
+      function render(page){
+        if(!valid())return;
+        if(!page?.room || (room && room!==page.room) || typeof page.subscribed!=='boolean' ||
+          !Array.isArray(page.messages) || page.messages.length>20)throw Error();
+        room=page.room;
+        ready=page.subscribed;
+        const key=JSON.stringify(page.messages);
+        if(key!==prev){
+          prev=key;transcript.replaceChildren();
+          for(const m of page.messages){
+            for(const [author,entry] of [['You',m],['Dot',m.reply]]){
+              if(!entry || !validTime(entry.at) || typeof entry.text!=='string')continue;
+              const li=add(transcript,'li');
+              add(li,'strong',author);
+              stamp(li,entry.at);
+              add(li,'bdi',entry.text);
+            }
+          }
+        }
+        if(!ready)note.textContent='Ask your Dot to enable Test console events.';
+        else if(!retry)note.textContent=page.messages.length&&!page.messages.at(-1).reply?'Waiting for your Dot…':'';
+        controls();
+      }
+      function schedule(){
+        clearTimeout(liveTimer);
+        if(valid() && window.setTimeout)liveTimer=window.setTimeout(refresh,5000);
+      }
+      async function refresh(){
+        if(!valid() || !foreground())return;
+        if(loading || busy)return schedule();
+        loading=true;
+        const id=++readID;
+        try{
+          const page=await call('console_view');
+          if(id===readID && valid())render(page);
+        }catch{
+          if(valid() && id===readID){
+            ready=false;prev='';transcript.replaceChildren();controls();
+            note.textContent='Reconnecting…';
+          }
+        }finally{loading=false;if(valid())schedule();}
+      }
+      form.onsubmit=async e=>{
+        e.preventDefault();
+        if(!valid() || busy || !ready || !foreground())return;
+        const text=field.value.trim();
+        if(!text || text.length>500)return;
+        if(retry?.text!==text)retry={text,clientId:window.crypto.randomUUID()};
+        busy=true;readID++;controls();note.textContent='Sending…';
+        try{
+          const page=await call('console_send',retry);
+          if(!valid())return;
+          render(page);
+          retry=null;field.value='';note.textContent=page.messages.at(-1)?.reply?'':'Waiting for your Dot…';
+        }catch{
+          if(valid())note.textContent='Send unconfirmed. Check the log before retrying.';
+        }finally{if(valid()){busy=false;controls();field.focus();schedule();}}
+      };
+      field.oninput=controls;
+      field.onkeydown=e=>{
+        if(e.key==='Enter' && !e.shiftKey && !e.isComposing){e.preventDefault();form.requestSubmit();}
+      };
+      window.scrollTo?.(0,0);
+      back.focus?.({preventScroll:true});
+      return refresh();
+    }
     function show(index, section, initialMessage) {
       if (serial !== generation || document.hidden) return;
+      clearTimeout(liveTimer);
       const frame = ++view;
       // Do not retain a previous tab's inline records in the shared controls.
       kinds.onchange=older.onclick=null;
@@ -308,8 +394,9 @@ export async function activityDashboard({call, add, list, status, when, historyB
       const panel = inPeer ? panels[index] : sitePanel;
       if (moved) panel.append(right);
       panel.hidden = false;
+      if(index==='console')return testConsole(valid);
       const c = channels[index];
-      const ref = c?.archive;
+      let ref = c?.archive;
       const selector = c?.history?.selector;
       const messages = typeof selector === 'string' && !!selector && typeof historyBrowser === 'function';
       const permission = selector || c?.accessSelector;
@@ -375,6 +462,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
         const date=add(info,'div','As of ','hint');
         stamp(date,asOf);
       }
+      live.textContent=inPeer && selector && c.status==='active'?'Live':'';
       feedTitle.hidden = inPeer;
       if(inPeer) main.className='overview terminal-open';
       let paintID=0, pending=false, cursor, failure=false, deferred=false;
@@ -387,12 +475,68 @@ export async function activityDashboard({call, add, list, status, when, historyB
           const body=d.packet?.body;
           if(typeof body!=='string' || body.length>60000 || typeof d.packet.sig!=='string')return;
           try{ if(JSON.parse(body)?.kind!==item.kind)return; }catch{return;}
-          return {body,redacted:false};
+          return {body,sig:d.packet.sig,redacted:false};
         }
         if(d.format==='redacted' && d.data && typeof d.data==='object'){
           // Never fall back to a raw envelope when only a projection was retained.
           const body=JSON.stringify(d.header?{...d.header,data:d.data}:d.data);
           return {body,redacted:true};
+        }
+      }
+      // Wrap tokens visually, without changing a single byte of copied JSON.
+      function wireBody(li,payload) {
+        const fields=JSON.parse(payload.body), d=fields?.data??fields;
+        const msg=fields.kind==='peer.read.ok'?(d.body??d):
+          fields.kind==='read.ok'?d.untrusted?.[0]:d;
+        if(typeof msg?.text==='string'){
+          const lead=add(li,'div','','packet-lead');
+          add(lead,'bdi',msg.text);
+          if(typeof msg.attachment?.name==='string')add(lead,'bdi',msg.attachment.name,'packet-file');
+        }
+        const pre=add(li,'pre','','event-payload');
+        pre.setAttribute('dir','ltr');
+        pre.setAttribute('aria-label',payload.redacted?'Retained fields':'Raw signed packet');
+        // Whitespace and punctuation are copied literally. Never parse HTML,
+        // terminal escapes or links, even for verified incoming traffic.
+        const tokens=payload.body.match(/"(?:[^"\\]|\\.)*"|[^"]+/g)??[];
+        if(tokens.length>512 || tokens.join('')!==payload.body || !pre.ownerDocument)pre.textContent=payload.body;
+        else {
+          let key='';
+          for (let i=0;i<tokens.length;i++) {
+            const part=tokens[i];
+            if(part[0]!=='"'){add(pre,'span',part,'punct');continue;}
+            if(tokens[i+1]?.trimStart().startsWith(':')){
+              key=part.slice(1,-1);
+              const line=['from','pub','id','data','ref','body','receipt','untrusted','text','binding','attachment','commitment'].includes(key);
+              const split=['to','peer','channel','iat','message','seq','digest','textHash','negotiate'].includes(key);
+              add(pre,'span',part,line?'wire-key newline':split?'wire-key wrap-key':'wire-key');
+            } else {
+              const high=key==='text'||key==='kind';
+              add(pre,'span',part,high?'wire-lit':part.length>70?'wire-long':'wire-val');
+            }
+          }
+        }
+        if(!payload.redacted){
+          const proof=add(li,'div','','wire-sig');
+          add(proof,'span','sig ');
+          add(proof,'code',payload.sig);
+        }
+      }
+      function validatePage(result,before){
+        if(!Array.isArray(result?.items) || result.items.length>20 ||
+            (result.next!==null && (!Number.isSafeInteger(result.next) || result.next<=0 ||
+              (before!==undefined && result.next>=before))) ||
+            !result.items.every(item=>typeof item?.ref==='string' && item.ref && item.ref.length<=128 &&
+              typeof item.kind==='string' && /^[a-z][a-z.]{0,47}$/.test(item.kind) &&
+              ['incoming','outgoing'].includes(item.direction) && validTime(item.at)))
+          throw Error('Invalid event list');
+      }
+      function mergePage(result){
+        for(const item of result.items){
+          const payload=retainedPayload(item);
+          if(payload)payloads.set(item.ref,payload);
+          append({at:item.at,channel:index,kind:'protocol',loaded:true,protocol:item.ref,
+            direction:item.direction,method:item.kind,label:item.kind});
         }
       }
       function append(entry) {
@@ -445,19 +589,8 @@ export async function activityDashboard({call, add, list, status, when, historyB
             const before=cursor;
             const result=await call('protocol_page',{archive:ref,inline:true,...(before?{before}:{})});
             if(!valid())return;
-            if(!Array.isArray(result?.items) || result.items.length>20 ||
-                (result.next!==null && (!Number.isSafeInteger(result.next) || result.next<=0 ||
-                  (before!==undefined && result.next>=before))) ||
-                !result.items.every(item=>typeof item?.ref==='string' && item.ref && item.ref.length<=128 &&
-                  typeof item.kind==='string' && /^[a-z][a-z.]{0,47}$/.test(item.kind) &&
-                  ['incoming','outgoing'].includes(item.direction) && validTime(item.at)))
-              throw Error('Invalid event list');
-            for(const item of result.items){
-              const payload=retainedPayload(item);
-              if(payload)payloads.set(item.ref,payload);
-              append({at:item.at,channel:index,kind:'protocol',loaded:true,protocol:item.ref,
-                direction:item.direction,method:item.kind,label:item.kind});
-            }
+            validatePage(result,before);
+            mergePage(result);
             cursor=result.next;
             if(!before || !cursor || lines.length+payloads.size>start || !result.items.length)break;
           }
@@ -506,6 +639,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
             lastDay=day;
           }
           const li=add(feed,'li','','event-line');
+          if(li.dataset && inspectable)li.dataset.ref=entry.protocol;
           const row=add(li,inspectable?'button':'div','','event-row');
           const time=add(row,'time',[date.getHours(),date.getMinutes(),date.getSeconds()]
             .map(n=>String(n).padStart(2,'0')).join(':'));
@@ -525,10 +659,8 @@ export async function activityDashboard({call, add, list, status, when, historyB
             continue;
           }
           if(payload){
-            if(payload.redacted)add(li,'span','Redacted','event-redacted');
-            const pre=add(li,'pre',payload.body,'event-payload');
-            pre.setAttribute('dir','ltr');
-            pre.setAttribute('aria-label',payload.redacted?'Retained fields':'Raw signed packet');
+            if(payload.redacted)add(li,'span','Fields only','event-redacted');
+            wireBody(li,payload);
           }
           const button=row;
           button.type='button';
@@ -573,7 +705,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
               if(payload){
                 payloads.delete(entry.protocol);
                 li.querySelector?.('.event-payload')?.remove();
-                li.querySelector?.('.event-redacted')?.remove();
+                for(const cls of ['.event-redacted','.wire-sig','.packet-lead'])li.querySelector?.(cls)?.remove();
               }
               panel.setAttribute('aria-busy','false');
               panel.replaceChildren();
@@ -583,7 +715,79 @@ export async function activityDashboard({call, add, list, status, when, historyB
         }
         if(!count && !pending && (!failure || earlierError.hidden))add(feed,'li','No events in this view.','empty');
       }
+      // Only a focused, authenticated owner looking at this connection
+      // refreshes the view. No background wake, peer request or task write.
+      const pick=(xs,id)=>xs.filter(e=>e.channel===id).map(e=>({...e,channel:index}));
+      const stampOf=(channel,recent)=>JSON.stringify([channel.archive,channel.history?.generation,channel.status,recent]);
+      let seen=stampOf(c??{},pick(events,index));
+      let syncing=false;
+      function updateLive(delay=5000){
+        if(!inPeer || !selector || !valid() || !window.setTimeout)return;
+        clearTimeout(liveTimer);
+        liveTimer=window.setTimeout(async()=>{
+          if(!valid() || !foreground())return;
+          if(pending || syncing)return updateLive();
+          syncing=true;
+          let wait=5000;
+          try{
+            const fresh=await call('activity');
+            if(!valid())return;
+            const n=fresh.channels.findIndex(row=>row.history?.selector===selector);
+            const target=fresh.channels[n];
+            if(!target || !validTime(fresh.asOf) || Math.abs(fresh.asOf-Date.now())>300000 ||
+              target.status!==c.status || target.origin!==c.origin || (ref && ref!==target.archive)){
+              forget();return;
+            }
+            const recent=pick(fresh.events,n);
+            const next=stampOf(target,recent);
+            if(next!==seen && !pending){
+              const erased=c.history?.generation!==target.history?.generation;
+              const anchor=window.scrollY>journal.offsetTop ? Array.from(feed.children).find(el=>el.dataset?.ref && el.getBoundingClientRect().top>=0) : null;
+              const y=anchor?.getBoundingClientRect().top;
+              // Reconcile using the opaque owner selector, never the index of
+              // another connection if the list was reordered in another tab.
+              const previous=erased?[]:lines.filter(e=>e.loaded);
+              const retained=erased?null:cursor;
+              if(erased){payloads.clear();feed.replaceChildren();closeDetail();}
+              ref=target.archive;
+              const page=ref?await call('protocol_page',{archive:ref,inline:true}):null;
+              if(!valid() || pending)return;
+              if(page)validatePage(page);
+              const overlaps=page?.items.some(item=>payloads.has(item.ref));
+              const maintain=overlaps && previous.length>20 && page.next!==null;
+              events=[...events.filter(e=>e.channel!==index),...recent];
+              c.archive=ref;
+              c.history=target.history;
+              lines.length=0;
+              byRef.clear();
+              if(!maintain)payloads.clear();
+              else for(const entry of previous)append({...entry,kind:'protocol',label:entry.method});
+              for(const e of recent)append(e);
+              if(page)mergePage(page);
+              cursor=maintain?retained:page?.next;
+              seen=next;
+              failure=false;
+              paint();
+              if(anchor){
+                const match=Array.from(feed.children).find(el=>el.dataset?.ref===anchor.dataset.ref);
+                if(match)window.scrollBy?.(0,match.getBoundingClientRect().top-y);
+              }
+            }
+            live.textContent='Live';
+          }catch{
+            if(!valid())return;
+            // Never leave stale data presented as a live/private session.
+            closeDetail();feed.replaceChildren();payloads.clear();lines.length=0;byRef.clear();
+            cursor=null;seen='';paintID++;older.hidden=true;
+            live.textContent='Reconnecting';wait=15000;
+          }finally{
+            syncing=false;
+            if(valid())updateLive(wait);
+          }
+        },delay);
+      }
       older.hidden=earlierError.hidden=true;
+      if(inPeer && c.status==='active')updateLive();
       if(available)return browse();
       paint();
     }
@@ -610,6 +814,9 @@ export async function activityDashboard({call, add, list, status, when, historyB
       panels.push(panel);
       bind(btn,panel,i,'connection-'+i);
     }
+    const testLink=buttons.console=add(left,'button','Test console','console-link');
+    panels.console=add(list,'div','','connection-panel');
+    bind(testLink,panels.console,'console','local-test');
     function versionOf(c) {
       if (c.origin && ['active','pending','paused'].includes(c.status)) {
         const software = c.peerSoftware;
@@ -915,4 +1122,49 @@ main.overview.terminal-open{max-width:none;margin-bottom:0;padding-inline:0;padd
 @media(max-width:34rem){
   .event-payload,.event-redacted{padding-inline:.75rem;font-size:.78rem}
 }
+
+.terminal-open .event-journal{position:relative;background:#131416}
+.terminal-open .events,.terminal-open .event-journal>.filter-events{background:#131416}
+.terminal-open .events{font:400 .81rem/1.56 ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
+.terminal-open .events .event-row{padding-block:.52rem .28rem;min-height:2.2rem}
+.terminal-open .events .event-day{font-size:.73rem;padding-top:.5rem}
+.terminal-open .events .event-line{padding-bottom:.38rem}
+.terminal-open .events .event-caption bdi:first-child{color:#fff}
+.terminal-open .events .event-dir{color:#bfc2ca}
+.terminal-open .events button.event-row:after{opacity:.46}
+.terminal-open .event-journal>.stream-status{position:absolute;right:1rem;top:.75rem;color:#b2b6bc;font:400 .75rem/1.6 ui-monospace,monospace}
+.stream-status:not(:empty):before{content:"";display:inline-block;vertical-align:.11em;width:.4rem;height:.4rem;border-radius:50%;background:currentColor;margin-right:.45rem}
+.event-payload,.wire-sig,.packet-lead,.event-redacted{padding-inline:1rem}
+.event-payload{padding-block:.18rem .35rem;font-size:.785rem;line-height:1.55}
+.wire-sig{font-size:.75rem;line-height:1.6;color:#9da1aa;word-break:break-all;padding-bottom:.44rem;user-select:text}
+.wire-sig code{display:inline;font:inherit;background:none;padding:0;margin:0;color:inherit}
+.events .wire-key,.events .wire-long{color:#a3a6af}
+.events .punct{color:#848891}
+.events .wire-val{color:#d7d9df}
+.events .wire-lit{color:#fff;font-weight:630}
+.events .newline:before{content:"";display:block}
+.events .wire-key{white-space:nowrap}
+@media(max-width:42rem){.events .wrap-key:before{content:"";display:block}}
+.packet-lead{padding-block:.15rem .6rem;color:white;white-space:pre-wrap;font-size:.95rem;line-height:1.52}
+.packet-lead:before{content:"› ";color:#a8adb6}
+.packet-file{display:block;color:#c4c7cf;font-size:.8rem}
+.event-redacted{font-size:.72rem;padding-block:.18rem}
+@media(max-width:34rem){
+  .event-payload,.wire-sig,.packet-lead,.event-redacted{padding-inline:.75rem}
+  .event-payload{font-size:.75rem}
+}
+.overview .console-link{background:none;border:0;border-radius:0;padding:1rem 0;display:flex;align-items:center;text-align:left;justify-content:start;width:100%;gap:.75rem;color:#333;font-size:.94rem}
+.console-link:before{content:">_";font:600 .88rem/1.2 ui-monospace,monospace}
+.overview .console-link:hover{background:none;color:#000}
+.console-context,.console-note{font-size:.85rem;color:#666;margin:.3rem 0 1.1rem}
+.console-stream{display:flex;flex-direction:column;gap:1.1rem;margin:1rem 0;padding:0;list-style:none}
+.console-stream li{border:0;padding:0;display:flex;gap:.5rem;align-items:baseline;flex-wrap:wrap;font-size:.87rem}
+.console-stream time{font-size:.78rem;color:#767676}
+.console-stream bdi{flex-basis:100%;white-space:pre-wrap;overflow-wrap:anywhere;font-size:1rem;line-height:1.55}
+.console-form{display:flex;align-items:end;gap:.5rem;padding:.63rem .63rem .63rem 1rem;border-radius:1.3rem;background:#f5f5f5}
+.console-form:focus-within{box-shadow:0 0 0 1.5px #888}
+.console-form textarea:focus-visible{outline:0}
+.console-form textarea{font:inherit;line-height:1.5;resize:none;flex:1;min-width:0;border:0;background:transparent;padding:.28rem 0;color:#171717}
+.console-form button{background:#181818;color:#fff;padding:.65rem 1.1rem;font-size:.9rem;border:0;border-radius:2rem}
+.console-form button:disabled{opacity:.4}
 `;

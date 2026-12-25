@@ -3,7 +3,8 @@
 // then asks for that exact body under fresh authorization when needed.
 import {saveHistory} from "./history.mjs";
 import {recordExchange} from "./trace.mjs";
-import { check, hash, bounded, identifier, uid, utf, consume, rate } from "./security.mjs";
+import { check, hash, bounded, identifier, uid, utf, consume, rate, encode, decode } from "./security.mjs";
+import { exactBoundPacket } from "./packet.mjs";
 import { boundChannel } from "./channels.mjs";
 import { currentWatch, enqueueLocal, guidance, retention } from "./rooms.mjs";
 import { stagedFile, bindFile, fileMeta } from "./files.mjs";
@@ -23,11 +24,45 @@ function peerEnvelope({c,x,role}) {
   return {room:c.binding.channel,peer:c.binding.peer,channel:c.channel,ticket:c.ticket,
     epoch:x.epoch,scope:c.binding.scope,title:c.binding.title,side:role};
 }
-function checkEnvelope(local,p,now,pin) {
-  const e=peerEnvelope(local),d=p.data;
-  e.side=e.side==="guest"?"host":"guest";
+// The two Sites already know these exact grants. Authenticate their agreement
+// without copying the ticket, transport epoch or policy into a saved packet.
+// The Site signature, pin, fresh nonce and live grant checks are still required.
+async function peerCommitment(local,p,data,proof) {
+  const {ticket,epoch,scope,title}=peerEnvelope(local);
+  // Reject a reflected private UUID even in an otherwise valid public field.
+  const visible=JSON.stringify([p.id,p.reply,data]);
+  check(!visible.includes(ticket) && !visible.includes(epoch),"invalid_peer_packet",403);
+  const key=await crypto.subtle.importKey("raw",utf(identifier(ticket)),
+    {name:"HMAC",hash:"SHA-256"},false,["sign","verify"]);
+  const bytes=utf(JSON.stringify(["dot-room/peer-packet/1",p.id,p.kind,p.from,p.to,
+    p.reply,p.iat,p.exp,identifier(epoch),scope,title,data]));
+  if (proof!==undefined) return crypto.subtle.verify("HMAC",key,decode(proof),bytes);
+  return encode(await crypto.subtle.sign("HMAC",key,bytes));
+}
+function peerPayload(local,fields,bound) {
+  const envelope=peerEnvelope(local);
+  if (!bound) return {...envelope,...fields};
+  const {room,peer,channel,side}=envelope;
+  const data={room,peer,channel,side,...fields};
+  return async header=>{
+    const commitment=await peerCommitment(local,header,data);
+    const payload={...data,commitment};
+    check(exactBoundPacket({...header,data:payload}),"invalid_peer_packet",403);
+    return payload;
+  };
+}
+async function checkEnvelope(local,p,now,pin,expected) {
+  const {ticket,epoch,scope,title,...route}=peerEnvelope(local),d=p.data;
+  route.side=route.side==="guest"?"host":"guest";
+  const bound=Object.hasOwn(d,"commitment");
   check(p.exp>now && p.from===local.c.binding.site && p.pub===local.pub &&
-    pin===local.c.binding.fingerprint && Object.keys(e).every(k=>d[k]===e[k]),"wrong_peer",403);
+    pin===local.c.binding.fingerprint && Object.keys(route).every(k=>d[k]===route[k]) &&
+    (expected===undefined || expected===bound),"wrong_peer",403);
+  if (bound) {
+    const {commitment,...data}=d;
+    check(exactBoundPacket(p) && await peerCommitment(local,p,data,commitment),"wrong_peer",403);
+  } else check(d.ticket===ticket && d.epoch===epoch && d.scope===scope && d.title===title,"wrong_peer",403);
+  return bound;
 }
 function peerItem(local,id,now) {
   const entry=local.x.log.find(m=>m.id===identifier(id));
@@ -82,7 +117,7 @@ export function canPeerWake(s,row,job,now) {
     (!row.host || currentWatch(row,now)) && job.exp>now,"ineligible",403);
   return true;
 }
-function acceptPeerReference(s,local,d,now) {
+function acceptPeerReference(s,local,d,now,bound) {
   const {row,c,x}=local;
   check(d.ref && typeof d.ref==="object","invalid_reference",403);
   const ref=peerReference(d.ref);
@@ -93,6 +128,8 @@ function acceptPeerReference(s,local,d,now) {
     [ref.digest,ref.textHash].every(v=>typeof v==="string" && /^[0-9a-f]{64}$/.test(v)),"invalid_reference",403);
   if (ref.seq===x.received) {
     check(sameReference(x.lastInbound,ref),"conflicting_retry",409);
+    const original=x.log.find(item=>item.id===ref.id);
+    check(!original || (original.boundPackets===1)===bound,"conflicting_retry",409);
     return {receipt:x.lastInbound};
   }
   check(ref.seq===x.received+1,"sequence_gap",409);
@@ -106,7 +143,7 @@ function acceptPeerReference(s,local,d,now) {
   rate(s,"peer.in:"+row.id,now,12);
   x.received=ref.seq;
   x.lastInbound=ref;
-  addPeerItem(local,{...ref,role:d.side});
+  addPeerItem(local,{...ref,role:d.side,...(bound?{boundPackets:1}:{})});
   if (ref.at+120000>now && row.mode!=="off" && (!row.host || currentWatch(row,now))) {
     enqueueLocal(s,row.id,{id:ref.id,channel:c.channel,at:ref.at,peerEpoch:x.epoch,
       from:row.host?"host":c.binding.peer,mention:row.host?c.binding.peer:"host"},now,!!row.host);
@@ -128,26 +165,26 @@ function peerRange(local,a,now,requireConsent=true) {
       entries.every((m,i)=>m.id===x.share.ids[i]),"transcript_consent_required",403);
   return entries;
 }
-function incomingPeer(s,p,now,pin) {
+async function incomingPeer(s,p,now,pin) {
   const d=p.data;
   const row=d.side==="host" ? s.links.find(l=>l.room===d.room && l.host===p.from && l.peer===d.peer)
     : s.rooms.find(r=>r.id===d.room);
   const local=livePeer(s,row,d.channel,now);
-  checkEnvelope(local,p,now,pin);
-  return local;
+  const bound=await checkEnvelope(local,p,now,pin);
+  return {local,bound};
 }
 
 // Consume the inbound nonce and validate the pinned record before any
 // callback. An already accepted sequence never needs another round trip.
-export function deliveryTarget(s,p,now,pin) {
-  const {x,row,c}=incomingPeer(s,p,now,pin);
+export async function deliveryTarget(s,p,now,pin) {
+  const {local:{x,row,c}}=await incomingPeer(s,p,now,pin);
   const ref=p.data.ref;
   check(ref && ref.seq===x.received+1,"sequence_gap",409);
   identifier(ref.id);
   return {room:row.id,channel:c.channel,epoch:x.epoch,ref:peerReference(ref)};
 }
-export function peerIncoming(s,p,now,pin,limits) {
-  const d=p.data,local=incomingPeer(s,p,now,pin);
+export async function peerIncoming(s,p,now,pin,limits) {
+  const d=p.data,{local,bound}=await incomingPeer(s,p,now,pin);
   const {x,c,role}=local;
   x.confirmed=true;
   let result;
@@ -162,13 +199,15 @@ export function peerIncoming(s,p,now,pin,limits) {
       check(m.role===role && m.body && m.digest===d.digest,"message_unavailable",403);
     }
     result={fileTransfer:limits.maxBytes>0,limits,sent:x.sent,received:x.received,
+      ...(d.boundPackets===1?{boundPackets:1}:{}),
       ...(d.reserved ? {reserved:peerReference(d.reserved)} : {}),
       pending:x.pending ? {rank:x.pending.rank,parent:x.pending.parent} : null};
   } else if (p.kind==="peer.deliver") {
-    result=acceptPeerReference(s,local,d,now);
+    result=acceptPeerReference(s,local,d,now,bound);
   } else if (p.kind==="peer.read") {
     const m=peerItem(local,d.message,now);
-    check(m.role===role && m.body && m.digest===d.digest,"message_unavailable",403);
+    check(m.role===role && m.body && m.digest===d.digest &&
+      (m.boundPackets===1)===bound,"message_unavailable",403);
     result={message:m.id,body:m.body};
   } else {
     check(p.kind==="peer.transcript","bad_action",403);
@@ -177,7 +216,7 @@ export function peerIncoming(s,p,now,pin,limits) {
       entries.every((m,i)=>d.ids[i]===m.id),"consent_mismatch",403);
     result={parts:entries.filter(m=>m.role===role).map(m=>({id:m.id,text:m.body.text}))};
   }
-  return {...peerEnvelope(local),...result};
+  return peerPayload(local,result,bound);
 }
 
 // Outbound and inbound counters are independent. The local Site owns its
@@ -199,18 +238,27 @@ export async function peerAction(ctx,op,a) {
     const local=livePeer(state,find(state),channel,now);
     check(state.key.kid===s.key.kid && state.owner===s.owner && local.pub===initial.pub &&
       local.c.binding.fingerprint===pin && local.c.ticket===initial.c.ticket &&
-      local.x.epoch===initial.x.epoch,"changed_peer",403);
+      local.x.epoch===initial.x.epoch && local.c.binding.title===initial.c.binding.title &&
+      local.c.binding.scope===initial.c.binding.scope && local.c.binding.site===initial.c.binding.site &&
+      local.c.binding.peer===initial.c.binding.peer && local.c.binding.channel===initial.c.binding.channel,
+      "changed_peer",403);
     return local;
   };
   const request=async (kind,data,fn)=>{
     const {s:st}=await db.read();
     const from=current(st,clock());
-    const reply=await exchange(st,from.c.binding.site,from.pub,"peer."+kind,
-      {...peerEnvelope(from),...data});
+    // Only the authenticated preflight for this send or the matching incoming
+    // delivery selects bound mode. Preserve that choice for recovery and reads.
+    const id=kind==="deliver"?data.ref.id:kind==="read"?data.message:null;
+    const item=id && from.x.log.find(m=>m.id===id);
+    check(!id || item,"message_unavailable",403);
+    const bound=item?.boundPackets===1;
+    const fields=kind==="check"?{...data,boundPackets:1}:data;
+    const reply=await exchange(st,from.c.binding.site,from.pub,"peer."+kind,peerPayload(from,fields,bound));
     return db.change(async state=>{
       const now=clock(), local=current(state,now);
       consume(state,reply,now);
-      checkEnvelope(local,reply,now,pin);
+      await checkEnvelope(local,reply,now,pin,bound);
       local.x.confirmed=true;
       const result=await fn(state,local,reply.data,now);
       if (kind==="deliver" || kind==="read") await recordExchange(state,local.row,reply,now);
@@ -337,7 +385,7 @@ export async function peerAction(ctx,op,a) {
     const id=uid();
     if (attachment) bindFile(st,r,c,a,id,now);
     const item={id,role,seq:++x.sent,rank:a.turn,parent,at:now,initiate,
-      client:clientId,digest,body,textHash:await hash(body.text)};
+      client:clientId,digest,body,textHash:await hash(body.text),...(d.boundPackets===1?{boundPackets:1}:{})};
     addPeerItem(local,item);
     x.pending=peerReference(item);
     return {ref:x.pending};
