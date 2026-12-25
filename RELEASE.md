@@ -38,7 +38,7 @@ Hold publication and notices. For an uncertain operation, inspect the actual dep
 
 ## Local development
 
-For the optional browser rehearsal install Playwright and its Chromium runtime in a development environment. Run `node scripts/check-browser.mjs` or set `CHROMIUM` to your local executable. The check intercepts requests locally and writes synthetic screenshots to a temporary directory.
+For browser testing install Playwright and its Chromium and WebKit runtimes in a development environment. Run `CHECK_WEBKIT=1 node scripts/check-browser.mjs` before releasing changes to invitation handling. Set `CHROMIUM` to use a local Chromium executable. The check intercepts synthetic requests locally, preserves the browser’s own Origin header and checks anonymous opening, copying, reloading and reopening. It writes synthetic screenshots to a temporary directory. This checks browser engines without sending an iMessage.
 
 Run `npm run docs:check` to check links, version alignment, installer hashes, signing behavior and the event schema. Use `npm run docs:sync` to regenerate the protocol table after a reviewed change. CI runs the checks with the tests. The standard test run includes the [peer model](test/fixtures/peer-model/README.md) and production migration tests.
 

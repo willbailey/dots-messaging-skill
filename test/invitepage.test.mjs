@@ -66,7 +66,7 @@ test("generic and invalid GETs have no identity, personalized previews or outgoi
 // contact an external service or the actual clipboard.
 function open({
   url=full,show=true,photo=true,label=name,reply={name,avatar:image},ok=true,
-  redirected=false,noClipboard=false,failHistory=false,failRead=false
+  redirected=false,noClipboard=false,failHistory=false,failRead=false,status=ok?200:403
 }={}){
   const uploads=[],copied=[],events=[];
   const elements={
@@ -83,7 +83,7 @@ function open({
   const fetch=async(path,options)=>{
     events.push("resolve");
     uploads.push({path,...options});
-    return {ok,redirected,json:async()=>{if(failRead)throw Error(fragment);return reply;}};
+    return {ok,status,redirected,json:async()=>{if(failRead)throw Error(fragment);return reply;}};
   };
   const run=new Function("document","location","history","navigator","fetch","window",
     "return (async()=>{"+inviteJs+"})()");
@@ -102,12 +102,12 @@ test("resolve clears the full path before the sole local POST and copies the exa
   const [request]=uploads;
   assert.deepEqual(JSON.parse(request.body),{op:"resolve",handle,token,fingerprint});
   assert.equal(request.method,"POST");
-  assert.equal(request.path,"/invite");
+  assert.equal(request.path,origin+"/invite");
   assert.equal(request.credentials,"omit");
   assert.equal(request.referrerPolicy,"no-referrer");
   assert.equal(request.redirect,"error");
   assert.equal(request.cache,"no-store");
-  assert.equal(request.mode,"same-origin");
+  assert.equal(request.mode,"cors");
   assert.equal(e.avatar.src,"data:image/png;base64,"+image);
   assert.equal(e.name.textContent,name);
   assert.equal(e.actions.hidden,false);
@@ -147,8 +147,8 @@ test("the visitor module strips known sharing decoration before resolution and c
     assert.deepEqual(browser.events,["/invite","resolve"]);
     assert.equal(browser.uploads.length,1);
     const [req]=browser.uploads;
-    assert.equal(req.path,"/invite");
-    assert.equal(req.mode,"same-origin");
+    assert.equal(req.path,origin+"/invite");
+    assert.equal(req.mode,"cors");
     assert.equal(req.credentials,"omit");
     assert.equal(req.redirect,"error");
     assert.equal(req.referrerPolicy,"no-referrer");
@@ -219,6 +219,30 @@ test("a preview path alone, stripped or malformed link, or failed history cleanu
     assert.equal(browser.elements.actions.hidden,true);
     assert.deepEqual(browser.copied,[]);
     assert.ok(!browser.elements.notice.textContent.includes(fragment));
+  }
+});
+
+test("a sanitized reload points to the original private message without claiming a link expired",async()=>{
+  const first=open();
+  await first.ready;
+  const fresh=open({url:first.location.href,show:false});
+  await fresh.ready;
+  assert.match(fresh.elements.notice.textContent,/Reopen the original/);
+  assert.doesNotMatch(fresh.elements.notice.textContent,/expired|unavailable|new link/i);
+  assert.equal(fresh.elements.copy.disabled,true);
+  assert.deepEqual(fresh.uploads,[]);
+});
+
+test("verification errors distinguish a rejection, rate limit and missing invitation without copying",async()=>{
+  for(const [status,notice] of [[403,/verify/],[404,/active link/],[429,/Wait/],[503,/verify/]]){
+    const b=open({ok:false,status});
+    await b.ready;
+    assert.match(b.elements.notice.textContent,notice);
+    assert.equal(b.elements.copy.disabled,true);
+    assert.ok(b.elements.actions.hidden);
+    assert.equal(b.uploads.length,1);
+    assert.deepEqual(b.copied,[]);
+    for(const secret of [handle,token,fingerprint])assert.ok(!b.elements.notice.textContent.includes(secret));
   }
 });
 

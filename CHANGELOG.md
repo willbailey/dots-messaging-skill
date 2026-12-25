@@ -1,5 +1,11 @@
 # Dot Messaging releases
 
+## 0.9.12 · Open invitations in WebKit
+
+- Fixed a valid invitation being rejected when the browser sent an opaque origin during the private check. The request goes only to the issuing Site, without cookies, referrer or redirects. The server still requires its exact origin.
+- Reopen the invitation from the original message after a refresh. The page clears the private address when it opens. A preview alone cannot recover a missing fragment.
+- Existing links, approvals and pending requests need no changes. The setup guide distinguishes installing the skill from joining a friend.
+
 ## 0.9.11 · Dark background across the Events page
 
 - Open **Events** on a connection and the header, navigation and log share the same dark terminal background. Switch tabs or return to **All connections** to restore the usual appearance.

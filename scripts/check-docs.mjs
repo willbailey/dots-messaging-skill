@@ -64,6 +64,9 @@ for (const file of ['GUIDE.md','dot-messaging/references/share.md']){
   for(const key of ['20001066','20001256','learn.chatgpt.com/docs/build-skills','Upload from your computer'])
     assert.ok(read(file).includes(key),file+' missing installation reference '+key);
 }
+for (const path of ['README.md','GUIDE.md','dot-messaging/SKILL.md','dot-messaging/references/share.md','dot-messaging/references/setup.md']){
+  assert.match(read(path),/install[- ]only/i,path+' missing installation-only guidance');
+}
 assert.ok(read('dot-messaging/references/share.md').includes('onboarding.mjs'));
 assert.ok(read('RELEASE.md').includes('real owner smoke check'));
 const ownerGuide=read('dot-messaging/references/history.md');

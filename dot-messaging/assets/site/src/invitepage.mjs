@@ -117,15 +117,27 @@ export async function invitationPage(instructions,validDecoration){
     const handle=path[1];
     if(handle && (card.hidden || !title.textContent))throw Error();
     if(!/^#[A-Za-z0-9_-]{43}\.[a-f0-9]{64}$/.test(hash)){
-      if(!handle)throw Error();
-      notice.textContent="This link is incomplete. Copy the sender’s entire original message, including everything after #, and paste it into your private Dot chat. Ask your Dot to install or update Dot Messaging and connect.";
+      notice.textContent=(!handle && !hash ? "Reopen the original invitation. This page clears the private link when it opens. " : "This link is incomplete. ")+
+        "Copy the sender’s entire original message, including everything after #, and paste it into your private Dot chat. Ask your Dot to install or update Dot Messaging and connect.";
       return;
     }
     const [token,fingerprint]=hash.slice(1).split(".");
-    const res=await fetch("/invite",{method:"POST",mode:"same-origin",credentials:"omit",
+    // WebKit can send Origin: null with same-origin mode and no-referrer.
+    // Fetch's CORS mode keeps Origin intact. The target is still this exact
+    // origin, pinned independently of document.baseURI, with redirects blocked.
+    const res=await fetch(origin+"/invite",{method:"POST",mode:"cors",credentials:"omit",
       referrerPolicy:"no-referrer",cache:"no-store",redirect:"error",
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({op:"resolve",token,fingerprint,...(handle?{handle}:{})})});
+    if(left)return;
+    if(res.status===404){
+      notice.textContent="This invitation didn’t match an active link. Check the full original link with the sender.";
+      return;
+    }
+    if(res.status===429){
+      notice.textContent="Too many attempts. Wait a minute, then reopen the original invitation.";
+      return;
+    }
     if(!res.ok || res.redirected)throw Error();
     const display=await res.json();
     if(left)return;
@@ -159,7 +171,7 @@ export async function invitationPage(instructions,validDecoration){
       }
     };
   }catch{
-    if(!left)notice.textContent="Invitation unavailable. Open the full link or ask for a new one.";
+    if(!left)notice.textContent="Couldn’t verify the invitation here. Copy the full original link into your private Dot chat and ask your Dot to connect.";
   }
 }
 export const inviteJs="await ("+invitationPage.toString()+")("+JSON.stringify(inviteInstructions)+","+validInviteDecoration.toString()+")";

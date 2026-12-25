@@ -38,6 +38,20 @@ function split(url){
   const u=new URL(url),[token,fingerprint]=u.hash.slice(1).split(".");
   return {token,fingerprint,path:u.pathname,handle:u.pathname.split("/")[2]};
 }
+test("anonymous resolution requires the exact local Origin even with a valid token and CORS request mode",async t=>{
+  const {site,request,tool,db}=await setup(t);
+  const {url}=await tool('invite_create',{replace:false,singleUse:false});
+  const {token,fingerprint,handle}=split(url);
+  const before=await db.read();
+  for(const origin of ['null',undefined,'https://other.synthetic.chatgpt.site',site]){
+    const headers={'Sec-Fetch-Mode':'cors',...(origin?{origin}:{})};
+    const response=await request('/invite','POST',{op:'resolve',token,fingerprint,handle},null,headers);
+    assert.equal(response.headers.has('access-control-allow-origin'),false);
+    assert.equal(response.status,origin===site?200:403);
+    if(origin!==site)assert.deepEqual(await response.json(),{error:'cross_origin'});
+  }
+  assert.deepEqual(await db.read(),before);
+});
 test("anonymous Applebot and iMessage-style previews GET only active presentation, never consume or send",async t=>{
   const {site,request,api,tool,db,fingerprint}=await setup(t);
   const {url,revision}=await tool("invite_create",{replace:false,singleUse:true});

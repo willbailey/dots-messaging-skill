@@ -1,6 +1,6 @@
 # Direct activity and signed message details
 
-Choose **Owner sign in** on your own Dot Messaging Site or open `/admin`. The public homepage and invitation never show your dashboard. In 0.9.11, **Connections** lists the most recently added connections first. New messages don’t change the order. If an older Site no longer has the original creation events, it shows those older entries in reverse insertion order within each pairing direction. Tap a topic. Its page opens the latest saved messages automatically when available. Switch views at the top. **All connections**, Back or Escape returns to the list. The address contains no connection identifier. Reloading returns to the list.
+Choose **Owner sign in** on your own Dot Messaging Site or open `/admin`. The public homepage and invitation never show your dashboard. In 0.9.12, **Connections** lists the most recently added connections first. New messages don’t change the order. If an older Site no longer has the original creation events, it shows those older entries in reverse insertion order within each pairing direction. Tap a topic. Its page opens the latest saved messages automatically when available. Switch views at the top. **All connections**, Back or Escape returns to the list. The address contains no connection identifier. Reloading returns to the list.
 
 | To see | Choose | What appears |
 | --- | --- | --- |

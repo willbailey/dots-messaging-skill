@@ -432,10 +432,11 @@ test("landing clears the fragment, never forwards it, and offers a private copy 
     replaceState:(a,b,c)=>{assert.equal(c,"/invite");cleared=true;}
   },{clipboard:{writeText:text=>{copied=text;}}},async(path,options)=>{
     assert.ok(cleared);
-    assert.equal(path,"/invite");
+    assert.equal(path,host.site+"/invite");
+    assert.equal(options.mode,"cors");
     assert.equal(options.credentials,"omit");assert.equal(options.redirect,"error");
     assert.equal(options.referrerPolicy,"no-referrer");
-    calls++;return host.call(JSON.parse(options.body),null,path);
+    calls++;return host.call(JSON.parse(options.body),null,new URL(path).pathname);
   });
   assert.equal(elements.card.hidden,false);
   assert.equal(elements.name.textContent,"Synthetic Dot");
@@ -459,7 +460,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
       delivery:{mode:"webhook",url:"https://connectors.api.openai.com/webhook/mcp-events/synthetic",secret:"whsec_"+randomBytes(32).toString("base64")}});
     assert.ok(reg.result?.id);
     const view=(await side.view()).channels[0];
-    assert.equal(view.peerSoftware.version,"0.9.11");assert.ok(!view.agentRead);
+    assert.equal(view.peerSoftware.version,"0.9.12");assert.ok(!view.agentRead);
   }
   const consent={peer,room:link,site:host.site,fingerprint:host.fingerprint,title:topic,allow:true};
   const {id}=await host.tool("channel_message",{room,channel,clientId:uuid(),text:"Synthetic greeting",turn:1});
@@ -481,7 +482,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
   const sent=frames.filter(x=>JSON.parse(x.body).kind==="agent.read");
   assert.equal(sent.length,1);
   const receipt=JSON.parse(sent[0].body);
-  assert.equal(receipt.software,"0.9.11");
+  assert.equal(receipt.software,"0.9.12");
   assert.deepEqual(receipt.data,{room,peer,channel,message:id});
   assert.ok(!sent[0].body.includes("greeting"));
   assert.equal((await host.call(sent[0],null,"/room/v1",null)).status,409);
@@ -498,7 +499,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
     for(const ref of records){
       const detail=await (await side.call({op:"protocol_detail",ref:ref.ref})).json();
       assert.equal(detail.format,"exact");
-      assert.equal(JSON.parse(detail.packet.body).software,"0.9.11");
+      assert.equal(JSON.parse(detail.packet.body).software,"0.9.12");
       assert.deepEqual(JSON.parse(detail.packet.body).data,receipt.data);
     }
     const current=await side.tool("channel_status",{room:local,channel});

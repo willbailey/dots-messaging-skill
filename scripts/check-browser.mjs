@@ -11,7 +11,7 @@ import {application} from '../dot-messaging/assets/site/src/worker.mjs';
 import {storage} from '../dot-messaging/assets/site/src/store.mjs';
 import {keys} from '../dot-messaging/assets/site/src/security.mjs';
 import {database} from '../dot-messaging/assets/site/scripts/local-db.mjs';
-const {chromium}=createRequire(import.meta.url)('playwright');
+const {chromium,webkit}=createRequire(import.meta.url)('playwright');
 const folder=mkdtempSync(join(tmpdir(),'dot-messaging-visual-'));
 const example=join(folder,'dashboard.html');
 execFileSync(process.execPath,['scripts/preview-activity.mjs',example]);
@@ -35,6 +35,60 @@ delete env.ROOM_SETUP;
 await tool('sync_dot_profile',{name:'Birch',origin,fingerprint,inviteRevision:'none',revision:'none',
   appearance:'png',avatar:sample,intent:'setup'});
 const {url}=await tool('invite_create',{singleUse:false,replace:false});
+// Exercise the recipient navigation with the engine's own request headers.
+// A simulated fetch, or manually adding Origin to the request, masks WebKit's
+// handling of no-referrer on a same-origin-mode POST.
+async function recipient(engine,options){
+  const browser=await engine.launch(options);
+  try{
+    const page=await browser.newPage({serviceWorkers:'block',isMobile:true,viewport:{width:390,height:844}});
+    const observed=[],unexpected=[];
+    await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{
+      writeText:async prompt=>{window.copied=prompt}
+    }}));
+    await page.route('**/*',async route=>{
+      const req=route.request(),target=new URL(req.url()),headers=new Headers(req.headers());
+      if(target.origin!==origin || target.hash || !target.pathname.startsWith('/invite') ||
+        headers.has('referer') || headers.has('cookie') || headers.has('authorization')){
+        unexpected.push('unexpected destination or header');
+        return route.abort();
+      }
+      if(req.method()==='POST' && (target.pathname!=='/invite'||req.postDataJSON().op!=='resolve')){
+        unexpected.push('unexpected action');
+        return route.abort();
+      }
+      const response=await site.fetch(new Request(target.href,{method:req.method(),headers,body:req.postDataBuffer()}),env);
+      if(req.method()==='POST')observed.push({sameSite:headers.get('origin')===origin,status:response.status});
+      await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
+    });
+    const full=new URL(url);
+    const status=await tool('profile_status',{});
+    await page.goto(url);
+    await page.waitForFunction(()=>document.querySelector('#notice') && !document.querySelector('#notice').textContent.includes('Checking'));
+    assert.deepEqual(unexpected,[]);
+    assert.deepEqual(observed,[{sameSite:true,status:200}],engine.name()+' anonymous invite resolution');
+    assert.equal(page.url(),origin+'/invite');
+    await page.locator('#copy').click({timeout:4000});
+    assert.ok((await page.evaluate(()=>window.copied)).endsWith('\n'+url));
+    await page.reload();
+    await page.locator('#notice').filter({hasText:/original/i}).waitFor({timeout:4000});
+    assert.ok(await page.locator('#copy').isDisabled());
+    await page.goto(origin+full.pathname);
+    await page.locator('#notice').filter({hasText:/incomplete/i}).waitFor({timeout:4000});
+    assert.ok(await page.locator('#copy').isDisabled());
+    assert.equal(observed.length,1);
+    // Repeat the navigation as if the user returned from a link preview.
+    await page.goto(url);
+    await page.locator('#copy').click({timeout:4000});
+    assert.ok((await page.evaluate(()=>window.copied)).endsWith('\n'+url));
+    assert.deepEqual(observed[1],{sameSite:true,status:200});
+    assert.deepEqual(unexpected,[]);
+    assert.deepEqual(await tool('profile_status',{}),status);
+    console.log(engine.name()+' anonymous invite, copy, reload and reopen passed.');
+  }finally{await browser.close();}
+}
+if(process.env.CHECK_WEBKIT==='1')await recipient(webkit,{executablePath:webkit.executablePath()});
+await recipient(chromium,{executablePath:process.env.CHROMIUM||undefined});
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined,
   args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']});
 const errors=[];
