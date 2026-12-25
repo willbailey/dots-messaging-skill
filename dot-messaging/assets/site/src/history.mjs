@@ -150,7 +150,7 @@ export function ownerArchive(db,key,home,read,change) {
       return includeMessage?{detail,message}:detail;
     });
   }
-  async function protocolPage(room,before,who,message) {
+  async function protocolPage(room,before,who,message,inline=false) {
     return protocolRead(room,who,async({bucket,binding})=>{
       const cursor=before??Number.MAX_SAFE_INTEGER;
       check(Number.isSafeInteger(cursor) && cursor>0,"invalid_page");
@@ -159,8 +159,11 @@ export function ownerArchive(db,key,home,read,change) {
         .bind(bucket,binding,cursor,tag,tag).all();
       const page=results.slice(0,20);
       const items=await Promise.all(page.map(async row=>{
-        const {ref,detail:{at,kind,direction}}=await openPacket(row,bucket,binding);
-        return {ref,at,kind,direction};
+        // The owner wire view may reuse the retained packet projection. Never
+        // include its local message link or join saved history into a page.
+        const {ref,detail}=await openPacket(row,bucket,binding);
+        const {at,kind,direction}=detail;
+        return {ref,at,kind,direction,...(inline===true && message===undefined?{detail}:{})};
       }));
       return {items,next:results.length>page.length?page.at(-1).seq:null};
     });

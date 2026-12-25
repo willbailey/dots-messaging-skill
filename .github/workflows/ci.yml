@@ -32,7 +32,7 @@ jobs:
           published="$(node -p "require('./package.json').publishedVersion")"
           unzip -q "downloads/dot-messaging-0.7.0.zip" -d "$RUNNER_TEMP/skills"
           node scripts/test-guest.mjs "$RUNNER_TEMP/skills/dot-messaging"
-          unzip -q "downloads/dot-messaging-0.9.7.zip" -d "$RUNNER_TEMP/prior"
+          unzip -q "downloads/dot-messaging-0.9.8.zip" -d "$RUNNER_TEMP/prior"
           node scripts/test-guest.mjs "$RUNNER_TEMP/prior/dot-messaging"
           unzip -q "downloads/dot-messaging-$published.zip" -d "$RUNNER_TEMP/published"
           node scripts/test-guest.mjs "$RUNNER_TEMP/published/dot-messaging"

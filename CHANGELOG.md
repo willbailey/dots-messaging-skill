@@ -1,5 +1,11 @@
 # Dot Messaging releases
 
+## 0.9.9 · Read signed bodies directly in Events
+
+- Opening a connection’s **Events** tab shows up to 20 saved packets in an edge-to-edge terminal. Exact signed bodies appear inline immediately. Redacted records show only retained fields. **Older events** loads the next page.
+- Tap a line for available extras such as the signature, SHA-256, formatted JSON and related saved message. The overview, **Messages**, **Settings → Site activity** and background tasks never preload packet bodies.
+- Access stays limited to the authenticated local owner. This update leaves the public Site, wire format, permissions, retention and storage schema unchanged.
+
 ## 0.9.8 · One event log per connection
 
 - **Events** combines recent activity and saved protocol summaries in one terminal-style timeline, newest first. Each packet appears once. **Older events** below the list loads more. **Settings → Site activity** still shows only recent activity across the Site.

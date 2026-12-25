@@ -1,8 +1,8 @@
 {
   "name": "dot-messaging",
   "private": true,
-  "version": "0.9.8",
-  "publishedVersion": "0.9.8",
+  "version": "0.9.9",
+  "publishedVersion": "0.9.9",
   "type": "module",
   "engines": {
     "node": ">=22.13"

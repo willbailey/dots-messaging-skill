@@ -66,7 +66,7 @@ async function pair(t, {finite=false, muted=false, pending=false, initial=applic
     t.after(()=>env.DB.sql.close());
     let app;
     const db=storage(env,true);
-    const local={site,owner,db,sql:env.DB.sql};
+    const local={site,owner,db,sql:env.DB.sql,binding:env.DB};
     local.restart=(factory=application)=>{
       if (legacy && factory===application) {
         migrateHistory(env.DB.sql);
@@ -1097,6 +1097,10 @@ test("wire viewer retains the exact signed notice and receipt, scoped to each ow
     assert.ok(page.items.some(i=>i.ref===event.protocol));
     assert.ok(page.items.some(i=>i.kind==="notice.ok"));
     assert.ok(!JSON.stringify(page).includes(text));
+    const inline=await wireView(side,"protocol_page",{archive,inline:true});
+    const {saved,...retained}=detail;
+    assert.deepEqual(inline.items.find(i=>i.ref===event.protocol).detail,retained);
+    assert.ok(!JSON.stringify(inline).includes(text));
     const input={op:"protocol_detail",ref:event.protocol};
     assert.equal((await side.api(input,null)).status,401);
     assert.equal((await side.api(input,side===a?ownerB:ownerA)).status,403);
@@ -1147,8 +1151,13 @@ test("wire viewer captures a guest channel message safely and ties it to deliver
     assert.equal(detail.packet,null);
     assert.equal(detail.data.text,text);
     assert.equal(detail.saved.text,text);
-    for (const x of [ticket,req.sig,"Private A","Private B"])
+    const inline=await wireView(side,"protocol_page",{archive:v.channels[0].archive,inline:true});
+    const {saved,...retained}=detail;
+    assert.deepEqual(inline.items.find(i=>i.ref===e.protocol).detail,retained);
+    for (const x of [ticket,req.sig,"Private A","Private B"]){
       assert.ok(!JSON.stringify(detail).includes(x));
+      assert.ok(!JSON.stringify(inline).includes(x));
+    }
     assert.ok(!JSON.stringify(await side.history()).includes(req.sig));
     detailRequest.push([side,e.protocol,v.channels[0].archive]);
   }
@@ -1156,9 +1165,88 @@ test("wire viewer captures a guest channel message safely and ties it to deliver
   for(const [side,ref,archive] of detailRequest){
     assert.equal((await side.api({op:"protocol_detail",ref})).status,404);
     assert.equal((await side.api({op:"protocol_page",archive})).status,404);
+    assert.equal((await side.api({op:"protocol_page",archive,inline:true})).status,404);
     assert.equal((await side.history()).items[0].message,sent.id);
     assert.ok(!(await wireView(side)).events.some(e=>e.protocol));
   }
+});
+
+test("inline wire pages are bounded, owner-only and separate from saved messages and metadata lists",async t=>{
+  const w=await pair(t,{muted:true}), {a,b}=w;
+  await a.sync();
+  let id;
+  for(let turn=1;turn<=11;turn++){
+    if(turn===11)w.advance(61000);
+    ({id}=await a.post({turn,reply:id,initiate:true,text:"Synthetic private log "+turn}));
+  }
+  const traffic=w.frames.length;
+  const {archive,history:{selector}}=(await wireView(a)).channels[0];
+  const input={op:"protocol_page",archive,inline:true};
+  const meta=await wireView(a,"protocol_page",{archive});
+  const queries=t.mock.method(a.binding,"prepare");
+  const page=await wireView(a,"protocol_page",{archive,inline:true});
+  assert.equal(page.items.length,20);
+  assert.equal(page.next,meta.next);
+  assert.ok(Number.isSafeInteger(page.next));
+  assert.deepEqual(page.items.map(({detail,...item})=>item),meta.items);
+  const tail=await wireView(a,"protocol_page",{archive,inline:true,before:page.next});
+  assert.equal(tail.next,null);
+  const all=[...page.items,...tail.items];
+  assert.equal(all.length,22);
+  assert.equal(new Set(all.map(i=>i.ref)).size,22);
+  for(const item of all){
+    assert.deepEqual(Object.keys(item).sort(),["at","detail","direction","kind","ref"]);
+    assert.equal(item.detail.kind,item.kind);
+    assert.ok(!Object.hasOwn(item.detail,"saved"));
+  }
+  assert.ok(!JSON.stringify(all).includes("Synthetic private log"));
+  const sql=queries.mock.calls.map(c=>c.arguments[0]);
+  queries.mock.restore();
+  assert.equal(sql.filter(q=>q.includes("FROM owner_protocol")).length,2);
+  assert.ok(!sql.some(q=>q.includes("owner_history")));
+  const related={op:"message_protocol",selector,message:id};
+  const linked=await wireView(a,"message_protocol",{selector,message:id});
+  assert.equal(linked.items.length,2);
+  for(const i of [...linked.items,...meta.items])
+    assert.deepEqual(Object.keys(i).sort(),["at","direction","kind","ref"]);
+  for(const inline of [false,null,1,"true",{},[true]])
+    assert.equal((await a.api({...input,inline})).status,400);
+  assert.equal((await a.api({...input,message:id})).status,400);
+  assert.equal((await a.api({...related,inline:true})).status,400);
+  assert.equal((await a.api({op:"protocol_detail",ref:meta.items[0].ref,inline:true})).status,400);
+  assert.equal((await a.api(input,null)).status,401);
+  assert.equal((await a.api(input,ownerB)).status,403);
+  assert.equal((await a.api(input,ownerA,b.site)).status,403);
+  assert.equal((await b.api(input)).status,404);
+  await assert.rejects(a.tool("protocol_page",{archive,inline:true}));
+  assert.equal(w.frames.length,traffic);
+});
+
+for(const action of ["erase","revoke"])test("inline wire pages withhold packets after a concurrent "+action,async t=>{
+  const {a,b}=await pair(t);
+  const text="Synthetic stale wire page";
+  const {id}=await b.post({text});
+  const {archive}=(await wireView(a)).channels[0];
+  const input={op:"protocol_page",archive,inline:true};
+  assert.ok((await (await a.api(input)).text()).includes(text));
+  const prepare=a.binding.prepare;
+  let raced=false;
+  t.mock.method(a.binding,"prepare",query=>{
+    const statement=prepare(query);
+    if(!query.includes("FROM owner_protocol") || raced)return statement;
+    return {bind(...args){return {async all(){
+      const page=await statement.bind(...args).all();
+      raced=true;
+      if(action==="erase")await a.erase(id);
+      else await a.revoke();
+      return page;
+    }}}};
+  });
+  const response=await a.api(input);
+  assert.ok(raced);
+  assert.equal(response.status,action==="erase"?409:404);
+  assert.equal(response.headers.get("cache-control"),"no-store");
+  assert.ok(!(await response.text()).includes(text));
 });
 
 test("wire viewer distinguishes signed P2P delivery from an approved body read, honors pause and never archives the channel ticket",async t=>{

@@ -108,18 +108,24 @@ assert.ok(read('dot-messaging/assets/site/src/history.mjs').includes('const prot
 for(const path of ['GUIDE.md','dot-messaging/references/activity.md','PROTOCOL.md',
     'dot-messaging/SKILL.md','dot-messaging/references/protocol.md']){
   const guide=read(path);
-  for(const phrase of ['timeline','newest first','Older events','Raw signed packet','redacted',
-      'Settings → Site activity','only recent','original body and signature'])
+  for(const phrase of ['timeline','newest first','Older events','redacted','up to 20 saved packets',
+      'Settings → Site activity','only recent','Original signed bodies appear inline immediately',
+      'never preload packet bodies','Tap a line for extras','signature','SHA-256'])
     assert.ok(guide.includes(phrase),path+' missing '+phrase);
   assert.match(guide,/formatted JSON/i,path+' missing optional formatted view');
-  assert.doesNotMatch(guide,/View protocol|Saved packets|Back to recent|About these events/,
+  assert.doesNotMatch(guide,/View protocol|Saved packets|Back to recent|About these events|first page of metadata|original body and signature on selection/,
     path+' still refers to a retired Events control');
 }
 for(const path of ['GUIDE.md','dot-messaging/references/activity.md','PROTOCOL.md']){
   const guide=read(path);
-  for(const phrase of ['20,000','terminal-style','`IN`','`OUT`'])
+  for(const phrase of ['20,000','edge-to-edge','terminal-style','`IN`','`OUT`'])
     assert.ok(guide.includes(phrase),path+' missing '+phrase);
 }
+for(const path of ['PROTOCOL.md','dot-messaging/references/protocol.md']){
+  for(const phrase of ['`protocol_page`','`inline:true`','metadata only'])
+    assert.ok(read(path).includes(phrase),path+' missing '+phrase);
+}
+assert.match(read('README.md'),/up to 20 saved packets inline/);
 const ddl=read('dot-messaging/assets/site/drizzle/0001_owner_history.sql');
 assert.match(ddl,/CREATE TABLE IF NOT EXISTS owner_history\b/i);
 assert.match(ddl,/CREATE INDEX IF NOT EXISTS owner_history_page ON owner_history\b/i);

@@ -1,4 +1,5 @@
-// The list is metadata only. Fetch one private packet on deliberate disclosure.
+// Only a selected connection's Events view reads a bounded page of owner payloads.
+// The overview and cross-connection Site activity stay metadata-only.
 export async function activityDashboard({call, add, list, status, when, historyBrowser, attachmentControl, identityPanel, renderAccess, renderSettings, onSignOut}) {
   const heading = document.querySelector('h1');
   const intro = document.querySelector('main > p');
@@ -67,13 +68,14 @@ export async function activityDashboard({call, add, list, status, when, historyB
       ownerIcon = null;
     }
     list.replaceChildren();
+    main.className='overview';
     status.textContent = 'View cleared. Reload to check access.';
   }
   onSignOut?.(() => {
     forget();
     status.textContent = 'Owner access unavailable. Sign in and reload.';
   }, () => generation);
-  function renderDetail(panel, record, terminal=false) {
+  function renderDetail(panel, record, terminal=false, inline=false) {
     const {kind,direction,at,digest,format,packet,data,saved} = record;
     const exact = format === 'exact';
     if ((!exact && format !== 'redacted') || typeof kind !== 'string' ||
@@ -92,11 +94,11 @@ export async function activityDashboard({call, add, list, status, when, historyB
     panel.replaceChildren();
     if (terminal) {
       if(exact) {
-        block(panel,'Raw signed packet',packet.body);
+        if(!inline)block(panel,'Raw signed packet',packet.body);
         block(panel,'Signature',packet.sig);
       } else {
         add(panel,'p','Redacted for privacy. Original body and signature unavailable.','wire-warning');
-        block(panel,'Retained fields',JSON.stringify(fields,null,2));
+        if(!inline)block(panel,'Retained fields',JSON.stringify(fields,null,2));
       }
       block(panel,'SHA-256 of the original body',digest);
       if(exact){
@@ -283,6 +285,9 @@ export async function activityDashboard({call, add, list, status, when, historyB
     function show(index, section, initialMessage) {
       if (serial !== generation || document.hidden) return;
       const frame = ++view;
+      // Do not retain a previous tab's inline records in the shared controls.
+      kinds.onchange=older.onclick=null;
+      main.className='overview';
       const moved = chosen !== index;
       const inPeer = index != null;
       closeEditor('peer');
@@ -371,8 +376,25 @@ export async function activityDashboard({call, add, list, status, when, historyB
         stamp(date,asOf);
       }
       feedTitle.hidden = inPeer;
+      if(inPeer) main.className='overview terminal-open';
       let paintID=0, pending=false, cursor, failure=false, deferred=false;
-      const lines=[], byRef=new Map();
+      const lines=[], byRef=new Map(), payloads=new Map();
+      function retainedPayload(item) {
+        const d=item.detail;
+        if(!d || d.kind!==item.kind || d.direction!==item.direction || d.at!==item.at ||
+            typeof d.digest!=='string' || !/^[a-f0-9]{64}$/i.test(d.digest))return;
+        if(d.format==='exact'){
+          const body=d.packet?.body;
+          if(typeof body!=='string' || body.length>60000 || typeof d.packet.sig!=='string')return;
+          try{ if(JSON.parse(body)?.kind!==item.kind)return; }catch{return;}
+          return {body,redacted:false};
+        }
+        if(d.format==='redacted' && d.data && typeof d.data==='object'){
+          // Never fall back to a raw envelope when only a projection was retained.
+          const body=JSON.stringify(d.header?{...d.header,data:d.data}:d.data);
+          return {body,redacted:true};
+        }
+      }
       function append(entry) {
         if(index!==null && entry.channel!==index) return;
         if(entry.channel!==null && !channels[entry.channel])return;
@@ -386,6 +408,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
             prior.kind=entry.kind;
             prior.at=Math.max(prior.at,entry.at);
           }
+          if(entry.loaded)prior.loaded=true;
           if(entry.method){prior.method=entry.method;prior.direction=entry.direction;}
           return;
         }
@@ -413,14 +436,14 @@ export async function activityDashboard({call, add, list, status, when, historyB
         feed.setAttribute('aria-busy','true');
         if(cursor===undefined)paint();
         try{
-          // Each call reads metadata only. Opening a line is the only path
-          // to the separately authorized body. Never prefetch on Messages.
+          // Read one bounded page for this archive. Never prefetch from
+          // the overview, Site activity or Messages, or call per packet.
           // Recent activity may already cover the first two 20-item pages.
           // A deliberate request for older lines can skip that overlap.
-          const start=lines.length;
+          const start=lines.length+payloads.size;
           for(let page=0;page<3;page++){
             const before=cursor;
-            const result=await call('protocol_page',{archive:ref,...(before?{before}:{})});
+            const result=await call('protocol_page',{archive:ref,inline:true,...(before?{before}:{})});
             if(!valid())return;
             if(!Array.isArray(result?.items) || result.items.length>20 ||
                 (result.next!==null && (!Number.isSafeInteger(result.next) || result.next<=0 ||
@@ -429,10 +452,14 @@ export async function activityDashboard({call, add, list, status, when, historyB
                   typeof item.kind==='string' && /^[a-z][a-z.]{0,47}$/.test(item.kind) &&
                   ['incoming','outgoing'].includes(item.direction) && validTime(item.at)))
               throw Error('Invalid event list');
-            for(const item of result.items)append({at:item.at,channel:index,kind:'protocol',
-              protocol:item.ref,direction:item.direction,method:item.kind,label:item.kind});
+            for(const item of result.items){
+              const payload=retainedPayload(item);
+              if(payload)payloads.set(item.ref,payload);
+              append({at:item.at,channel:index,kind:'protocol',loaded:true,protocol:item.ref,
+                direction:item.direction,method:item.kind,label:item.kind});
+            }
             cursor=result.next;
-            if(!before || !cursor || lines.length>start || !result.items.length)break;
+            if(!before || !cursor || lines.length+payloads.size>start || !result.items.length)break;
           }
         }catch{failure=true;}
         finally{
@@ -448,7 +475,8 @@ export async function activityDashboard({call, add, list, status, when, historyB
         }
       }
       function pageControls(){
-        const canPage=available && (!kinds.value || kinds.value==='protocol');
+        const canPage=available && (!kinds.value || kinds.value==='protocol' ||
+          (kinds.value==='delivery' && payloads.size>0 && lines.some(e=>e.kind==='delivery' && e.protocol && !e.loaded)));
         feed.setAttribute('aria-busy',String(pending));
         older.hidden=!canPage || (!failure && !cursor);
         older.disabled=pending;
@@ -466,6 +494,11 @@ export async function activityDashboard({call, add, list, status, when, historyB
           if(!matches(entry))continue;
           const channel=channels[entry.channel];
           const inspectable=typeof entry.protocol==='string' && !!entry.protocol;
+          const payload=payloads.get(entry.protocol);
+          // More than a page of recent packet references can exist. Keep
+          // the as-yet unloaded part behind Older events rather than
+          // presenting packet-less duplicates ahead of the next page.
+          if(inspectable && cursor && payloads.size && !payload && !failure && !entry.loaded)continue;
           const date=new Date(entry.at);
           const day=date.toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'});
           if(lastDay!==day){
@@ -490,6 +523,12 @@ export async function activityDashboard({call, add, list, status, when, historyB
           if(!inspectable){
             add(row,'span','Summary','event-note');
             continue;
+          }
+          if(payload){
+            if(payload.redacted)add(li,'span','Redacted','event-redacted');
+            const pre=add(li,'pre',payload.body,'event-payload');
+            pre.setAttribute('dir','ltr');
+            pre.setAttribute('aria-label',payload.redacted?'Retained fields':'Raw signed packet');
           }
           const button=row;
           button.type='button';
@@ -517,7 +556,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
               const detail=await call('protocol_detail',{ref:entry.protocol});
               if(!current())return;
               panel.setAttribute('aria-busy','false');
-              renderDetail(panel,detail,true);
+              renderDetail(panel,detail,true,!!payload);
               const id=detail.saved?.message;
               if(channel?.history?.selector && typeof historyBrowser==='function' &&
                   typeof id==='string' && /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id)){
@@ -530,6 +569,12 @@ export async function activityDashboard({call, add, list, status, when, historyB
               }
             }catch{
               if(!current())return;
+              // Erasure or access loss can invalidate a previously listed record.
+              if(payload){
+                payloads.delete(entry.protocol);
+                li.querySelector?.('.event-payload')?.remove();
+                li.querySelector?.('.event-redacted')?.remove();
+              }
               panel.setAttribute('aria-busy','false');
               panel.replaceChildren();
               add(panel,'p','This packet is unavailable.','hint');
@@ -848,5 +893,26 @@ main.overview{margin:.35rem auto;padding:1rem}
 .events .event-dir{font-size:inherit}
 .events .wire,.events .event-day{padding-inline:.75rem}
 .events .event-note{font-size:.7rem}
+}
+
+/* Keep the navigation aligned with the other tabs. The log itself occupies
+   the full layout width, including on desktops with visible scrollbars. */
+main.overview.terminal-open{max-width:none;margin-bottom:0;padding-inline:0;padding-bottom:0}
+.terminal-open .peer-head{margin-left:max(1rem,calc((100% - 39.5rem)/2))}
+.terminal-open .peer-head{margin-right:max(1rem,calc((100% - 39.5rem)/2))}
+.terminal-open .timeline{padding:0}
+.terminal-open .event-journal{background:#18191b;color:#e7e8e9;min-height:calc(100svh - 12rem)}
+.terminal-open .event-journal>.filter-events{margin-top:.2rem;margin-left:.4rem;background:#18191b;color:#e4e5e6;color-scheme:dark;font:500 .81rem/1.4 ui-monospace,monospace}
+.terminal-open .events{margin:0;padding-top:0;border-radius:0}
+.terminal-open .events .event-day{padding-block:.48rem;color:#9fa0a4}
+.terminal-open .event-journal>.archive,.terminal-open .event-journal>.hint{color:#e4e5e6;text-align:center;background:none;border:0;font:inherit;margin-block:0;padding-block:.9rem}
+.terminal-open .event-journal>.archive:hover{background:#27282b}
+.event-payload,.event-redacted{display:block;margin:0;padding:0 1rem .85rem;min-width:0;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;user-select:text;unicode-bidi:isolate-override;color:#c7c9cc;font:inherit;line-height:1.55}
+.event-redacted{padding-bottom:.26rem;color:#aeafb4;font-size:.75rem}
+.terminal-open .events .event-row{font-weight:600}
+.terminal-open .events .event-row time{font-weight:400}
+.terminal-open .events .event-line+.event-line{border-color:#323336}
+@media(max-width:34rem){
+  .event-payload,.event-redacted{padding-inline:.75rem;font-size:.78rem}
 }
 `;

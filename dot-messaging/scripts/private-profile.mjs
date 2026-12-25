@@ -1,4 +1,4 @@
-// Dot Messaging 0.9.8 · local adapter for a trusted private Node tool runner.
+// Dot Messaging 0.9.9 · local adapter for a trusted private Node tool runner.
 // Nothing runs on import. Never place this file in the Site's public assets.
 // 'installer' is the module namespace from the checked skill's scripts/sync-profile.mjs.
 // 'self' is the primary Dot's bound, authenticated get_dot_profile callback.

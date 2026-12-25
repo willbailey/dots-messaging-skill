@@ -125,8 +125,8 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
   });
   const packetPage=(items,start=0)=>{
     const index=start ? packets.length-start : 0;
-    const slice=items.slice(index,index+2);
-    return {items:slice.map(({message,...meta})=>meta),next:index+2<items.length?packets.length-index-2:null};
+    const slice=items.slice(index,index+3);
+    return {items:slice.map(({message,...meta})=>meta),next:index+3<items.length?packets.length-index-3:null};
   };
   const defaultInstructions='Notify me privately when messages arrive. Ask before sharing personal context unless I’ve already approved it. Keep these instructions up to date based on my feedback in our private chat.';
   let version=0;
@@ -208,7 +208,14 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
       return {identity:structuredClone(identity),channels:[{...channels[0],agentRead},...channels.slice(1)],
         events:events.filter(e=>!e.protocol || visible.some(p=>p.ref===e.protocol)),asOf:Date.now()};
     }
-    if(op==='protocol_page' && args.archive==='sample-archive')return packetPage(visible,args.before);
+    if(op==='protocol_page' && args.archive==='sample-archive'){
+      const page=packetPage(visible,args.before);
+      if(args.inline)for(const item of page.items){
+        const {saved,ref,message,...detail}=await call('protocol_detail',{ref:item.ref});
+        item.detail=detail;
+      }
+      return page;
+    }
     if(op==='protocol_detail'){
       const item=visible.find(row=>row.ref===args.ref);
       if(item){

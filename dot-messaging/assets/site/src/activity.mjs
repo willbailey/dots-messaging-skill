@@ -132,8 +132,10 @@ async function protocolArchive(s,row,view) {
 export async function ownerPackets(db,s,who,input,clock) {
   check(who && s?.directOnly && s.owner===who,"owner_required",403);
   const list=input.op==="protocol_page";
-  const allowed=list?["op","archive","before"]:["op","ref"];
+  const allowed=list?["op","archive","before","inline"]:["op","ref"];
   check(Object.keys(input).every(k=>allowed.includes(k)),"unexpected_arguments");
+  const inline=Object.hasOwn(input,"inline");
+  check(!inline || input.inline===true,"invalid_inline");
   check(list ? typeof input.archive==="string" :
     typeof input.ref==="string" && input.ref.length===101 && input.ref[64]===".","invalid_reference");
   const archive=list?input.archive:input.ref.slice(0,64);
@@ -150,7 +152,7 @@ export async function ownerPackets(db,s,who,input,clock) {
   const row=await search(s), room=row.id;
   let result;
   if (list) {
-    const page=await db.protocolPage(room,input.before,who);
+    const page=await db.protocolPage(room,input.before,who,undefined,inline);
     result={items:page.items.map(item=>({...item,ref:archive+"."+item.ref})),next:page.next};
   } else {
     const packet=await db.protocolItem(room,input.ref.slice(65),who,true);

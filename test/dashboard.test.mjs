@@ -71,6 +71,8 @@ async function view(data, query, preview) {
 }
 
 const eventRows=v=>v.all().filter(n=>n.className==='event-row');
+const payloads=v=>v.all().filter(n=>n.className==='event-payload');
+const inlinePage=archive=>({op:'protocol_page',archive,inline:true});
 const descendants=n=>[n,...n.children.flatMap(descendants)];
 const rowText=n=>descendants(n).map(child=>child.textContent).join(' ');
 function eventButton(v,label){
@@ -92,12 +94,130 @@ function packetFixture(){
   return {data,archive,ref,ref2,detail,redacted,items,fields,digest};
 }
 
-test('protocol details require a click and render raw and formatted fields as inert text only',async()=>{
+function inlineFixture(){
+  const f=packetFixture();
+  const {ref,detail,redacted,items:[notice]}=f;
+  const {at,kind,direction,saved,...record}=detail;
+  const exact={ref,at,kind,direction,detail:{at,kind,direction,...record}};
+  const body=JSON.stringify({v:1,kind,data:{text:'</pre><script>malicious()</script> & café'}},null,1);
+  exact.detail.packet={body,sig:detail.packet.sig};
+  const header={v:1,kind:notice.kind,iat:notice.at,id:uid()};
+  const limited={...notice,detail:{format:'redacted',digest:redacted.digest,at:notice.at,
+    direction:notice.direction,kind:notice.kind,header,data:redacted.data,packet:null}};
+  const linked={...exact.detail,saved:{...saved,message:uid()}};
+  return {...f,body,linked,items:[exact,limited],projection:JSON.stringify({...header,data:redacted.data})};
+}
+
+test('connection Events show exact and redacted payloads inline and fetch private extras only on click',async()=>{
+  const {data,archive,ref,body,linked,items,projection}=inlineFixture();
+  const v=await view(withHistory(data),args=>{
+    if(args.op==='conversation_history')return emptyHistory();
+    if(args.op==='protocol_page')return Response.json({items,next:null});
+    return Response.json(linked);
+  });
+  await v.channel().onclick();
+  assert.equal(payloads(v).length,0);
+  assert.deepEqual(v.calls.slice(2),[readHistory]);
+  await v.get('Events').onclick();
+  assert.deepEqual(v.calls.slice(2),[readHistory,inlinePage(archive)]);
+  assert.deepEqual(payloads(v).map(n=>n.textContent),[body,projection]);
+  assert.equal(eventRows(v).length,2);
+  for(const [i,row] of eventRows(v).entries()){
+    const line=v.all().find(n=>n.tag==='li' && n.children.includes(row));
+    const pre=payloads(v)[i];
+    assert.equal(pre.tag,'pre');
+    assert.ok(!pre.hidden && line.children.indexOf(pre)>line.children.indexOf(row));
+    assert.equal(row['aria-expanded'],'false');
+    assert.ok(!row['aria-label'].includes('malicious'));
+  }
+  assert.match(v.strings(),/Redacted/);
+  assert.doesNotMatch(v.strings(),/signed-data|Saved message|View saved message|Formatted JSON|unsafe label/);
+  assert.ok(!v.strings().includes(linked.digest));
+  assert.ok(!v.all().some(n=>['a','img','script','iframe'].includes(n.tag)));
+  const btn=eventButton(v,'Delivery accepted');
+  await btn.onclick();
+  assert.deepEqual(v.calls.slice(3),[inlinePage(archive),{op:'protocol_detail',ref}]);
+  assert.equal(v.all().filter(n=>n.textContent===body).length,1);
+  assert.equal(v.get(linked.packet.sig).tag,'pre');
+  assert.equal(v.get(linked.digest).tag,'pre');
+  assert.equal(v.get(JSON.stringify(JSON.parse(body),null,2)).tag,'pre');
+  assert.equal(v.get(linked.saved.text).tag,'bdi');
+  assert.equal(v.get('View saved message').tag,'button');
+  await btn.onclick();
+  assert.deepEqual(payloads(v).map(n=>n.textContent),[body,projection]);
+  assert.doesNotMatch(v.strings(),/signed-data|Saved message|View saved message|Formatted JSON|unsafe label/);
+  assert.equal(v.calls.length,5);
+});
+
+test('inline pages deduplicate overlapping refs, honor filters and remove rows on navigation or access loss',async()=>{
+  for(const action of ['hidden','pagehide','expiry','details','back','revoked','owner_required']){
+    const {data,archive,items:[exact,limited],body,projection}=inlineFixture();
+    const v=await view(data,args=>{
+      if(args.op==='protocol_detail')return Response.json({error:'owner_required'},{status:403});
+      return Response.json(args.before?{items:[exact,limited],next:null}:{items:[exact],next:7});
+    });
+    await v.channel().onclick();
+    assert.deepEqual(payloads(v).map(n=>n.textContent),[body]);
+    await v.get('Older events').onclick();
+    assert.deepEqual(payloads(v).map(n=>n.textContent),[body,projection]);
+    assert.equal(eventRows(v).length,2);
+    const filter=v.filter();
+    filter.value='permission';filter.onchange();
+    assert.equal(payloads(v).length,0);
+    assert.ok(!v.get(body) && !v.get(projection));
+    filter.value='delivery';filter.onchange();
+    assert.deepEqual(payloads(v).map(n=>n.textContent),[body]);
+    filter.value='';filter.onchange();
+    assert.deepEqual(payloads(v).map(n=>n.textContent),[body,projection]);
+    assert.deepEqual(v.calls.slice(2),[inlinePage(archive),{...inlinePage(archive),before:7}]);
+    const stale=eventButton(v,'Delivery accepted');
+    if(action==='hidden'){v.doc.hidden=true;v.hooks.visibilitychange();}
+    if(action==='pagehide')v.hooks.pagehide();
+    if(action==='expiry')v.timers.at(-1).fn();
+    if(action==='details')await v.get('Details').onclick();
+    if(action==='back')v.get('All connections').onclick();
+    if(action==='revoked'){
+      v.change({asOf:Date.now(),events:[],channels:[{status:'revoked'}]});
+      await v.reload();
+      await v.channel().onclick();
+      assert.ok(v.get('Revoked'));
+    }
+    if(action==='owner_required')await stale.onclick();
+    const count=v.calls.length;
+    await stale.onclick();
+    assert.equal(v.calls.length,count);
+    assert.equal(payloads(v).length,0);
+    assert.ok(!v.get(body) && !v.get(projection));
+    assert.doesNotMatch(v.strings(),/malicious|sample-id/);
+  }
+});
+
+test('invalid or mismatched inline records never expose packet bytes or automatically request a detail',async()=>{
+  const {data,archive,items:[exact,limited]}=inlineFixture();
+  for(const invalid of [{format:'unknown'},{digest:'invalid'},{at:exact.at-1},
+    {kind:'post'},{direction:'outgoing'},{packet:{body:'malicious',sig:'signed-data'}}]){
+    const item={...exact,detail:{...exact.detail,...invalid}};
+    const v=await view(data,()=>Response.json({items:[item],next:null}));
+    await v.channel().onclick();
+    assert.equal(payloads(v).length,0);
+    assert.doesNotMatch(v.strings(),/malicious|signed-data/);
+    assert.deepEqual(v.calls.slice(2),[inlinePage(archive)]);
+  }
+  // A redacted record must never fall back to an unexpected envelope or saved text.
+  const item={...limited,detail:{...limited.detail,packet:exact.detail.packet,saved:{text:'secret local text'}}};
+  const v=await view(data,()=>Response.json({items:[item],next:null}));
+  await v.channel().onclick();
+  assert.doesNotMatch(v.strings(),/malicious|signed-data|secret local text/);
+  assert.deepEqual(v.calls.slice(2),[inlinePage(archive)]);
+});
+
+test('Site activity still requires a click and renders raw and formatted fields as inert text only',async()=>{
   const {data,ref,detail,fields,digest}=packetFixture();
   const v=await view(data,()=>Response.json(detail));
   assert.equal(v.calls.length,2);
   assert.equal(eventRows(v).length,0);
   v.get('Site activity').onclick();
+  assert.equal(payloads(v).length,0);
   assert.deepEqual(eventRows(v).map(n=>n.tag),['button','div','div']);
   for(const summary of eventRows(v).slice(1)){
     assert.ok(rowText(summary).includes('Summary'));
@@ -154,7 +274,7 @@ test('protocol details require a click and render raw and formatted fields as in
   assert.equal(v.get(title).tag,'bdi');
 });
 
-test('connection Events merge recent and paged metadata by exact reference without loading bodies',async()=>{
+test('metadata-only fallback merges recent and paged events by exact reference without extra reads',async()=>{
   const {data,archive,ref,ref2,redacted,items,detail}=packetFixture();
   const matching={ref,at:detail.at,kind:detail.kind,direction:detail.direction};
   data.events.push({at:matching.at,kind:'protocol',label:'Received · '+matching.kind,channel:0,protocol:ref});
@@ -169,7 +289,8 @@ test('connection Events merge recent and paged metadata by exact reference witho
     return Response.json({...redacted,packet:detail.packet});
   });
   await v.channel().onclick();
-  assert.deepEqual(v.calls.slice(2),[{op:'protocol_page',archive}]);
+  assert.deepEqual(v.calls.slice(2),[inlinePage(archive)]);
+  assert.equal(payloads(v).length,0);
   assert.equal(v.get('Events')['aria-current'],'page');
   assert.doesNotMatch(v.strings(),/Saved packets|Back to recent|About these events|View protocol|Hide protocol|Connection revoked|Site connected/);
   assert.equal(eventRows(v).length,3);
@@ -204,7 +325,7 @@ test('connection Events merge recent and paged metadata by exact reference witho
   assert.equal(more.hidden,false);
   assert.ok(v.all().indexOf(more)>v.all().indexOf(eventRows(v).at(-1)));
   await Promise.all([more.onclick(),more.onclick()]);
-  assert.deepEqual(v.calls.at(-1),{op:'protocol_page',archive,before:7});
+  assert.deepEqual(v.calls.at(-1),{...inlinePage(archive),before:7});
   assert.ok(v.get('Older events').hidden);
   assert.equal(eventRows(v).length,5);
   assert.equal(eventRows(v).filter(n=>rowText(n).includes('notice')).length,2);
@@ -215,8 +336,8 @@ test('connection Events merge recent and paged metadata by exact reference witho
   assert.deepEqual(v.calls.at(-1),{op:'protocol_detail',ref:older.ref});
 });
 
-test('opening Messages waits for Events before requesting metadata and filters a pending page locally',async()=>{
-  const {data,archive,items}=packetFixture();
+test('opening Messages waits for Events before requesting payloads and filters a pending page locally',async()=>{
+  const {data,archive,items,body,projection}=inlineFixture();
   const page=Promise.withResolvers();
   const v=await view(withHistory(data),args=>args.op==='conversation_history'?emptyHistory():page.promise);
   await v.channel().onclick();
@@ -229,11 +350,14 @@ test('opening Messages waits for Events before requesting metadata and filters a
   page.resolve(Response.json({items,next:null}));
   await pending;
   assert.equal(eventRows(v).length,1);
+  assert.deepEqual(payloads(v).map(n=>n.textContent),[body]);
+  assert.ok(!v.get(projection));
   assert.ok(eventButton(v,'Delivery accepted'));
   filter.value='';filter.onchange();
   assert.equal(eventRows(v).length,2);
+  assert.deepEqual(payloads(v).map(n=>n.textContent),[body,projection]);
   assert.ok(eventButton(v,'notice'));
-  assert.deepEqual(v.calls.slice(2),[readHistory,{op:'protocol_page',archive}]);
+  assert.deepEqual(v.calls.slice(2),[readHistory,inlinePage(archive)]);
 });
 
 test('metadata arriving during inspection keeps one detail open and merges rows on collapse',async()=>{
@@ -256,16 +380,16 @@ test('metadata arriving during inspection keeps one detail open and merges rows 
     assert.ok(!v.get(detail.packet.body));
     assert.equal(eventButton(v,'Delivery accepted')['aria-expanded'],'false');
     assert.ok(eventButton(v,'notice'));
-    assert.deepEqual(v.calls.slice(2),[{op:'protocol_page',archive},{op:'protocol_detail',ref}]);
+    assert.deepEqual(v.calls.slice(2),[inlinePage(archive),{op:'protocol_detail',ref}]);
   }
 });
 
-test('late metadata and bodies are discarded after navigation, hiding, expiry or detail cancellation',async()=>{
+test('late inline pages and details are discarded after navigation, hiding, expiry or detail cancellation',async()=>{
   for(const op of ['protocol_page','protocol_detail']){
     const actions=['refresh','details','back','hidden','expiry'];
     if(op==='protocol_detail')actions.push('filter','collapse');
     for(const action of actions){
-      const {data,detail,items,archive,ref}=packetFixture();
+      const {data,detail,items,archive,ref}=inlineFixture();
       const response=Promise.withResolvers();
       const v=await view(data,args=>args.op===op?response.promise:Response.json({items:[],next:null}));
       let pending=v.channel().onclick();
@@ -274,7 +398,7 @@ test('late metadata and bodies are discarded after navigation, hiding, expiry or
         pending=eventButton(v,'Delivery accepted').onclick();
         assert.doesNotMatch(v.strings(),/Checking access/);
       }
-      assert.deepEqual(v.calls.at(-1),op==='protocol_page'?{op,archive}:{op,ref});
+      assert.deepEqual(v.calls.at(-1),op==='protocol_page'?inlinePage(archive):{op,ref});
       if(action==='refresh') await v.reload();
       if(action==='details') await v.get('Details').onclick();
       if(action==='back') v.get('All connections').onclick();
@@ -284,7 +408,8 @@ test('late metadata and bodies are discarded after navigation, hiding, expiry or
       if(action==='filter'){v.filter().value='protocol';v.filter().onchange();}
       response.resolve(Response.json(op==='protocol_page'?{items,next:null}:detail));
       await pending;
-      assert.doesNotMatch(v.strings(),/signed-data|malicious|notice|Checking access/);
+      assert.equal(payloads(v).length,0);
+      assert.doesNotMatch(v.strings(),/signed-data|malicious|notice|sample-id|Checking access/);
       assert.ok(!eventRows(v).some(n=>n['aria-expanded']==='true'));
     }
   }
@@ -346,7 +471,7 @@ test('metadata failures preserve the timeline and retry the same cursor only on 
   assert.equal(eventRows(v).length,3);
   assert.ok(eventButton(v,'peer.deliver'));
   assert.ok(!v.strings().includes('Couldn’t load earlier events.'));
-  const first={op:'protocol_page',archive},older={...first,before:7};
+  const first=inlinePage(archive),older={...first,before:7};
   assert.deepEqual(v.calls.slice(2),[first,first,older,older]);
 });
 
@@ -753,10 +878,13 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   assert.ok(v.get('synthetic-preview-only'));
   await v.get('Events').onclick();
   assert.equal(messages().length,0);
+  assert.ok(payloads(v).some(n=>n.tag==='pre' && JSON.parse(n.textContent).kind==='agent.read.ok'));
+  assert.ok(!v.get('synthetic-preview-only') && !v.get('View saved message'));
   await eventRows(v).find(n=>n.tag==='button' && rowText(n).includes('agent.read.ok')).onclick();
   v.get('View saved message').onclick();
   await new Promise(done=>setImmediate(done));
   assert.equal(messages().length,1);
+  assert.equal(payloads(v).length,0);
   await v.get('Inspect').onclick();
   await v.get('agent.read').onclick();
   assert.match(v.strings(),/peer Dot acknowledged reading this message/);
