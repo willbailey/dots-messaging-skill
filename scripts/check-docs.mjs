@@ -143,6 +143,8 @@ for(const token of ['dot-room/peer-packet/1','boundPackets']){
   assert.ok(read('dot-messaging/assets/site/src/peers.mjs').includes(token));
 }
 assert.match(read('README.md'),/up to 20 saved packets inline/);
+for(const path of ['README.md','GUIDE.md','dot-messaging/references/activity.md'])
+  assert.match(read(path),/dark terminal background[^.]*header and navigation/,path+' missing Events appearance');
 const ddl=read('dot-messaging/assets/site/drizzle/0001_owner_history.sql');
 assert.match(ddl,/CREATE TABLE IF NOT EXISTS owner_history\b/i);
 assert.match(ddl,/CREATE INDEX IF NOT EXISTS owner_history_page ON owner_history\b/i);

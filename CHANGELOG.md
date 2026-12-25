@@ -1,5 +1,10 @@
 # Dot Messaging releases
 
+## 0.9.11 · Dark background across the Events page
+
+- Open **Events** on a connection and the header, navigation and log share the same dark terminal background. Switch tabs or return to **All connections** to restore the usual appearance.
+- This visual update leaves public pages, permissions, saved history, subscriptions and the wire protocol unchanged. Upgrading from 0.9.10 requires no storage migration.
+
 ## 0.9.10 · Live Events and a private Test console
 
 - The edge-to-edge **Events** log shows readable message text when present, highlighted JSON, and the original compact signed body and signature inline for exact records. The browser refreshes your local view while you watch. Dot wakes still use MCP Events.

@@ -406,6 +406,11 @@ try{
   await more.nth(1).click();
   await pageScroll();
   assert.equal(await page.locator('.hist-body').count(),7);
+  const canvas=()=>page.evaluate(()=>[document.documentElement,document.body,document.querySelector('main')]
+    .map(el=>getComputedStyle(el).backgroundColor));
+  const lightCanvas=await canvas();
+  const terminal='rgb(19, 20, 22)';
+  assert.equal(lightCanvas[1],'rgb(255, 255, 255)');
   await nav('Events').click();
   await connection('Events');
   assert.doesNotMatch(await page.locator('main').innerText(),/About these events|View protocol|Saved packets|Delivery confirms Site/);
@@ -424,12 +429,23 @@ try{
   assert.equal(await page.getByText('synthetic-preview-only',{exact:true}).count(),3);
   for(const width of [320,1200,390]){
     await page.setViewportSize({width,height:844});
+    await page.mouse.move(0,0);
+    assert.deepEqual(await canvas(),[terminal,terminal,terminal]);
+    assert.equal(await page.locator('.events').evaluate(el=>getComputedStyle(el).backgroundColor),terminal);
+    assert.equal(await page.locator('.peer-title').evaluate(el=>getComputedStyle(el).color),'rgb(241, 241, 242)');
+    for(const selector of ['.peer-domain','.back-link','.peer-nav button:not([aria-current=page])']){
+      assert.equal(await page.locator(selector).first().evaluate(el=>getComputedStyle(el).color),'rgb(178, 182, 188)');
+    }
+    assert.equal(await nav('Events').evaluate(el=>getComputedStyle(el).borderBottomColor),'rgb(255, 255, 255)');
     const box=await page.locator('.events').boundingBox();
     assert.equal(box.x,0);
     assert.equal(box.width,width);
     assert.ok(await rawLines.first().evaluate(el=>el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight));
     await shot(width===390?'events':width===1200?'desktop-events':'terminal-narrow');
   }
+  await nav('Events').focus();
+  await page.keyboard.press('Tab');
+  assert.equal(await nav('Permissions').evaluate(el=>el.matches(':focus-visible') && getComputedStyle(el).outlineColor),'rgb(231, 232, 233)');
   await button('Older events').click();
   await page.locator('.event-redacted').first().waitFor();
   assert.equal(await rawLines.count(),6);
@@ -443,6 +459,7 @@ try{
   await button('View saved message').click();
   await button('Back to conversation').waitFor();
   await connection('Messages');
+  assert.deepEqual(await canvas(),lightCanvas);
   assert.equal(await rawLines.count(),0);
   assert.equal(await page.locator('.hist-body').count(),1);
   await button('Back to conversation').click();
@@ -453,6 +470,7 @@ try{
   await page.getByText('SHA-256 of the original body',{exact:true}).first().waitFor({state:'attached'});
   await button('All connections').click();
   await overview();
+  assert.deepEqual(await canvas(),lightCanvas);
   await page.locator('.channel').filter({hasText:'Book club'}).click();
   await page.getByText('No messages saved here yet.',{exact:true}).waitFor();
   assert.doesNotMatch(await page.locator('main').textContent(),samplePrivate);

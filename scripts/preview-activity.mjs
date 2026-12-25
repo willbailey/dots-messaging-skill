@@ -280,7 +280,8 @@ function previewEnvironment(){
 const js='const {location,navigator}=('+previewEnvironment.toString()+')();await ('+demo.toString()+')('+
   [activityDashboard,historyPanel,attachmentControl,identityPanel,renderAccess,renderSettings].map(f=>f.toString()).join(',')+','+JSON.stringify(marker())+','+JSON.stringify(marker(true))+','+JSON.stringify(softwareVersion)+');';
 const css=styles+(styles.includes(logStyles)?'':logStyles)+(styles.includes(inviteStyles)?'':inviteStyles)+
-  ' .sample{display:block;width:fit-content;margin:0 0 18px auto;background:#f1f1f1;color:#333;border-radius:.65rem;padding:.4rem .7rem;font-size:.82rem;letter-spacing:0}';
+  ' .sample{display:block;width:fit-content;margin:0 0 18px auto;background:#f1f1f1;color:#333;border-radius:.65rem;padding:.4rem .7rem;font-size:.82rem;letter-spacing:0}'+
+  ' .terminal-open .sample{background:transparent;color:#b2b6bc;margin:0 1rem 0 auto;padding:0;font:500 .75rem/1.5 ui-monospace,monospace}';
 const digest=text=>"'sha256-"+createHash('sha256').update(text).digest('base64')+"'";
 const policy="default-src 'none'; base-uri 'none'; form-action 'none'; connect-src 'none'; img-src blob: data:; style-src "+digest(css)+"; script-src "+digest(js);
 const html=shell.replace(/<section id="install"[\s\S]*?<\/section>/,'').replace(/<header>[\s\S]*?<\/header>/,'<span class="sample">Preview · Sample data only</span>')

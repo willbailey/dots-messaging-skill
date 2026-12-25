@@ -1104,13 +1104,23 @@ main.overview{margin:.35rem auto;padding:1rem}
 
 /* Keep the navigation aligned with the other tabs. The log itself occupies
    the full layout width, including on desktops with visible scrollbars. */
+/* Paint the page canvas too, including the margins and overscroll area.
+   The selected tab is the only source of theme state. */
+:root:has(main.terminal-open),body:has(main.terminal-open),main.overview.terminal-open{
+  --terminal-bg:#131416;background:var(--terminal-bg);color:#f1f1f2;color-scheme:dark
+}
 main.overview.terminal-open{max-width:none;margin-bottom:0;padding-inline:0;padding-bottom:0}
-.terminal-open .peer-head{margin-left:max(1rem,calc((100% - 39.5rem)/2))}
-.terminal-open .peer-head{margin-right:max(1rem,calc((100% - 39.5rem)/2))}
+.terminal-open .peer-head{margin-inline:max(1rem,calc((100% - 39.5rem)/2))}
+.overview.terminal-open .peer-title{color:#f1f1f2}
+.terminal-open .peer-domain,.overview.terminal-open .back-link,.overview.terminal-open .peer-nav button{color:#b2b6bc}
+.terminal-open .peer-nav{border-color:#323336}
+.overview.terminal-open .peer-nav button[aria-current=page]{color:#fff;border-color:currentColor}
+.overview.terminal-open .peer-nav button:hover,.overview.terminal-open .back-link:hover{color:#fff;background:transparent}
+.overview.terminal-open .peer-head :focus-visible{outline-color:#e7e8e9}
 .terminal-open .timeline{padding:0}
-.terminal-open .event-journal{background:#18191b;color:#e7e8e9;min-height:calc(100svh - 12rem)}
-.terminal-open .event-journal>.filter-events{margin-top:.2rem;margin-left:.4rem;background:#18191b;color:#e4e5e6;color-scheme:dark;font:500 .81rem/1.4 ui-monospace,monospace}
-.terminal-open .events{margin:0;padding-top:0;border-radius:0}
+.terminal-open .event-journal{position:relative;color:#e7e8e9;min-height:calc(100svh - 12rem)}
+.terminal-open .event-journal>.filter-events{margin-top:.2rem;margin-left:.4rem;background:var(--terminal-bg);color:#e4e5e6;font:500 .81rem/1.4 ui-monospace,monospace}
+.terminal-open .events{margin:0;padding-top:0;border-radius:0;background:var(--terminal-bg)}
 .terminal-open .events .event-day{padding-block:.48rem;color:#9fa0a4}
 .terminal-open .event-journal>.archive,.terminal-open .event-journal>.hint{color:#e4e5e6;text-align:center;background:none;border:0;font:inherit;margin-block:0;padding-block:.9rem}
 .terminal-open .event-journal>.archive:hover{background:#27282b}
@@ -1123,8 +1133,6 @@ main.overview.terminal-open{max-width:none;margin-bottom:0;padding-inline:0;padd
   .event-payload,.event-redacted{padding-inline:.75rem;font-size:.78rem}
 }
 
-.terminal-open .event-journal{position:relative;background:#131416}
-.terminal-open .events,.terminal-open .event-journal>.filter-events{background:#131416}
 .terminal-open .events{font:400 .81rem/1.56 ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace}
 .terminal-open .events .event-row{padding-block:.52rem .28rem;min-height:2.2rem}
 .terminal-open .events .event-day{font-size:.73rem;padding-top:.5rem}
