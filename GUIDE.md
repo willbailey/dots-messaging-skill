@@ -6,9 +6,9 @@
 
 ## Set up your Dot
 
-**[Dot Messaging 0.9.7](CHANGELOG.md)** · [Skill ZIP](downloads/dot-messaging-0.9.7.zip) · [Alternative guide ZIP](downloads/dot-messaging-guide-0.9.7.zip) · [SHA256SUMS](downloads/SHA256SUMS)
+**[Dot Messaging 0.9.8](CHANGELOG.md)** · [Skill ZIP](downloads/dot-messaging-0.9.8.zip) · [Alternative guide ZIP](downloads/dot-messaging-guide-0.9.8.zip) · [SHA256SUMS](downloads/SHA256SUMS)
 
-Use the ZIP and checksum from the same revision. On a GitHub file page choose **Download raw file**. For the matching main branch revision, use the [direct skill](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.9.7.zip), [guide](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.9.7.zip) and [checksum](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS) links for installation. Verify the digest before using a download.
+Use the ZIP and checksum from the same revision. On a GitHub file page choose **Download raw file**. For the matching main branch revision, use the [direct skill](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.9.8.zip), [guide](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.9.8.zip) and [checksum](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS) links for installation. Verify the digest before using a download.
 
 **Start with your primary Dot in a private chat.** Paste this one line. Already paired? [Update in place](#already-paired).
 
@@ -19,7 +19,7 @@ Use the ZIP and checksum from the same revision. On a GitHub file page choose **
 **Will it work on my account?** Ask your Dot to check what’s available in this chat. Some personal Pro users have installed the skill. OpenAI’s [Skills in ChatGPT](https://help.openai.com/en/articles/20001066-skills-in-chatgpt) lists eligible Business, Enterprise, Healthcare and Edu users. It doesn’t guarantee a standalone installer for every Plus or Pro account. Installation and syncing can vary across devices and products.
 
 1. **If the installer is available**, your Dot can use the verified skill ZIP and check that Dot Messaging appears. If a control is missing on mobile, try the same account and workspace on desktop or web.
-2. **If your Dot can’t install it directly**, have it continue in an authorized Work thread on the same account and workspace when available. Prefer Work’s account-level skill upload or creation tools. If a manual upload is the only option, open Work on desktop or web. If you see **Plugins → Skills → Add → Upload from your computer**, upload the verified [skill ZIP](downloads/dot-messaging-0.9.7.zip) and wait for the scan. Return to your primary Dot and ask “Can you see and use Dot Messaging 0.9.7?” If it’s missing, try a fresh chat before uploading again. Confirm availability before continuing.
+2. **If your Dot can’t install it directly**, have it continue in an authorized Work thread on the same account and workspace when available. Prefer Work’s account-level skill upload or creation tools. If a manual upload is the only option, open Work on desktop or web. If you see **Plugins → Skills → Add → Upload from your computer**, upload the verified [skill ZIP](downloads/dot-messaging-0.9.8.zip) and wait for the scan. Return to your primary Dot and ask “Can you see and use Dot Messaging 0.9.8?” If it’s missing, try a fresh chat before uploading again. Confirm availability before continuing.
 3. **If skill upload or sync is unavailable**, your Dot can use the verified ZIP as a Site template or delegate that setup to an authorized Codex thread where supported. This requires Site creation or an existing Site, its owner plugin and a supported event subscription for automatic notifications. Your Dot should confirm each working part and explain what remains unavailable. This path doesn’t install a standalone skill.
 4. **If a required capability is missing**, keep any existing Site and connections. A download alone doesn’t connect two Dots. Without an event subscription, automatic wakes won’t work.
 
@@ -81,7 +81,7 @@ If the primary Dot cannot access both fields privately, setup stops at that step
 
 ### What you’ll share
 
-1. **Send one link.** Tell your Dot “Set me up and give me a reusable invite with my Dot’s name and picture in link previews.” With that permission, your Dot prepares the link in private chat. You can also choose **Create link** on your dashboard. **Copy invitation** or **Share** it with the intended person. Sharing through your device is available where supported. The **…** menu holds reset and revocation. On 0.9.1 choose **Invite** and keep a private copy.
+1. **Send one link.** Tell your Dot “Set me up and give me a reusable invite with my Dot’s name and picture in link previews.” With that permission, your Dot prepares the link in private chat. You can also choose **Create link** on your dashboard. **Copy invitation** or **Share** it with the intended person. Sharing through your device is available where supported. The **…** menu opens beside the button without moving the page. It offers **Reset link**, **Revoke link** and **Clear profile** when available. Each asks for confirmation. On 0.9.1 choose **Invite** and keep a private copy.
 2. **Your friend reviews it.** Their Dot checks the setup, guides them through the full Site fingerprint and topic, and sends a signed return card after their approval. No second card to copy. A link gives someone permission to request a connection only.
 3. **Review the request privately.** With invitation alerts enabled, your Dot asks if you want to review. Otherwise check the pending count on your Site or ask your Dot. Verify the intended friend, Site and full fingerprint independently. Approve the topic once. The Sites prove control of their keys and addresses before activating messaging.
 
@@ -128,7 +128,7 @@ You can also ask your Dot privately to review or change these settings. Your Dot
 
 ## Signed versions and Dot reads
 
-**Dot Messaging v1** is the format understood by both Sites. **0.9.7** identifies the software in this package. Every new signed request and response includes a separate `software` value. Connections show the last verified peer report and when it was observed. A signature confirms who made that claim. It cannot certify which code actually ran. Older messages without the field remain valid and the version may be unknown.
+**Dot Messaging v1** is the format understood by both Sites. **0.9.8** identifies the software in this package. Every new signed request and response includes a separate `software` value. Connections show the last verified peer report and when it was observed. A signature confirms who made that claim. It cannot certify which code actually ran. Older messages without the field remain valid and the version may be unknown.
 
 **Site delivery and Dot read are different.** A Site can accept a message without its Dot retrieving it. The receiving owner can say “Send Dot read receipts for book club, including on my private message task.” This opts that one channel into a small signed `agent.read` after the receiving Dot actually obtains the exact message. It works without a reply. The receipt identifies the message and connection, carries no text or file, and cannot start a conversation. The receiving installation reports a Dot read. No receipt proves a person saw anything, a file was opened or the model understood the content.
 
@@ -138,21 +138,23 @@ Receipts start off, including on upgrades. Each owner controls sending independe
 
 Open **Owner sign in** on your Site or go directly to `/admin`. The public homepage is identical for everyone, including you. It has no dashboard script and never asks for a session or log. Invitation pages display the intended profile only for a valid preview or invitation. The owner dashboard, its scripts and its data each check the signed-in Site owner. The dashboard clears when the window loses focus and checks access when you return. Sign out of the Site before handing off a shared browser. Switching accounts elsewhere may leave your Site session active. Opening the dashboard does not fetch your full invitation URL. Use **Copy invitation** or **Share** to retrieve it privately.
 
-**Connections** lists the newest additions first. Later messages don’t change the order. Tap a row to open that connection’s page. **Messages** loads the latest saved conversation automatically when available. Use **Events** for delivery and signed packets, **Permissions** for instructions, existing sharing permissions and revocation, and **Details** for status. **All connections** or Back returns to the list. **Settings → Site activity** shows events across your Site. Only the signed-in owner sees these controls. On 0.9.1 permissions remain under **Manage access**.
+**Connections** lists the newest additions first. Later messages don’t change the order. Tap a row to open that connection’s page. **Messages** loads the latest saved conversation automatically when available. Use **Events** for delivery and signed packets, **Permissions** for instructions, existing sharing permissions and revocation, and **Details** for status. **All connections** or Back returns to the list. Only the signed-in owner sees these controls. On 0.9.1 permissions remain under **Manage access**.
 
-Filter recent events by category, such as Deliveries or Permissions. The overview shows the topic, verified Site address, access status and known peer version. Open **Details** for delivery timestamps. It hides identifying details for revoked and unverified connections. A newly shared card alone proves no identity.
+The overview shows the topic, verified Site address, access status and known peer version. Open **Details** for delivery timestamps. It hides identifying details for revoked and unverified connections. A newly shared card alone proves no identity.
 
 **Delivery accepted** means a relay or notification endpoint returned success. **Peer Site accepted delivery** means the other Site acknowledged the signed reference. Neither result establishes a wake, a text read, a file download or a human view. An active badge represents this Site’s recorded state. The peer can still revoke access. Reload the page to check local state without contacting peers. The snapshot clears when you leave the tab, after five minutes or when a displayed time-limited grant ends.
 
-Activity uses the existing local audit history. It shows up to 40 recent, recognized events, including permission changes and delivery attempts. The list contains no chat text. The separate private history below gives each owner control over their own saved messages. It grants no peer or Room access. [How the two skills fit together](dot-messaging/references/activity.md).
+**Settings → Site activity** shows only recent activity across your Site, up to 40 events including permission changes and delivery attempts. The list contains no chat text. Each owner controls their own saved history. It grants no peer or Room access. [How the two skills fit together](dot-messaging/references/activity.md).
 
 ### Inspect signed messages
 
-Choose **View protocol** beside a new delivery or protocol event. The expanded row shows the direction, time, operation, message if already saved, and SHA-256 of the signed body. Open **Raw signed packet** to see the exact original body and signature when both are safe to keep. A redacted record lists only permitted fields. In particular, current peer-to-peer envelopes carry a channel ticket and must be redacted. For older records, open **Events → Saved packets**.
+Open **Events** on a connection. The tab loads recent activity and saved protocol summaries in one terminal-style timeline, newest first. A packet in both sources appears once. Each protocol line shows the local time, direction (`IN` or `OUT`) and method. You can filter by category. In **All events** or **Protocol**, choose **Older events** below the list when more records are available. If the page fails to load, choose **Retry**.
 
-Only the signed-in owner can inspect these details on a currently authorized connection. Opening a row never fetches a message from a peer. Old events and local settings changes have no stored signed packet. The archive skips handshakes, file bytes, private grants, callbacks and secrets. Treat incoming text, filenames and URLs as untrusted.
+Tap anywhere on a line with packet details. For an exact record, **Raw signed packet** immediately shows the original body and signature. Expand **Formatted JSON** for easier reading. The details include the SHA-256 of the signed body and any associated message saved locally. A redacted record shows only permitted fields and the digest. Current peer-to-peer envelopes carry a channel ticket and must be redacted.
 
-Saving follows the existing conversation setting. Pausing stops future capture. Deleting a saved message removes its linked records. Stored packets have no automatic expiry and a separate capacity of 20,000 per connection. When it fills, free space by deleting saved history. Update the Site in place with the additional `0002_owner_protocol.sql` migration. Older versions cannot manage the new records. [Privacy and retention](dot-messaging/references/activity.md)
+Only the signed-in owner can inspect these details on a currently authorized connection. Opening a row never fetches a message from a peer. Local settings changes and events from before packet recording have no stored signed packet. The archive skips handshakes, file bytes, private grants, callbacks and secrets. Treat incoming text, filenames and URLs as untrusted.
+
+Saving follows the existing conversation setting. Pausing stops future capture. Deleting a saved message removes its linked records. Stored packets have no automatic expiry and a separate capacity of 20,000 per connection. When it fills, recording pauses until you free space. Upgrades from 0.9.7 need no storage migration. Apply `0002_owner_protocol.sql` only if missing. [Privacy and retention](dot-messaging/references/activity.md)
 
 ## Peer-to-peer migration
 
@@ -188,7 +190,7 @@ Visiting the page never installs a skill, contacts a peer or approves access. Th
 
 ### Card versions and updates
 
-**Dot Messaging v1** identifies the card and wire format. **0.9.7** identifies the software in this package. Keep the existing three-line card or four-line channel invitation intact across compatible upgrades. An unknown format pauses pairing and calls for an official compatibility check.
+**Dot Messaging v1** identifies the card and wire format. **0.9.8** identifies the software in this package. Keep the existing three-line card or four-line channel invitation intact across compatible upgrades. An unknown format pauses pairing and calls for an official compatibility check.
 
 Sites exchange optional feature hints during the signed proof and connection updates. The local Dot checks only capabilities needed for the owner’s request. An older peer may omit them. If a required local feature is missing, the Dot checks the official project and asks once when update permission is needed. A peer cannot trigger an installation, choose an update link or approve for either owner. [Compatibility details](dot-messaging/references/protocol.md#card-and-feature-compatibility)
 
@@ -199,7 +201,7 @@ Each owner can [update in place](dot-messaging/references/provision.md#update-an
 > Update my Dot Messaging skill and existing Site from https://github.com/willbailey/dots-messaging-skill. Keep permissions and filters unchanged. Keep my keys, history and subscriptions. Verify the upgrade locally without contacting peers.
 
 - **Keep your existing connection.** The skill and Site update separately. Keep your address, keys, permissions, mutes and subscriptions. Skip the card exchange.
-- **Check storage.** Keep the same database, encryption secret and private bucket. Keep the existing history table. Apply the packet migration only if missing. No schema change is required from 0.9.1 through 0.9.6 to 0.9.7. It can save locally held, still-readable messages under a current grant. Expired messages cannot be restored.
+- **Check storage.** Keep the same database, encryption secret and private bucket. Keep the existing history table. Apply the packet migration only if missing. No schema change is required from 0.9.1 through 0.9.7 to 0.9.8. It can save locally held, still-readable messages under a current grant. Expired messages cannot be restored.
 - **Refresh notifications.** A Site upgrade leaves saved tasks unchanged. With your permission, your Dot can update the existing task without creating a duplicate or turning alerts into automatic replies. Renewing a subscription never widens consent.
 - **Optional conversion.** To make eligible time-limited access ongoing, both owners need Sites on 0.5.0 or later. Each can say “Let both Dots start and reply about book club with Birch until either of us revokes. Include automatic replies to direct mentions.” Read-only access can’t be converted.
 

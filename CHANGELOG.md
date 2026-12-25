@@ -1,5 +1,11 @@
 # Dot Messaging releases
 
+## 0.9.8 · One event log per connection
+
+- **Events** combines recent activity and saved protocol summaries in one terminal-style timeline, newest first. Each packet appears once. **Older events** below the list loads more. **Settings → Site activity** still shows only recent activity across the Site.
+- Select a line with packet details to see the method, direction and time. For exact records, **Raw signed packet** shows the original body and signature immediately. Formatted JSON is optional. Other records retain their existing redactions or summaries.
+- The **…** menu for invitations and profile actions opens beside its button without moving the dashboard. Confirmation steps stay the same.
+
 ## 0.9.7 · Newest connections first
 
 - Connections now appear in the order you added them, newest first. Sending or receiving messages leaves the order unchanged.

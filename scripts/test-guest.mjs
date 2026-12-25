@@ -69,13 +69,13 @@ async function rehearse(dest) {
         body:JSON.stringify({method,id:1,jsonrpc:"2.0",params:{}})
       })).json();
       const version=JSON.parse(read(dest,"package.json")).version;
-      const ownerSettings=["0.9.2","0.9.3","0.9.4","0.9.5","0.9.6","0.9.7"].includes(version);
+      const ownerSettings=["0.9.2","0.9.3","0.9.4","0.9.5","0.9.6","0.9.7","0.9.8"].includes(version);
       assert.equal((await rpc("initialize")).result.serverInfo.version,version);
       const catalog=(await rpc("tools/list")).result.tools;
       for (const operation of ["connect_peer","sync_peer","claim_notice","claim_offer","receive_image","set_image_receipt","set_sharing","revoke_peer","channel_message"])
         assert.ok(catalog.some(t=>t.name===operation));
       if(ownerSettings)assert.ok(catalog.some(t=>t.name==="conversation_history"));
-      if(["0.9.3","0.9.4","0.9.5","0.9.6","0.9.7"].includes(version)){
+      if(["0.9.3","0.9.4","0.9.5","0.9.6","0.9.7","0.9.8"].includes(version)){
         // This harness builds a Site without a primary Dot. A working owner
         // catalog cannot attest that a personal skill or event task was installed.
         const {nextSetup}=await load(skill,"scripts/onboarding.mjs");

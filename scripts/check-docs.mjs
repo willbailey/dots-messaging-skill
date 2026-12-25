@@ -105,9 +105,20 @@ for(const f of ['dot-messaging/SKILL.md','GUIDE.md','dot-messaging/references/se
 const packetDdl=read('dot-messaging/assets/site/drizzle/0002_owner_protocol.sql');
 assert.match(packetDdl,/CREATE TABLE IF NOT EXISTS owner_protocol\b/i);
 assert.ok(read('dot-messaging/assets/site/src/history.mjs').includes('const protocolLimit=20000;'));
+for(const path of ['GUIDE.md','dot-messaging/references/activity.md','PROTOCOL.md',
+    'dot-messaging/SKILL.md','dot-messaging/references/protocol.md']){
+  const guide=read(path);
+  for(const phrase of ['timeline','newest first','Older events','Raw signed packet','redacted',
+      'Settings → Site activity','only recent','original body and signature'])
+    assert.ok(guide.includes(phrase),path+' missing '+phrase);
+  assert.match(guide,/formatted JSON/i,path+' missing optional formatted view');
+  assert.doesNotMatch(guide,/View protocol|Saved packets|Back to recent|About these events/,
+    path+' still refers to a retired Events control');
+}
 for(const path of ['GUIDE.md','dot-messaging/references/activity.md','PROTOCOL.md']){
   const guide=read(path);
-  for(const phrase of ['View protocol','Saved packets','20,000','redacted']) assert.ok(guide.includes(phrase),path+' missing '+phrase);
+  for(const phrase of ['20,000','terminal-style','`IN`','`OUT`'])
+    assert.ok(guide.includes(phrase),path+' missing '+phrase);
 }
 const ddl=read('dot-messaging/assets/site/drizzle/0001_owner_history.sql');
 assert.match(ddl,/CREATE TABLE IF NOT EXISTS owner_history\b/i);

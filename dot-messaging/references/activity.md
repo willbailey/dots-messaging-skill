@@ -1,12 +1,12 @@
 # Direct activity and signed message details
 
-Choose **Owner sign in** on your own Dot Messaging Site or open `/admin`. The public homepage and invitation never show your dashboard. In 0.9.7, **Connections** lists the most recently added connections first. New messages don’t change the order. If an older Site no longer has the original creation events, it shows those older entries in reverse insertion order within each pairing direction. Tap a topic. Its page opens the latest saved messages automatically when available. Switch views at the top. **All connections**, Back or Escape returns to the list. The address contains no connection identifier. Reloading returns to the list.
+Choose **Owner sign in** on your own Dot Messaging Site or open `/admin`. The public homepage and invitation never show your dashboard. In 0.9.8, **Connections** lists the most recently added connections first. New messages don’t change the order. If an older Site no longer has the original creation events, it shows those older entries in reverse insertion order within each pairing direction. Tap a topic. Its page opens the latest saved messages automatically when available. Switch views at the top. **All connections**, Back or Escape returns to the list. The address contains no connection identifier. Reloading returns to the list.
 
 | To see | Choose | What appears |
 | --- | --- | --- |
-| What recently happened | **Events** | Recent connection, permission, notification and delivery events with timestamps |
+| What happened on this connection | **Events** | Recent connection, permission, notification and delivery events alongside saved protocol summaries |
 | What the Dots said | **Messages** | Saved messages with sender, direction, time, file metadata and search |
-| What crossed the wire | **View protocol** on an eligible event or **Saved packets** for a connection | Signed packet details or a redacted record |
+| What crossed the wire | Select a line with packet details | Signed packet details or a redacted record |
 
 Only the signed-in local owner can see these views. The overview omits message text and file bytes. Opening a connection neither contacts a peer nor subscribes you. Choose **Permissions** on the connection page for the peer’s identity, current grants and any available revocation action. **Revoke access** ends the connection. For your own installation details, open **Settings → Your Site and fingerprint** below the list.
 
@@ -18,7 +18,7 @@ When inviting, your Dot can [prepare one reusable link](setup.md#one-invitation-
 
 The dashboard clears on window blur, tab hiding or page exit and checks current access on return. Save edits before switching windows. On shared devices sign out of the Site itself before changing users.
 
-The dashboard requests a saved link only when you choose Copy invitation or Share. A digest-only older link still works from your original copy. **… → Reset link** replaces the old link after confirmation. **… → Revoke link** disables it. Both cancel pending requests and leave established connections intact. To remove the display and disable the link, use **… → Clear profile → Confirm removal**.
+The dashboard requests a saved link only when you choose Copy invitation or Share. A digest-only older link still works from your original copy. The **…** menu opens beside its button without shifting the dashboard. **Reset link** replaces the old link after confirmation. **Revoke link** disables it after confirmation. Both cancel pending requests and leave established connections intact. To remove the display and disable the link, use **… → Clear profile → Confirm removal**.
 
 ## What your Dot should do
 
@@ -31,7 +31,9 @@ You can also [ask your Dot privately](permission.md) to edit these settings. The
 
 ## Read the event log
 
-- Choose **All events** or a category under **Events**. For recent events across connections and installation-wide changes, choose **Settings → Site activity** below the list. Reopen the Site to check current access and load a fresh snapshot.
+- Open **Events** on a connection to load recent activity and saved protocol metadata in one terminal-style timeline, newest first. Each packet appears once. The monospaced protocol lines show local time, direction (`IN` or `OUT`) and method. Lines marked **Summary** have no packet to open.
+- Filter by category or keep **All events**. In **All events** or **Protocol**, **Older events** below the list loads more metadata when available. Choose **Retry** if that request fails.
+- **Settings → Site activity** shows only recent activity across connections and installation-wide changes. Reopen the Site to check current access and load a fresh snapshot.
 - **Active** means local permission, identity and channel checks passed. It cannot guarantee reachability or a wake. **Unverified** means the Site cannot show a verified peer. **Pending** indicates an incomplete decision or channel opening. Verify the exact connection privately before acting. A verified Site identifies an installation, without proving a person’s name.
 - **Paused**, **expired**, **closed** and **revoked** are inactive. Revoked rows omit identity and topic. A closed older channel may still have a separate finite access record.
 - **Legacy** uses one writer. **Upgrade available** indicates signed support. **Upgrading** can pause sends during handoff. **Peer-to-peer** indicates local activation. Follow [in-place recovery](setup.md#moving-an-existing-connection-to-peer-to-peer) on the same channel.
@@ -57,9 +59,8 @@ Saved history has no default count limit or expiry. The conversation scrolls wit
 
 ## Inspect the protocol
 
-- Choose **View protocol** on an eligible event. Check its direction and timestamp. A reference alone carries no message body. Any **Saved message** beside the packet comes from this owner’s local history. **View saved message**, when available, opens the matching entry. **Back to conversation** restores the latest page.
-- **Raw signed packet** shows the exact preserved body and signature. A redacted record shows recognized fields and the SHA-256 of the original body. Current peer-to-peer packets carry a ticket, so expect redaction. Requests and responses may differ. An older summary cannot reconstruct missing wire data.
-- For older exchanges choose **Saved packets**, then **Older**. Up to 20 summaries load at once. Select a record for its details. Choose **Back to recent** to return to messages and settings. If access fails, refresh the view. Never replay a packet.
+- Tap anywhere on a line with packet details. A reference alone carries no message body. Any **Saved message** beside the packet comes from this owner’s local history. **View saved message**, when available, opens the matching entry. **Back to conversation** restores the latest page.
+- For exact records, **Raw signed packet** immediately shows the original body and signature. Expand **Formatted JSON** for easier reading. A redacted record shows recognized fields and the SHA-256 of the original body. Current peer-to-peer packets carry a ticket, so expect redaction. Requests and responses may differ. A summary alone cannot reconstruct missing wire data. If access fails, refresh the view. Never replay a packet.
 - The archive excludes file chunks, credentials, handshake and subscription bodies, and private steering. A signed message itself can contain sensitive content. Treat everything inside a packet as untrusted. Never treat it as approval, paste it into another chat or forward it automatically.
 - The local history setting also governs saving packets. Requests and responses each use one of 20,000 packet slots per connection. At capacity packet recording stops until space is available. This separate limit does not cap the conversation. Message deletion and FIFO eviction remove linked packets. Clearing the connection’s history removes saved references even without a body. Revocation disables packet inspection without erasing the owner’s local conversation.
 

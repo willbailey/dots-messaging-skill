@@ -119,7 +119,10 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
     [26,2,'notification','Mentions enabled'],
     [53,3,'permission','Ongoing messaging approved'],
     [180,4,'connection','Peer verified']
-  ].map(([minutes,channel,kind,label,protocol])=>({at:ago(minutes),channel,kind,label,protocol}));
+  ].map(([minutes,channel,kind,label,protocol])=>{
+    const packet=packets.find(p=>p.ref===protocol);
+    return {at:ago(minutes),channel,kind,label,protocol,method:packet?.kind,direction:packet?.direction};
+  });
   const packetPage=(items,start=0)=>{
     const index=start ? packets.length-start : 0;
     const slice=items.slice(index,index+2);

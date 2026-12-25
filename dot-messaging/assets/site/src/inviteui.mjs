@@ -33,9 +33,17 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
   const pendingNotice=add(meta,"p","","dot-pending");
   if(Number.isSafeInteger(identity.pending) && identity.pending>0)
     pendingNotice.textContent=identity.pending+(identity.pending===1?" pending request":" pending requests");
-  const more=add(top,"button","…","dot-more");
+  const options=add(top,"div","","dot-options");
+  const more=add(options,"button","…","dot-more");
   more.type="button";
   more.setAttribute("aria-label","Manage invitation and profile");
+  more.setAttribute("aria-haspopup","menu");
+  more.setAttribute("aria-controls","dot-menu");
+  const menu=add(options,"div","","dot-menu");
+  menu.id="dot-menu";
+  menu.hidden=true;
+  menu.setAttribute("role","menu");
+  menu.setAttribute("aria-label","Invitation and profile");
   const content=add(card,"div");
   const notice=add(card,"output");
   notice.setAttribute("role","status");
@@ -56,10 +64,23 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
     if(field)field.value="";
     field=null;
   }
+  function outside(event){
+    if(!options.contains(event.target))dismissMenu();
+  }
+  function dismissMenu(restore=false){
+    if(!menu.hidden){
+      document.removeEventListener?.("click",outside,true);
+      menu.hidden=true;
+      menu.replaceChildren();
+      if(restore)more.focus();
+    }
+    more.setAttribute("aria-expanded","false");
+  }
   function close(){
     if(closed)return;
     closed=true;
     generation++;
+    dismissMenu();
     eraseField();
     link="";
     card.replaceChildren();
@@ -70,20 +91,22 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
   if(document.removeEventListener)document.addEventListener("visibilitychange",hidden);
   function draw(mode=""){
     if(!live())return;
+    dismissMenu();
+    const keepNotice=mode==="menu" && !field;
     eraseField();
     const current=++generation;
     const stillHere=()=>live() && generation===current;
     const ready=()=>stillHere() && !busy;
-    view=mode;
-    more.hidden=!name && !active && !pending;
+    view=mode==="menu"?"":mode;
+    const canClear=name && (profileRevision==="legacy" || validRevision(profileRevision));
+    options.hidden=more.hidden=!canClear && !complete && !active && !pending;
     more.disabled=uncertain || mode==="loading";
-    more.setAttribute("aria-expanded",String(!!mode && mode!=="loading"));
     content.replaceChildren();
-    notice.textContent="";
+    if(!keepNotice)notice.textContent="";
     function action(target,label,handler,style="secondary"){
       const btn=add(target,"button",label,style);
       btn.type="button";
-      btn.onclick=()=>{if(ready())return handler();};
+      btn.onclick=()=>{if(ready() && menu.hidden)return handler();};
       return btn;
     }
     function actions(){return add(content,"div","","dot-actions");}
@@ -129,14 +152,27 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
       return;
     }
     if(mode==="menu"){
-      const row=actions();
+      // Keep the invitation controls in place beneath the floating menu.
+      function item(label,next,destructive=false){
+        const btn=add(menu,"button",label,destructive?"danger":"secondary");
+        btn.type="button";
+        btn.tabIndex=-1;
+        btn.setAttribute("role","menuitem");
+        btn.onclick=()=>{
+          if(!ready() || menu.hidden)return;
+          dismissMenu(true);
+          draw(next);
+        };
+      }
       if(active || pending){
-        if(complete)action(row,"Reset link",()=>draw("reset"));
-        action(row,"Revoke link",()=>draw("revoke"),"danger");
-      }else if(complete)action(row,"Single-use link",()=>draw("once"));
-      if(name && (profileRevision==="legacy" || validRevision(profileRevision)))
-        action(row,"Clear profile",()=>draw("clear"),"danger");
-      return;
+        if(complete)item("Reset link","reset");
+        item("Revoke link","revoke",true);
+      }else if(complete)item("Single-use link","once");
+      if(canClear)item("Clear profile","clear",true);
+      menu.hidden=false;
+      more.setAttribute("aria-expanded","true");
+      document.addEventListener("click",outside,true);
+      menu.children[0].focus();
     }
     if(mode==="clear"){
       add(content,"strong","Clear this profile?");
@@ -247,7 +283,39 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
       add(row,"p","Link previews show your Dot’s name and avatar.");
     }
   }
-  more.onclick=()=>{if(live() && !busy && !more.disabled && !more.hidden)draw(view?"":"menu");};
+  more.onclick=()=>{
+    if(!live() || busy || more.disabled || more.hidden)return;
+    if(!menu.hidden)dismissMenu(true);
+    else draw(view?"":"menu");
+  };
+  // A pointer click on an already keyboard-focused trigger may inherit its ring.
+  options.onpointerdown=()=>options.setAttribute("data-pointer","");
+  options.onfocusout=event=>{
+    if(!options.contains(event.relatedTarget))options.removeAttribute("data-pointer");
+  };
+  options.onkeydown=event=>{
+    options.removeAttribute("data-pointer");
+    const key=event.key;
+    if(!live() || busy || more.disabled || more.hidden)return;
+    if(menu.hidden){
+      if(!view && (key==="ArrowDown" || key==="ArrowUp")){
+        event.preventDefault();
+        draw("menu");
+        if(key==="ArrowUp")menu.children[menu.children.length-1].focus();
+      }
+      return;
+    }
+    if(key==="Escape" || key==="Tab"){
+      if(key==="Escape" || event.shiftKey)event.preventDefault();
+      dismissMenu(true);
+      return;
+    }
+    if(!["ArrowDown","ArrowUp","Home","End"].includes(key))return;
+    event.preventDefault();
+    const items=Array.from(menu.children), index=items.indexOf(event.target);
+    const next=key==="Home"?0:key==="End"?items.length-1:index+(key==="ArrowDown"?1:-1);
+    items[(next+items.length)%items.length].focus();
+  };
   draw();
   return close;
 }
@@ -268,6 +336,10 @@ export const inviteStyles=`
 .dot-card button{width:auto;padding:.52rem .86rem;margin:0;font-size:.94rem;min-height:44px;flex:none;color:white;background:#222;border:1px solid #222;border-radius:2rem}
 .dot-card button.secondary,.dot-card button.danger{background:#fff;color:#222;border:1px solid #ccc}
 .dot-card button.dot-more{font-size:1.3rem;line-height:1;display:grid;place-items:center;background:#f4f4f4;border:none;color:#181818;min-width:44px;padding:0 .6rem .42rem}
+.dot-options{position:relative;flex:none}
+.dot-menu{position:absolute;right:0;top:calc(100% + .38rem);z-index:2;width:min(11.5rem,calc(100vw - 3.5rem));max-height:max(5rem,calc(100dvh - 9rem));overflow:auto;background:#fff;border:1px solid #e6e6e6;border-radius:.9rem;box-shadow:0 4px 18px #00000012,0 1px 4px #00000008;padding:.3rem}
+.dot-card .dot-menu button[role=menuitem]{width:100%;text-align:left;border:0;border-radius:.6rem;font-weight:500;font-size:.92rem;padding:.55rem .75rem;overflow-wrap:anywhere}
+.dot-card .dot-menu button.danger{color:#b11b24}
 .dot-card button:not(:disabled):hover{background:#444}
 .dot-card button.secondary:not(:disabled):hover,.dot-card button.danger:not(:disabled):hover,.dot-card button.dot-more:not(:disabled):hover{background:#eee}
 .dot-card [aria-busy=true]{opacity:.65;pointer-events:none}
@@ -278,5 +350,8 @@ export const inviteStyles=`
 .dot-card .dot-link button,.dot-card .dot-new button{padding:.62rem 1.15rem;font-size:.92rem;font-weight:550}
 .dot-card .dot-new p{font-size:.85rem}
 .dot-card :focus-visible{outline:3px solid #555;outline-offset:3px}
+.dot-options button:focus:not(:focus-visible),.dot-options[data-pointer] button:focus{outline:none}
+.dot-options button:focus-visible{outline:1.5px solid #555;outline-offset:2px}
+.dot-menu button:focus-visible{outline-offset:-2px;background:#f5f5f5}
 @media(max-width:30rem){.dot-card .dot-link button{padding:.45rem .7rem}.dot-card .dot-new p{flex-basis:100%}}
 `;

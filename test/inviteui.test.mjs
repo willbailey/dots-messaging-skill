@@ -13,18 +13,27 @@ const avatar="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQ
 function element(tag,textContent="",className=""){
   return {tag,textContent,className,children:[],
     append(child){this.children.push(child);},
+    contains(child){return child===this || this.children.some(node=>node.contains(child));},
     replaceChildren(...children){this.children=children;},
     set innerHTML(value){assert.fail("Use plain text for all identity fields");},
     setAttribute(key,value){this[key]=value;},
+    removeAttribute(key){delete this[key];},
     focus(){this.focused=true;}, select(){this.selected=true;},
     click(){return this.onclick();}
   };
 }
 function mount(overrides={},respond=()=>({url,revision}),siteOrigin=origin,options={}){
-  const handlers=new Set();
+  const handlers=new Set(),clicks=new Set();
   const parent=element("main"), doc={hidden:options.hidden??false,
-    addEventListener(name,handler){assert.equal(name,"visibilitychange");handlers.add(handler);},
-    removeEventListener(name,handler){assert.equal(name,"visibilitychange");handlers.delete(handler);},
+    addEventListener(name,handler,capture){
+      if(name==="click"){assert.equal(capture,true);clicks.add(handler);return;}
+      assert.equal(name,"visibilitychange");handlers.add(handler);
+    },
+    removeEventListener(name,handler,capture){
+      if(name==="click"){assert.equal(capture,true);clicks.delete(handler);return;}
+      assert.equal(name,"visibilitychange");handlers.delete(handler);
+    },
+    click(target){for(const handler of clicks)handler({target});},
     hide(){this.hidden=true;for(const handler of handlers)handler();}
   }, location=Object.freeze({origin:siteOrigin});
   const identity={name:"Cedar",avatar,profileRevision,invite:{active:false,singleUse:false,revision:null,pending:false},...overrides};
@@ -45,7 +54,7 @@ function mount(overrides={},respond=()=>({url,revision}),siteOrigin=origin,optio
   const css=cls=>all().find(n=>n.className===cls);
   const text=()=>all().map(n=>n.textContent).join(" ");
   const checkbox=()=>all().find(n=>n.type==="checkbox");
-  return {doc,handlers,state,calls,copied,shared,nav,cleanup,all,get,click,css,text,checkbox};
+  return {doc,handlers,clicks,state,calls,copied,shared,nav,cleanup,all,get,click,css,text,checkbox};
 }
 
 const active={invite:{active:true,singleUse:false,revision:prior,pending:false}};
@@ -93,6 +102,54 @@ test("identity header shows only the local avatar and name and no secret on load
   ui.click("…");
   assert.equal(ui.css("dot-url"),undefined);
   assert.equal(mount({name:"Silver Maple",avatar:null}).css("dot-face").textContent,"SM");
+});
+
+test("the anchored menu supports keyboard navigation, light dismissal and stale-action cleanup",()=>{
+  const ui=mount(active), trigger=ui.get("…"), menu=ui.css("dot-menu");
+  const key=(key,target=trigger,shiftKey=false)=>{
+    let prevented=false;
+    for(const node of ui.all())node.focused=false;
+    ui.css("dot-options").onkeydown({key,target,shiftKey,preventDefault(){prevented=true;}});
+    return prevented;
+  };
+  assert.equal(trigger["aria-haspopup"],"menu");
+  assert.equal(trigger["aria-controls"],menu.id);
+  assert.equal(menu.role,"menu");
+  assert.equal(menu.hidden,true);
+  assert.ok(key("ArrowDown"));
+  assert.equal(trigger["aria-expanded"],"true");
+  assert.equal(menu.hidden,false);
+  assert.ok(ui.get("Copy invitation"));
+  const [reset,revoke,clear]=menu.children;
+  assert.ok(menu.children.every(item=>item.role==="menuitem" && item.tabIndex===-1));
+  assert.ok(reset.focused);
+  assert.ok(key("ArrowDown",reset) && revoke.focused);
+  assert.ok(key("End",revoke) && clear.focused);
+  assert.ok(key("ArrowDown",clear) && reset.focused);
+  assert.ok(key("ArrowUp",reset) && clear.focused);
+  assert.ok(key("Home",clear) && reset.focused);
+  assert.ok(key("Escape",reset) && trigger.focused);
+  assert.equal(trigger["aria-expanded"],"false");
+  assert.equal(menu.hidden,true);
+  assert.equal(ui.clicks.size,0);
+  assert.ok(key("ArrowUp") && ui.get("Clear profile").focused);
+  clear.click();
+  assert.ok(!ui.get("Confirm removal"));
+  assert.equal(key("Tab",ui.get("Clear profile")),false);
+  assert.equal(menu.hidden,true);
+  ui.click("…");
+  ui.doc.click(ui.get("Revoke link"));
+  assert.equal(menu.hidden,false);
+  const copy=ui.get("Copy invitation");
+  ui.doc.click(copy);
+  assert.equal(menu.hidden,true);
+  assert.equal(ui.get("Copy invitation"),copy);
+  assert.equal(ui.clicks.size,0);
+  ui.click("…");
+  assert.equal(ui.clicks.size,1);
+  ui.doc.hide();
+  assert.equal(ui.clicks.size,0);
+  assert.deepEqual(ui.calls,[]);
 });
 
 test("one click creates a reusable link, with explicit Copy and native Share only",async()=>{

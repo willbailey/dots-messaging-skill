@@ -70,8 +70,16 @@ async function view(data, query, preview) {
     }};
 }
 
+const eventRows=v=>v.all().filter(n=>n.className==='event-row');
+const descendants=n=>[n,...n.children.flatMap(descendants)];
+const rowText=n=>descendants(n).map(child=>child.textContent).join(' ');
+function eventButton(v,label){
+  const matches=eventRows(v).filter(n=>n.tag==='button' && rowText(n).includes(label));
+  assert.equal(matches.length,1,'Expected one inspectable event for '+label);
+  return matches[0];
+}
 function packetFixture(){
-  const data=snapshot(), archive='1'.repeat(72), ref='2'.repeat(72), ref2='3'.repeat(72);
+  const data=snapshot(), archive='1'.repeat(64), ref=archive+'.'+uid(), ref2=archive+'.'+uid();
   data.channels[0].archive=archive;
   data.events[0].protocol=ref;
   const fields={kind:'peer.read.ok',message:'<img alt="untrusted"> https://malicious.invalid'};
@@ -80,7 +88,7 @@ function packetFixture(){
     packet:{body:JSON.stringify(fields),sig:'signed-data'},data:null,
     saved:{text:'<script>alert(1)</script>',attachment:{name:'<b>unsafe label</b>',size:37}}};
   const redacted={...detail,format:'redacted',kind:'notice',packet:null,data:{message:'sample-id'},saved:null};
-  const items=[{ref:ref2,at:detail.at,kind:'notice',direction:'outgoing'}];
+  const items=[{ref:ref2,at:detail.at-1000,kind:'notice',direction:'outgoing'}];
   return {data,archive,ref,ref2,detail,redacted,items,fields,digest};
 }
 
@@ -88,26 +96,45 @@ test('protocol details require a click and render raw and formatted fields as in
   const {data,ref,detail,fields,digest}=packetFixture();
   const v=await view(data,()=>Response.json(detail));
   assert.equal(v.calls.length,2);
-  assert.equal(v.get('View protocol'),undefined);
+  assert.equal(eventRows(v).length,0);
   v.get('Site activity').onclick();
-  assert.equal(v.all().filter(n=>n.textContent==='View protocol').length,1);
-  assert.match(v.strings(),/Older events/);
+  assert.deepEqual(eventRows(v).map(n=>n.tag),['button','div','div']);
+  for(const summary of eventRows(v).slice(1)){
+    assert.ok(rowText(summary).includes('Summary'));
+    assert.ok(!summary.onclick && !summary['aria-controls'] && !summary['aria-expanded']);
+  }
+  assert.doesNotMatch(v.strings(),/Older events|Saved packets|Back to recent|About these events|View protocol|Hide protocol/);
   assert.ok(!v.strings().includes(ref));
   const filter=v.filter();
   filter.value='protocol'; filter.onchange();
   assert.ok(!v.get('Connection revoked'));
   assert.equal(v.calls.length,2);
-  const btn=v.get('View protocol');
+  const btn=eventButton(v,'Delivery accepted');
+  const time=descendants(btn).find(n=>n.tag==='time');
+  assert.match(time.textContent,/^\d{2}:\d{2}:\d{2}$/);
+  assert.equal(time.dateTime,new Date(detail.at).toISOString());
+  assert.ok(btn['aria-controls']);
+  const panel=v.all().find(n=>n.id===btn['aria-controls']);
+  assert.equal(panel.hidden,true);
   assert.equal(btn['aria-expanded'],'false');
-  assert.equal(btn['aria-label'],'View protocol');
+  assert.match(btn['aria-label'],/View protocol/);
+  assert.ok(btn['aria-label'].includes('Delivery accepted'));
   await btn.onclick();
   assert.deepEqual(v.calls.at(-1),{op:'protocol_detail',ref});
+  assert.equal(panel.hidden,false);
   assert.equal(btn['aria-expanded'],'true');
-  assert.equal(btn['aria-label'],'Hide protocol');
-  assert.equal(v.get('Raw signed packet').tag,'summary');
+  assert.match(btn['aria-label'],/Hide protocol/);
+  assert.ok(btn['aria-label'].includes('Delivery accepted'));
+  assert.ok(rowText(btn).includes('Delivery accepted'));
+  assert.doesNotMatch(v.strings(),/View protocol|Hide protocol/);
+  assert.equal(v.get('Raw signed packet').tag,'small');
+  assert.equal(v.get('Formatted JSON').tag,'summary');
   assert.equal(v.get(detail.packet.body).tag,'pre');
   assert.equal(v.get(JSON.stringify(fields,null,2)).tag,'pre');
   assert.equal(v.get(detail.packet.sig).tag,'pre');
+  const folded=descendants(panel).filter(n=>n.tag==='details').flatMap(descendants);
+  assert.ok(folded.includes(v.get(JSON.stringify(fields,null,2))));
+  assert.ok(!folded.includes(v.get(detail.packet.body)) && !folded.includes(v.get(detail.packet.sig)));
   assert.ok(v.get('SHA-256 of the original body'));
   assert.equal(v.get(digest).tag,'pre');
   assert.equal(v.get(detail.saved.text).tag,'bdi');
@@ -116,80 +143,224 @@ test('protocol details require a click and render raw and formatted fields as in
   assert.ok(!v.all().some(n=>['a','script','img','iframe'].includes(n.tag)));
   await btn.onclick();
   assert.equal(btn['aria-expanded'],'false');
+  assert.equal(panel.hidden,true);
+  assert.equal(panel.children.length,0);
+  assert.match(btn['aria-label'],/View protocol/);
   assert.doesNotMatch(v.strings(),/signed-data|malicious|alert\(1\)<\/script>|unsafe label/);
   await btn.onclick();
   assert.equal(v.calls.length,4);
-  v.channel().onclick();
+  await v.channel(1).onclick();
   assert.ok(!v.get(detail.packet.body));
   assert.equal(v.get(title).tag,'bdi');
 });
 
-test('archive paging is topic scoped and never loads packets automatically or reveals a redacted signature',async()=>{
-  const {data,archive,ref2,redacted,items,detail}=packetFixture();
+test('connection Events merge recent and paged metadata by exact reference without loading bodies',async()=>{
+  const {data,archive,ref,ref2,redacted,items,detail}=packetFixture();
+  const matching={ref,at:detail.at,kind:detail.kind,direction:detail.direction};
+  data.events.push({at:matching.at,kind:'protocol',label:'Received · '+matching.kind,channel:0,protocol:ref});
+  const newer={...matching,ref:archive+'.'+uid(),at:detail.at+1000,kind:'agent.read'};
+  const older={...matching,ref:archive+'.'+uid(),at:detail.at-2000,kind:'peer.deliver'};
+  // A second, distinct packet can have the very same kind, direction and timestamp.
+  const twin={...items[0],ref:archive+'.'+uid()};
   const v=await view(data,args=>{
-    if(args.op==='protocol_page') return Response.json(args.before ? {items:[],next:null} : {items,next:7});
+    if(args.op==='protocol_page')return Response.json(args.before
+      ? {items:[...items,twin,older],next:null} : {items:[newer,matching,...items],next:7});
     // A redacted response must never render a stray raw envelope.
     return Response.json({...redacted,packet:detail.packet});
   });
-  assert.equal(v.get('Saved packets'),undefined);
-  v.channel().onclick();
-  assert.equal(v.calls.length,2);
-  assert.equal(v.get('Saved packets').hidden,false);
-  await v.get('Saved packets').onclick();
+  await v.channel().onclick();
   assert.deepEqual(v.calls.slice(2),[{op:'protocol_page',archive}]);
-  assert.ok(v.get('Outgoing · notice'));
-  await v.get('View protocol').onclick();
+  assert.equal(v.get('Events')['aria-current'],'page');
+  assert.doesNotMatch(v.strings(),/Saved packets|Back to recent|About these events|View protocol|Hide protocol|Connection revoked|Site connected/);
+  assert.equal(eventRows(v).length,3);
+  const incoming=eventButton(v,'agent.read');
+  const delivered=eventButton(v,'Delivery accepted');
+  const outgoing=eventButton(v,'notice');
+  assert.deepEqual(eventRows(v),[incoming,delivered,outgoing]);
+  assert.ok(rowText(delivered).includes(matching.kind));
+  for(const [row,code,title] of [[incoming,'IN','Received'],[outgoing,'OUT','Sent']]){
+    assert.ok(descendants(row).some(n=>n.textContent===code && n.title===title));
+    assert.ok(row['aria-controls'] && v.all().some(n=>n.id===row['aria-controls']));
+  }
+  assert.equal(new Set(eventRows(v).map(n=>n['aria-controls'])).size,3);
+  assert.ok(!v.strings().includes(archive));
+  const filter=v.filter();
+  filter.value='delivery';filter.onchange();
+  assert.equal(eventRows(v).length,1);
+  assert.ok(eventButton(v,'Delivery accepted'));
+  assert.ok(v.get('Older events').hidden);
+  await outgoing.onclick(); // A stale button must not request a body after filtering.
+  filter.value='protocol';filter.onchange();
+  assert.equal(eventRows(v).length,3);
+  assert.equal(v.calls.length,3);
+  await eventButton(v,'notice').onclick();
   assert.deepEqual(v.calls.at(-1),{op:'protocol_detail',ref:ref2});
   assert.match(v.strings(),/Redacted for privacy/);
   assert.match(v.strings(),/sample-id/);
   assert.doesNotMatch(v.strings(),/signed-data|Raw signed packet|malicious/);
-  await v.get('Older').onclick();
+  filter.value='';filter.onchange();
+  assert.doesNotMatch(v.strings(),/sample-id/);
+  const more=v.get('Older events');
+  assert.equal(more.hidden,false);
+  assert.ok(v.all().indexOf(more)>v.all().indexOf(eventRows(v).at(-1)));
+  await Promise.all([more.onclick(),more.onclick()]);
   assert.deepEqual(v.calls.at(-1),{op:'protocol_page',archive,before:7});
-  assert.match(v.strings(),/No saved packets/);
-  assert.ok(v.get('Older').hidden);
-  assert.ok(!v.get('View protocol'));
-  v.get('Back to recent').onclick();
-  assert.ok(v.get('View protocol'));
+  assert.ok(v.get('Older events').hidden);
+  assert.equal(eventRows(v).length,5);
+  assert.equal(eventRows(v).filter(n=>rowText(n).includes('notice')).length,2);
+  assert.equal(eventRows(v).at(-1),eventButton(v,'peer.deliver'));
+  assert.ok(eventButton(v,'Delivery accepted'));
   assert.equal(v.calls.length,5);
+  await eventButton(v,'peer.deliver').onclick();
+  assert.deepEqual(v.calls.at(-1),{op:'protocol_detail',ref:older.ref});
 });
 
-test('detail or page arriving after a change of view, expiry or hidden state is discarded',async()=>{
-  for(const op of ['Saved packets','View protocol']){
-    for(const action of ['Refresh','details','back','hidden','expiry','cancel']){
-      const {data,detail,items}=packetFixture();
-      let resolve;
-      const v=await view(data,()=>new Promise(done=>resolve=done));
-      v.channel().onclick();
-      const pending=v.get(op).onclick();
-      assert.equal(v.calls.length,3);
-      if(op==='View protocol')assert.doesNotMatch(v.strings(),/Checking access/);
-      if(action==='Refresh') await v.reload();
+test('opening Messages waits for Events before requesting metadata and filters a pending page locally',async()=>{
+  const {data,archive,items}=packetFixture();
+  const page=Promise.withResolvers();
+  const v=await view(withHistory(data),args=>args.op==='conversation_history'?emptyHistory():page.promise);
+  await v.channel().onclick();
+  assert.deepEqual(v.calls.slice(2),[readHistory]);
+  const pending=v.get('Events').onclick();
+  assert.equal(v.get('Events')['aria-current'],'page');
+  assert.ok(eventButton(v,'Delivery accepted'));
+  const filter=v.filter();
+  filter.value='delivery';filter.onchange();
+  page.resolve(Response.json({items,next:null}));
+  await pending;
+  assert.equal(eventRows(v).length,1);
+  assert.ok(eventButton(v,'Delivery accepted'));
+  filter.value='';filter.onchange();
+  assert.equal(eventRows(v).length,2);
+  assert.ok(eventButton(v,'notice'));
+  assert.deepEqual(v.calls.slice(2),[readHistory,{op:'protocol_page',archive}]);
+});
+
+test('metadata arriving during inspection keeps one detail open and merges rows on collapse',async()=>{
+  for(const bodyFirst of [true,false]){
+    const {data,archive,ref,detail,items}=packetFixture();
+    const page=Promise.withResolvers(),body=Promise.withResolvers();
+    const v=await view(data,args=>args.op==='protocol_page'?page.promise:body.promise);
+    const loading=v.channel().onclick();
+    const recent=eventButton(v,'Delivery accepted');
+    const opened=recent.onclick();
+    const finishBody=async()=>{body.resolve(Response.json(detail));await opened;};
+    if(bodyFirst)await finishBody();
+    page.resolve(Response.json({items,next:null}));
+    await loading;
+    if(!bodyFirst)await finishBody();
+    assert.equal(eventButton(v,'Delivery accepted'),recent);
+    assert.equal(recent['aria-expanded'],'true');
+    assert.equal(v.get(detail.packet.body).tag,'pre');
+    await recent.onclick();
+    assert.ok(!v.get(detail.packet.body));
+    assert.equal(eventButton(v,'Delivery accepted')['aria-expanded'],'false');
+    assert.ok(eventButton(v,'notice'));
+    assert.deepEqual(v.calls.slice(2),[{op:'protocol_page',archive},{op:'protocol_detail',ref}]);
+  }
+});
+
+test('late metadata and bodies are discarded after navigation, hiding, expiry or detail cancellation',async()=>{
+  for(const op of ['protocol_page','protocol_detail']){
+    const actions=['refresh','details','back','hidden','expiry'];
+    if(op==='protocol_detail')actions.push('filter','collapse');
+    for(const action of actions){
+      const {data,detail,items,archive,ref}=packetFixture();
+      const response=Promise.withResolvers();
+      const v=await view(data,args=>args.op===op?response.promise:Response.json({items:[],next:null}));
+      let pending=v.channel().onclick();
+      if(op==='protocol_detail'){
+        await pending;
+        pending=eventButton(v,'Delivery accepted').onclick();
+        assert.doesNotMatch(v.strings(),/Checking access/);
+      }
+      assert.deepEqual(v.calls.at(-1),op==='protocol_page'?{op,archive}:{op,ref});
+      if(action==='refresh') await v.reload();
       if(action==='details') await v.get('Details').onclick();
       if(action==='back') v.get('All connections').onclick();
       if(action==='hidden'){ v.doc.hidden=true; v.hooks.visibilitychange(); }
       if(action==='expiry') v.timers.at(-1).fn();
-      if(action==='cancel') await v.get(op==='Saved packets'?'Back to recent':'Hide protocol').onclick();
-      resolve(Response.json(op==='Saved packets'?{items,next:null}:detail));
+      if(action==='collapse')await eventButton(v,'Delivery accepted').onclick();
+      if(action==='filter'){v.filter().value='protocol';v.filter().onchange();}
+      response.resolve(Response.json(op==='protocol_page'?{items,next:null}:detail));
       await pending;
-      assert.doesNotMatch(v.strings(),/signed-data|malicious|Outgoing · notice|Checking saved packets|Checking access/);
+      assert.doesNotMatch(v.strings(),/signed-data|malicious|notice|Checking access/);
+      assert.ok(!eventRows(v).some(n=>n['aria-expanded']==='true'));
     }
   }
 });
 
 test('missing or malformed records never leak raw fallback data or trigger automatic retries',async()=>{
-  const {data,detail}=packetFixture();
+  const {data,detail,items:[item]}=packetFixture();
   for(const bad of [null,{...detail,format:'unknown'},{...detail,digest:'invalid'},
     {...detail,packet:{sig:'signed-data',body:'malformed'}}]){
     const v=await view(data,()=>bad ? Response.json(bad) : new Response(null,{status:403}));
     v.get('Site activity').onclick();
-    await v.get('View protocol').onclick();
+    await eventButton(v,'Delivery accepted').onclick();
     assert.ok(v.get('This packet is unavailable.'));
     assert.doesNotMatch(v.strings(),/signed-data|malicious|Saved message/);
     assert.equal(v.calls.length,3);
-    v.channel().onclick();
-    await v.get('Saved packets').onclick();
-    assert.match(v.strings(),/Saved packets unavailable/);
+    await v.channel().onclick();
+    assert.equal(v.get('Couldn’t load earlier events.').hidden,false);
+    assert.ok(eventButton(v,'Delivery accepted'));
+    assert.ok(v.get('Retry'));
+    assert.doesNotMatch(v.strings(),/signed-data|malicious|Saved message/);
     assert.equal(v.calls.length,4);
+  }
+  for(const bad of [{kind:'<img onerror="malicious">'},{ref:''},{at:9e15},{direction:'other'}]){
+    const v=await view(data,()=>Response.json({items:[item,{...item,...bad}],next:null}));
+    await v.channel().onclick();
+    assert.equal(v.get('Couldn’t load earlier events.').hidden,false);
+    assert.equal(eventRows(v).length,1);
+    assert.ok(eventButton(v,'Delivery accepted'));
+    assert.doesNotMatch(v.strings(),/malicious|notice/);
+    assert.equal(v.calls.length,3);
+  }
+});
+
+test('metadata failures preserve the timeline and retry the same cursor only on explicit request',async()=>{
+  const {data,items,archive}=packetFixture();
+  const next={...items[0],ref:archive+'.'+uid(),kind:'peer.deliver',at:items[0].at-1000};
+  const pages=[
+    new Response(null,{status:503}),
+    Response.json({items,next:7}),
+    // A cursor loop invalidates the entire page, even its otherwise valid rows.
+    Response.json({items:[next],next:7}),
+    Response.json({items:[next],next:null})
+  ];
+  const v=await view(data,()=>pages.shift());
+  await v.channel().onclick();
+  assert.equal(v.get('Couldn’t load earlier events.').hidden,false);
+  assert.ok(eventButton(v,'Delivery accepted'));
+  assert.equal(v.calls.length,3);
+  await v.get('Retry').onclick();
+  assert.ok(!v.strings().includes('Couldn’t load earlier events.'));
+  assert.ok(eventButton(v,'notice'));
+  await v.get('Older events').onclick();
+  assert.equal(v.get('Couldn’t load earlier events.').hidden,false);
+  assert.equal(eventRows(v).length,2);
+  assert.ok(eventButton(v,'notice'));
+  assert.ok(!v.strings().includes('peer.deliver'));
+  assert.equal(v.calls.length,5);
+  await v.get('Retry').onclick();
+  assert.equal(eventRows(v).length,3);
+  assert.ok(eventButton(v,'peer.deliver'));
+  assert.ok(!v.strings().includes('Couldn’t load earlier events.'));
+  const first={op:'protocol_page',archive},older={...first,before:7};
+  assert.deepEqual(v.calls.slice(2),[first,first,older,older]);
+});
+
+test('owner access loss on metadata or packet fetch clears the entire dashboard instead of offering retry',async()=>{
+  for(const op of ['protocol_page','protocol_detail']){
+    const {data}=packetFixture();
+    const v=await view(data,args=>args.op===op?Response.json({error:'owner_required'},{status:403})
+      :Response.json({items:[],next:null}));
+    await v.channel().onclick();
+    if(op==='protocol_detail')await eventButton(v,'Delivery accepted').onclick();
+    assert.equal(v.calls.at(-1).op,op);
+    assert.equal(eventRows(v).length,0);
+    assert.ok(!v.get(title) && !v.get('Retry'));
+    assert.match(v.strings(),/Owner access unavailable/);
   }
 });
 
@@ -201,7 +372,7 @@ test('overview uses only minimal reads, escapes topics, filters locally and dist
   assert.equal(v.channel()['aria-expanded'],undefined);
   v.get('Site activity').onclick();
   assert.match(v.strings(),/Delivery accepted/);
-  assert.match(v.strings(),/doesn’t prove a Dot woke/);
+  assert.doesNotMatch(v.strings(),/About these events|doesn’t prove a Dot woke|Dot read|Human viewed/);
   assert.match(v.strings(),/Connection revoked/);
   await v.channel().onclick();
   assert.doesNotMatch(v.strings(),/Connection revoked|Site connected/);
@@ -236,7 +407,7 @@ test('a software report is informational and receipt direction remains separate 
     assert.ok(v.get('Delivery accepted'));
     assert.ok(v.get(direction==='incoming'?'Last read receipt from peer Dot':'Last read receipt sent by your Dot'));
     assert.ok(v.get('Send Dot read receipts · '+(channel.readReceipts?'On':'Off')));
-    assert.match(v.strings(),/Human viewing and file inspection remain unknown/);
+    assert.doesNotMatch(v.strings(),/Human viewed|human read|file inspected|preview verified/i);
     assert.ok(!v.all().some(n=>n.tag==='a'||n.tag==='input'));
     assert.deepEqual(v.calls,[{op:'session',view:'activity'},{op:'activity'}]);
   }
@@ -282,13 +453,14 @@ test('only an agent.read request denotes a Dot acknowledgment, while its .ok res
     const message=uid(),body=JSON.stringify({kind,data:{message,peer:uid(),room:uid(),channel:uid()}});
     const v=await view(data,()=>Response.json({...detail,kind,direction,packet:{body,sig:'synthetic'},saved:null}));
     assert.ok(!v.strings().includes(explanation));
-    v.channel().onclick();
-    await v.get('View protocol').onclick();
+    v.get('Site activity').onclick();
+    const button=eventButton(v,'Delivery accepted');
+    await button.onclick();
     assert.deepEqual(v.calls.slice(2),[{op:'protocol_detail',ref}]);
     assert.ok(v.strings().includes(explanation));
     assert.equal(v.get(body).tag,'pre');
     if(kind==='agent.read.ok')assert.doesNotMatch(v.strings(),/acknowledged reading this message/);
-    await v.get('Hide protocol').onclick();
+    await button.onclick();
     assert.ok(!v.strings().includes(explanation));
   }
 });
@@ -324,7 +496,7 @@ test('activity clears on access loss, old snapshots, a hidden page and expiry an
   await v.hooks.visibilitychange();
   assert.match(v.strings(),/No direct channels yet/);
   v.get('Site activity').onclick();
-  assert.match(v.strings(),/No recent events/);
+  assert.ok(v.get('No events in this view.'));
   assert.ok(!v.get(title));
 });
 
@@ -436,7 +608,7 @@ test('the protocol inspector opens one saved message and the conversation links 
   });
   assert.equal(v.calls.length,2);
   v.get('Site activity').onclick();
-  await v.get('View protocol').onclick();
+  await eventButton(v,'Delivery accepted').onclick();
   assert.equal(v.calls.length,3);
   v.get('View saved message').onclick();
   await new Promise(done=>setImmediate(done));
@@ -581,7 +753,7 @@ test('standalone offline preview exercises the synthetic link, chat, file, packe
   assert.ok(v.get('synthetic-preview-only'));
   await v.get('Events').onclick();
   assert.equal(messages().length,0);
-  await v.get('View protocol').onclick();
+  await eventRows(v).find(n=>n.tag==='button' && rowText(n).includes('agent.read.ok')).onclick();
   v.get('View saved message').onclick();
   await new Promise(done=>setImmediate(done));
   assert.equal(messages().length,1);
@@ -997,4 +1169,20 @@ test('switching connections, leaving Permissions and hiding invalidate sharing r
   finish(Response.json(v.local));
   await pending;
   assert.ok(!v.get('Suggest quiet outings.') && !v.edit('Custom instructions'));
+});
+
+test('older events skips overlapping pages even after opening the most recent line',async()=>{
+  const {data,archive,items,ref,detail}=packetFixture();
+  const next={...items[0],ref:archive+'.'+uid(),kind:'peer.read',at:items[0].at-900};
+  const pages=[{items,next:40},{items,next:20},{items:[next],next:null}];
+  const v=await view(data,a=>Response.json(a.op==='protocol_detail'?detail:pages.shift()));
+  await v.channel().onclick();
+  await eventButton(v,'Delivery accepted').onclick();
+  assert.deepEqual(v.calls.at(-1),{op:'protocol_detail',ref});
+  await v.get('Older events').onclick();
+  assert.equal(eventRows(v).length,3);
+  assert.ok(eventButton(v,'peer.read'));
+  assert.ok(!v.get('signed-data'));
+  assert.ok(v.get('Older events').hidden);
+  assert.deepEqual(v.calls.slice(-2).map(c=>c.before),[40,20]);
 });

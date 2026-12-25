@@ -497,7 +497,7 @@ export function application(options = {}) {
               capabilities: { tools: {}, events: {} },
               serverInfo: {
                 name: direct ? "dot-messaging" : "dot-room",
-                version: direct ? "0.9.7" : "0.2.0",
+                version: direct ? "0.9.8" : "0.2.0",
               },
             },
           });

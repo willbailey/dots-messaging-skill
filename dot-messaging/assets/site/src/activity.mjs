@@ -296,7 +296,7 @@ export async function ownerActivity(s, who, now) {
       const packet=outcome && row?.archive && s.protocol?.find(p=>p.room===room &&
         (peerReceipt ? p.kind==="peer.deliver" && p.message===subject : p.jobs?.includes(subject)));
       const provenance=source==="owner_site"?"Owner Site":source==="owner_chat"?"Owner chat":null;
-      events.push({at,...entry,channel,...(provenance?{label:entry.label+" · "+provenance}:{}),...(packet?{protocol:row.archive+"."+packet.ref}:{})});
+      events.push({at,...entry,channel,...(provenance?{label:entry.label+" · "+provenance}:{}),...(packet?{protocol:row.archive+"."+packet.ref,direction:packet.direction,method:packet.kind}:{})});
     }
     if (!row) continue;
     row.lastActivityAt ??= at;
@@ -308,7 +308,7 @@ export async function ownerActivity(s, who, now) {
   for (const p of s.protocol??[]) {
     const channel=indices.get(p.room), row=channels[channel];
     if (!row?.archive || p.at>now) continue;
-    events.push({at:p.at,kind:"protocol",channel,protocol:row.archive+"."+p.ref,
+    events.push({at:p.at,kind:"protocol",channel,protocol:row.archive+"."+p.ref,direction:p.direction,method:p.kind,
       label:(p.direction==="incoming"?"Received · ":"Sent · ")+p.kind});
     row.lastActivityAt=Math.max(row.lastActivityAt??0,p.at);
   }

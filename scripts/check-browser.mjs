@@ -95,6 +95,32 @@ try{
   assert.ok((await page.locator('link[rel=icon]').getAttribute('href')).startsWith('data:image/png;base64,'));
   assert.equal(await page.locator('.dot-face img').evaluate(i=>i.naturalWidth),96);
   await page.reload();await button('Copy invitation').waitFor();
+  const profileMore=button('Manage invitation and profile'), menu=page.getByRole('menu',{name:'Invitation and profile'});
+  const items=menu.getByRole('menuitem');
+  for(const width of [320,1240,390]){
+    await page.setViewportSize({width,height:844});
+    const before=await page.locator('.channels').boundingBox();
+    await profileMore.click();
+    assert.deepEqual(await page.locator('.channels').boundingBox(),before);
+    const anchor=await profileMore.boundingBox(), box=await menu.boundingBox();
+    assert.ok(box.x>=0 && box.x+box.width<=width && box.y+box.height<=844);
+    assert.ok(box.y>=anchor.y+anchor.height && Math.abs(box.x+box.width-anchor.x-anchor.width)<1);
+    assert.deepEqual(await items.allTextContents(),['Reset link','Revoke link','Clear profile']);
+    assert.ok(await items.evaluateAll(rows=>rows.every(row=>getComputedStyle(row).textAlign==='left' && getComputedStyle(row).outlineStyle==='none')));
+    if(width===390)await shot('menu');
+    await page.keyboard.press('ArrowDown');
+    assert.ok(await items.nth(1).evaluate(row=>row===document.activeElement && getComputedStyle(row).outlineStyle!=='none'));
+    await page.keyboard.press('Escape');
+    assert.ok(await profileMore.evaluate(el=>el===document.activeElement && el.getAttribute('aria-expanded')==='false'));
+    await profileMore.click();
+    assert.equal(await items.first().evaluate(row=>getComputedStyle(row).outlineStyle),'none');
+    await page.locator('.dot-face').click();
+    assert.equal(await menu.isVisible(),false);
+    await profileMore.press('Enter');
+    await page.keyboard.press('Tab');
+    assert.ok(await button('Copy invitation').evaluate(el=>el===document.activeElement));
+  }
+  assert.equal(await menu.isVisible(),false);
   assert.equal(await page.locator('.dot-url').count(),0);
   assert.ok(!operations.includes('invite_link'));
   await button('Copy invitation').click();
@@ -198,7 +224,7 @@ try{
   }
   const markers={
     Messages:page.locator('.hist-feed').first(),
-    Events:button('View protocol'),
+    Events:page.locator('button.event-row').first(),
     Permissions:button('Revoke access'),
     Details:page.getByText('Peer-to-peer',{exact:true}).first()
   };
@@ -359,9 +385,16 @@ try{
   assert.equal(await page.locator('.hist-body').count(),7);
   await nav('Events').click();
   await connection('Events');
+  assert.doesNotMatch(await page.locator('main').innerText(),/About these events|View protocol|Saved packets|Delivery confirms Site/);
+  assert.equal(await page.locator('.events .wire pre').count(),0);
+  await page.locator('button.event-row').first().waitFor();
   await shot('events');
-  await button('View protocol').click();
+  await page.setViewportSize({width:1200,height:840});await shot('desktop-events');
+  await page.setViewportSize({width:390,height:844});
+  await page.locator('button.event-row').first().click();
   await page.getByText('Raw signed packet',{exact:true}).first().waitFor({state:'attached'});
+  assert.ok(await page.getByText('synthetic-preview-only',{exact:true}).first().isVisible());
+  assert.equal(await page.locator('.events .wire details[open]').count(),0);
   await shot('packet');
   await page.setViewportSize({width:320,height:710});await shot('narrow');
   await button('View saved message').click();
@@ -372,7 +405,7 @@ try{
   await button('Back to conversation').waitFor({state:'detached'});
   assert.equal(await page.locator('.hist-body').count(),7);
   await nav('Events').click();
-  await button('View protocol').click();
+  await page.locator('button.event-row').first().click();
   await page.getByText('Raw signed packet',{exact:true}).first().waitFor({state:'attached'});
   await button('All connections').click();
   await overview();
