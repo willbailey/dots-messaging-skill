@@ -75,9 +75,27 @@ test("profile dry-run accepts only a private, approved self-lookup and returns n
   assert.equal(calls,0);
   assert.deepEqual(await checkPrimaryProfile(plan,lookup),{state:"profile_unavailable"});
   assert.equal(calls,1);
-  for(const reply of [{isError:true,name:marker},{content:[{type:"text",text:JSON.stringify({name:marker})}]},
+  for(const reply of [{isError:true,name:marker},{content:[{type:"text",text:"My name is "+marker}]},
     {structuredContent:{name:""}},{error:marker,name:marker}]){
     assert.deepEqual(await checkPrimaryProfile(plan,async()=>reply),{state:"profile_unavailable"});
+  }
+});
+test("profile dry-run recognizes a trusted default appearance without requiring image conversion",async()=>{
+  const typed=fields=>({content:[{type:"text",text:JSON.stringify(fields)}]});
+  const plain={name:marker};
+  const explicit={...plain,avatar_type:"DeFaUlT",avatar_url:"https://example.invalid/"+marker};
+  for(const fields of [plain,explicit]){
+    for(const reply of [fields,{structuredContent:fields},typed(fields)]){
+      assert.deepEqual(await checkPrimaryProfile(plan,async()=>reply),{state:"default_avatar_ready"});
+    }
+  }
+  for(const reply of [{...plain,avatar_type:"custom"},typed({...plain,avatar_type:"custom"}),
+    {structuredContent:{...plain,avatar_url:explicit.avatar_url}},
+    {...plain,avatar_type:"unrecognized"},{...explicit,image:Buffer.from("broken")},
+    {...explicit,image:explicit.avatar_url},{...plain,avatarRemoved:true}]){
+    const result=await checkPrimaryProfile(plan,async()=>reply);
+    assert.ok(["name_only","profile_unavailable"].includes(result.state));
+    assert.deepEqual(Object.keys(result),["state"]);
   }
 });
 test("profile dry-run distinguishes one private image from URL-only, render-only and ambiguous results",withPillow,async()=>{

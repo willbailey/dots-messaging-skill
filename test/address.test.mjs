@@ -194,6 +194,46 @@ test("inspect contacts one canonical owner-supplied Site and returns only the fu
   assert.deepEqual((await receiver.inbox()).requests,[]);
 });
 
+test("two default avatar Sites restart, connect by address and deliver an approved message",async t=>{
+  const {sender,receiver,events}=await fixture(t);
+  for(const side of [sender,receiver]){
+    const data={origin:side.site,fingerprint:side.fingerprint,name:"Cloud",appearance:"default",
+      revision:"none",inviteRevision:"none",intent:"setup"};
+    await assert.rejects(side.tool("sync_dot_profile",{...data,avatar:"invalid"}));
+    await side.tool("sync_dot_profile",data);
+    side.restart();
+    assert.equal((await side.tool("profile_status")).defaultAvatar,true);
+    assert.doesNotMatch(await anonymousPage(side),/Cloud|data:image/);
+  }
+  await receiver.enable();
+  await receiver.tool("set_address_display",{...await displayArgs(receiver),publicHome:true});
+  const page=await anonymousPage(receiver);
+  assert.match(page,/>Cloud<\/h1>/);
+  assert.match(page,/src="data:image\/png;base64,iVBOR/);
+  const {inbox}=await receiver.inbox();
+  await receiver.watch(inbox);
+  const {room}=await prepare(sender,receiver);
+  const sent=await sender.tool("request_address",{room});
+  assert.deepEqual(events,[{room:inbox,message:sent.request}]);
+  await noTrust(receiver);
+  const {link,channel,state}=await receiver.tool("accept_invite",approval((await receiver.inbox()).requests[0]));
+  assert.equal(state,"active");
+  await receiver.watch(link);
+  const msg=await sender.tool("channel_message",{room,channel,turn:1,clientId:uuid(),text:"A short list?"});
+  assert.deepEqual(events.at(-1),{room:link,message:msg.id});
+  const read=await receiver.tool("messages",{room:link,message:msg.id});
+  assert.equal(read.untrustedPeerData.untrusted[0].text,"A short list?");
+});
+
+test("automatic setup cannot overwrite a saved portrait or invalidate its invitation",async t=>{
+  const {receiver}=await fixture(t);
+  await legacyLink(receiver);
+  const before=await receiver.tool("profile_status");
+  await assert.rejects(receiver.tool("sync_dot_profile",{origin:receiver.site,fingerprint:receiver.fingerprint,
+    name:"Cloud",appearance:"default",intent:"setup",revision:before.revision,inviteRevision:before.inviteRevision}));
+  assert.deepEqual(await receiver.tool("profile_status"),before);
+});
+
 test("a bare Site address needs neither profile nor link, wakes once, and only bilateral approval enables messages",async t=>{
   const {sender,receiver,posts,proofs,events,advance}=await fixture(t);
   await receiver.enable();

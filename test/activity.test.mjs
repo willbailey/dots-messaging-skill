@@ -1,9 +1,10 @@
 import test from "node:test";
+import {copyTag} from "../dot-messaging/assets/site/src/ui.mjs";
 import {sign} from "../dot-messaging/assets/site/src/security.mjs";
 import {inviteJs} from "../dot-messaging/assets/site/src/invitepage.mjs";
 import {invitationWake} from "../dot-messaging/scripts/wake.mjs";
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID as uuid } from "node:crypto";
+import { createHash, randomBytes, randomUUID as uuid } from "node:crypto";
 import { application } from "../dot-messaging/assets/site/src/worker.mjs";
 import { database } from "../dot-messaging/assets/site/scripts/local-db.mjs";
 import { storage, audit } from "../dot-messaging/assets/site/src/store.mjs";
@@ -72,7 +73,7 @@ async function fixture(t) {
       assert.equal((await db.read()).revision, before);
       return data;
     }
-    const worker = {site, owner, call, tool, fingerprint, rpc, db, view,get:path=>app.fetch(new Request(site+path),env),
+    const worker = {site, owner, call, tool, fingerprint, rpc, db, view,get:(path,options)=>app.fetch(new Request(site+path,options),env),
       restart(){ app=start(); }};
     peers.set(site + "/invite",worker);
     peers.set(site + "/room/v1", worker);
@@ -120,6 +121,88 @@ test("activity is a same-origin authenticated owner-only read without MCP or sha
   assert.equal((await group.call()).status,403);
   await host.db.change(s => { s.audit = []; });
   assert.deepEqual(await host.view(),{asOf:clock(),channels:[],events:[],consoleSelector:first.consoleSelector,identity:{name:null,avatar:null,profileRevision:'none',profilePaused:false,pending:0,address:{enabled:false,revision:'none'},invite:{active:false,singleUse:false,revision:null,pending:false}}});
+});
+
+test("private connection paths and console require the same owner gate and never embed records", async t=>{
+  const {host,guest,invite,setup,frames,callbacks,packets}=await fixture(t);
+  const {room,join}=await invite(), {peer,approve}=await join();
+  await approve();
+  const {history}=(await host.view()).channels[0];
+  const group=await setup("other",false);
+  const key=uuid();
+  const header=id=>({headers:{"oai-authenticated-user-id":id}});
+  const owner=header(host.owner);
+  const shell=await (await host.get("/admin",owner)).text();
+  assert.match(shell,/<script\b[^>]*src="\/client\.js"/);
+  const secrets=[key,room,peer,topic,host.owner,host.fingerprint,guest.site,history.selector,privateCanary];
+  const before=[(await host.db.read()).revision,frames.length,callbacks.length,packets.length];
+  for(const path of ["/admin/console",...["messages","events","permissions","details"].map(tab=>"/admin/c/"+key+"/"+tab)]){
+    const response=await host.get(path,owner);
+    assert.equal(response.status,200,path);
+    assert.match(response.headers.get("content-type"),/^text\/html/);
+    assert.equal(response.headers.get("cache-control"),"no-store");
+    assert.equal(response.headers.get("cross-origin-resource-policy"),"same-origin");
+    assert.equal(response.headers.get("referrer-policy"),"no-referrer");
+    assert.match(response.headers.get("x-robots-tag"),/noindex/);
+    assert.match(response.headers.get("content-security-policy"),/frame-ancestors 'none'/);
+    const page=await response.text();
+    assert.equal(page,path.endsWith("/events")?shell.replace("<body>",'<body class="opening-events">'):shell);
+    if(path.endsWith("/events"))assert.match(page,/<body class="opening-events">/);
+    const outside=await host.get(path,header(guest.owner));
+    assert.equal(outside.status,403);
+    assert.deepEqual(await outside.json(),{error:"owner_required"});
+    const anonymous=await host.get(path);
+    assert.equal(anonymous.status,401);
+    assert.deepEqual(await anonymous.json(),{error:"sign_in"});
+    const signIn=await host.get(path,{headers:{accept:"text/html"}});
+    assert.equal(signIn.status,401);
+    const publicPage=await signIn.text();
+    assert.match(publicPage,/return_to=%2Fadmin/);
+    assert.doesNotMatch(publicPage,/\/client\.js|\/styles\.css|id="list"|\/api\b/);
+    for(const secret of secrets)assert.ok(!page.includes(secret) && !publicPage.includes(secret));
+    assert.equal((await group.get(path,header(group.owner))).status,404);
+    assert.equal((await host.get(path+"?extra=1",owner)).status,400);
+    assert.equal((await host.get(path,{...owner,method:"HEAD"})).status,404);
+    assert.equal((await host.call(query,host.owner,path)).status,404);
+  }
+  // A syntactically valid opaque URL is never an owner history selector.
+  for(const op of ["access_detail","conversation_history"])
+    assert.equal((await host.call({op,selector:key})).status,400);
+  assert.deepEqual([(await host.db.read()).revision,frames.length,callbacks.length,packets.length],before);
+});
+
+test("admin routes accept only canonical lowercase UUIDv4 and known views", async t=>{
+  const {host}=await fixture(t);
+  const key="12345678-abcd-4abc-8abc-0123456789ab",prefix="/admin/c/"+key;
+  const owner={headers:{"oai-authenticated-user-id":host.owner}};
+  for(const path of ["/admin/","/admin//console","/admin/console/","/admin/console/events",
+    "/admin/c/console","/admin/c/events",prefix,prefix+"/",prefix+"/Events",prefix+"/events/",
+    prefix+"/events/nested",prefix+"/%65vents",prefix+"/messages.json",prefix+"/events%2Fdata",
+    ...[key.toUpperCase(),key.replace("-4abc","-3abc"),key.replace("-8abc","-7abc"),
+      key.slice(0,-1),"a".repeat(64),"0","%2F"].map(v=>"/admin/c/"+v+"/events")]){
+    assert.equal((await host.get(path,owner)).status,404,path);
+    assert.equal((await host.get(path)).status,404,path);
+  }
+  assert.equal((await host.get(prefix+"/messages",owner)).status,200);
+});
+
+test("the public copy helper is constant, integrity-pinned and isolated from the owner application",async t=>{
+  const {host,guest,setup}=await fixture(t);
+  const path="/copy-invitation.js";
+  const response=await host.get(path);
+  assert.equal(response.status,200);
+  assert.match(response.headers.get("content-type"),/^text\/javascript/);
+  assert.equal(response.headers.get("cross-origin-resource-policy"),"same-origin");
+  assert.equal(response.headers.get("referrer-policy"),"no-referrer");
+  const script=await response.text();
+  const digest=createHash("sha384").update(script).digest("base64");
+  assert.ok(copyTag.includes('src="'+path+'"') && copyTag.includes('integrity="sha384-'+digest+'"'));
+  assert.match(script,/navigator\.clipboard\.writeText/);
+  assert.doesNotMatch(script,/fetch\(|\/api\b|\/admin\b|\/client\.js|location\.|document\.cookie/);
+  assert.equal(await (await guest.get(path)).text(),script);
+  assert.equal(await (await host.get(path,{headers:{"oai-authenticated-user-id":host.owner}})).text(),script);
+  for(const extra of ["/","?query=1"])assert.equal((await host.get(path+extra)).status,404);
+  assert.equal((await (await setup("group",false)).get(path)).status,404);
 });
 
 test("a signed pair progresses from card to active to revoked with no body, secret, policy or ID leakage", async t => {
@@ -502,7 +585,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
       delivery:{mode:"webhook",url:"https://connectors.api.openai.com/webhook/mcp-events/synthetic",secret:"whsec_"+randomBytes(32).toString("base64")}});
     assert.ok(reg.result?.id);
     const view=(await side.view()).channels[0];
-    assert.equal(view.peerSoftware.version,"0.9.17");assert.ok(!view.agentRead);
+    assert.equal(view.peerSoftware.version,"0.9.18");assert.ok(!view.agentRead);
   }
   const consent={peer,room:link,site:host.site,fingerprint:host.fingerprint,title:topic,allow:true};
   const {id}=await host.tool("channel_message",{room,channel,clientId:uuid(),text:"Synthetic greeting",turn:1});
@@ -524,7 +607,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
   const sent=frames.filter(x=>JSON.parse(x.body).kind==="agent.read");
   assert.equal(sent.length,1);
   const receipt=JSON.parse(sent[0].body);
-  assert.equal(receipt.software,"0.9.17");
+  assert.equal(receipt.software,"0.9.18");
   assert.deepEqual(receipt.data,{room,peer,channel,message:id});
   assert.ok(!sent[0].body.includes("greeting"));
   assert.equal((await host.call(sent[0],null,"/room/v1",null)).status,409);
@@ -541,7 +624,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
     for(const ref of records){
       const detail=await (await side.call({op:"protocol_detail",ref:ref.ref})).json();
       assert.equal(detail.format,"exact");
-      assert.equal(JSON.parse(detail.packet.body).software,"0.9.17");
+      assert.equal(JSON.parse(detail.packet.body).software,"0.9.18");
       assert.deepEqual(JSON.parse(detail.packet.body).data,receipt.data);
     }
     const current=await side.tool("channel_status",{room:local,channel});

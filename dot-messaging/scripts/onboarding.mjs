@@ -11,7 +11,7 @@ const fields = {
   site:["missing","older","current","unbound","mismatch"],
   sites:["available","unavailable"],
   codex:[...paths,"pending"],
-  profile:["ready","missing","stale","verified","manual","paused","unconfirmed","unavailable"],
+  profile:["ready","name_and_avatar_ready","default_avatar_ready","missing","stale","verified","manual","paused","unconfirmed","unavailable"],
   plugin:["missing","verified","unavailable","mismatch"],
   events:["missing","muted","registered","callback","verified","unavailable"]
 };
@@ -34,6 +34,9 @@ function normalize(input) {
   }
   if (plan.context!=="private-owner" || !intents.includes(plan.intent)) return;
   for (const key of Object.keys(fields)) plan[key]??="unknown";
+  // A private preflight result is enough to provision, never evidence of a
+  // verified owner binding or a committed display on the new Site.
+  if(["default_avatar_ready","name_and_avatar_ready"].includes(plan.profile))plan.profile="ready";
   return plan;
 }
 

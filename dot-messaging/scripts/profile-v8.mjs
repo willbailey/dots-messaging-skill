@@ -215,7 +215,7 @@ export default async function profileV8(plan, self, site) {
   }
 
   // The isolated V8 helper and Node use the same rules for a trusted self reply.
-  // A text-only response, a message or a user-supplied object is never a lookup.
+  // Only parse the bound primary tool's result, never chat text or a user object.
   function profileParts(reply) {
     function valid(obj) {
       return obj && typeof obj==="object" && !Array.isArray(obj) &&
@@ -233,23 +233,40 @@ export default async function profileV8(plan, self, site) {
     const text=texts[0]?.text;
     if(texts.length && (typeof text!=="string" || text.length>16384)) throw Error("invalid_text");
     if(!Object.hasOwn(profile,"name")) {
-      // The primary tool may send one typed JSON object and one PNG, in either order.
-      if(profile!==reply || !text || images.length!==1 || images[0].mimeType!=="image/png" ||
+      // One typed JSON object, optionally accompanied by one PNG in either order.
+      if(profile!==reply || !text || images.length>1 || (images.length && images[0].mimeType!=="image/png") ||
          "image" in reply) throw Error("missing_profile");
       profile=JSON.parse(text);
       // JSON.parse silently drops duplicate fields, even when keys are escaped.
       // Count structural colons before and after parsing, ignoring string contents.
       const fields=s=>s.replace(/"(?:[^"\\]|\\.)*"/g,"").split(":").length;
       if(!valid(profile) || !Object.hasOwn(profile,"name") ||
-         fields(text)!==fields(JSON.stringify(profile)) || "image" in profile ||
-         "images" in profile || "avatar" in profile) throw Error("ambiguous_profile");
+         fields(text)!==fields(JSON.stringify(profile)) || profile.image!=null ||
+         profile.images!=null || profile.avatar!=null) throw Error("ambiguous_profile");
     } else if(text && /^\s*[\[{]/.test(text)) {
       throw Error("ambiguous_profile");
     }
     const known=blocks.length===texts.length+images.length &&
       [reply,profile].every(p=>p.avatar==null && p.images==null && p.avatarRemoved!==true);
     if(profile.image!=null) images.push(profile.image);
-    return {name:profile.name,image:known && images.length===1 ? images[0] : undefined};
+    // Decide from absence of an asset before decoding. A failed conversion,
+    // conflicting source or custom URL without bytes can never become a default.
+    const explicit=typeof profile.avatar_type==="string" && /^default$/i.test(profile.avatar_type);
+    const hint=/avatar|image|custom|photo|picture|portrait|thumbnail|asset|icon|url|uri$|^(src|data|bytes|file|resource|attachment|appearance)$/i;
+    const hasHint=obj=>Object.keys(obj).some(k=>hint.test(k));
+    const noAsset=known && !images.length && reply.content!==null && reply.structuredContent!==null &&
+      (!texts.length || (profile!==reply && !reply.structuredContent && !hasHint(texts[0]))) &&
+      (profile===reply || (!hasHint(reply) && !("content" in profile) && !("structuredContent" in profile))) &&
+      Object.keys(profile).every(k=>!hint.test(k) ||
+        (["avatar_type","image","avatar","images"].includes(k) && profile[k]===null) ||
+        (k==="avatar_type" && explicit) || (k==="avatarRemoved" && profile[k]===false) ||
+        (k==="avatar_url" && (profile[k]==null || typeof profile[k]==="string" && (!profile[k] || explicit))));
+    return {name:profile.name,image:known && images.length===1 ? images[0] : undefined,
+      defaultKind:noAsset ? (explicit?"explicit":"implicit") : undefined};
+  }
+  function allowDefault(status,kind,refresh) {
+    return !!kind && (status.hasAvatar===false || status.hasAvatar===true &&
+      (status.defaultAvatar===true || refresh && kind==="explicit"));
   }
   function unpack(reply) {
     ok(reply && !reply.isError && !reply.error);
@@ -286,10 +303,11 @@ export default async function profileV8(plan, self, site) {
     } catch { return state("check_site"); }
   }
   // Never parse profile identity from prose, follow an avatar URL or expose a tool error.
-  let name,avatar;
+  let name,avatar,defaultKind;
   try {
     const profile=profileParts(await self({include_image:true}));
     name=profile.name;
+    defaultKind=profile.defaultKind;
     ok(typeof name==="string" && name.length>0 && name.length<=48 && name===name.trim() &&
       !/[\p{Cc}\p{Cs}\u200b\u200e\u200f\u061c\ufeff\u202a-\u202e\u2066-\u2069<>:@/?#\\=]|\S\.\S|[0-9a-f]{24}/iu.test(name));
     const block=profile.image;
@@ -297,17 +315,18 @@ export default async function profileV8(plan, self, site) {
       try {avatar=png(thumbnail(inflate(compressed(decode(block.data)))));} catch {}
     }
   } catch {return state("profile_unavailable");}
-  if(check) return state(avatar?"name_and_avatar_ready":"name_only");
-  if(!avatar) return state("avatar_required");
+  if(check) return state(defaultKind?"default_avatar_ready":avatar?"name_and_avatar_ready":"name_only");
+  if(!avatar && !allowDefault(before,defaultKind,refresh)) return state("avatar_required");
   try {
     const saved=unpack(await site.sync_dot_profile({
       origin:before.origin,fingerprint:before.fingerprint,revision:before.revision,
       inviteRevision:before.inviteRevision,intent:refresh?"refresh":"setup",
-      name,appearance:"png",avatar
+      name,...(avatar?{appearance:"png",avatar}:{appearance:"default"})
     }));
     const after=unpack(await site.profile_status({}));
     ok(saved?.saved===true && !saved.error && !saved.isError && valid(after) &&
       after.revision===saved.revision && after.mode==="primary" && after.configured===true &&
+      (avatar?after.defaultAvatar!==true:after.defaultAvatar===true) &&
       after.hasAvatar===true && saved.hasAvatar===true && before.active===after.active &&
       before.inviteRevision===after.inviteRevision);
     return {state:"synced",changed:saved.changed===true,hasAvatar:true};

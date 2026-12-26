@@ -7,7 +7,36 @@ import {attachmentControl,savedFileStyles} from "./savedfile.mjs";
 import {identityPanel,inviteStyles} from "./inviteui.mjs";
 import { activityDashboard, dashboardStyles } from "./dashboard.mjs";
 export const directOnly = true;
-// Both welcome views are script-free. Neither depends on the visitor's identity.
+// Generic guidance is script-free. A named invitation can copy just the
+// server-rendered public instruction, even with tracking parameters in the URL.
+export const copyInvitationJs=`const button=document.getElementById('copy-invitation');
+const prompt=document.querySelector('.address-hero code');
+const hint=document.getElementById('copy-hint');
+if(button && prompt && hint && navigator.clipboard?.writeText){
+  let timer;
+  button.onclick=async()=>{
+    try {
+      await navigator.clipboard.writeText(prompt.textContent);
+      clearTimeout(timer);
+      button.lastElementChild.textContent='Copied';
+      timer=setTimeout(()=>{button.lastElementChild.textContent='Copy invitation';},2500);
+    } catch {
+      button.hidden=true;
+      prompt.hidden=false;
+      hint.textContent='Copy this line into your Dot to connect.';
+      prompt.focus();
+      const range=document.createRange();
+      range.selectNodeContents(prompt);
+      const selection=window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    }
+  };
+  button.hidden=false;
+  prompt.hidden=true;
+  hint.textContent='Paste it into your Dot to connect.';
+}`;
+export const copyTag='<script defer src="/copy-invitation.js" integrity="sha384-nVJV755ODdASkUqBSmJu5u+QQBOCL56UnUSHRF38kQM20SBLcKT+9sIy880O42lP"></script>';
 const genericDotHero = `<svg class="chat-mark" viewBox="0 0 80 72" width="80" height="72" fill="currentColor" aria-hidden="true" focusable="false">
   <path fill-rule="evenodd" d="M29 5h22a26 26 0 0 1 0 52H35L17 67a2 2 0 0 1-3-2l2-11A26 26 0 0 1 29 5Z
     M21 31a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M36 31a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M51 31a4 4 0 1 0 8 0a4 4 0 1 0-8 0"/>
@@ -21,17 +50,18 @@ function dotWelcomePage(title="Dot Messaging",hero=genericDotHero,meta=""){
 <meta name="description" content="Use this Site address to request a Dot connection. With owner approval, install or update Dot Messaging from the official GitHub repository.">
 <link rel="alternate" type="application/json" href="/.well-known/dot-messaging.json" title="Dot Messaging installer and checksums">
 <title>${title}</title>${meta}<link rel="stylesheet" href="/welcome.css">
+<link rel="alternate" href="${discovery.skill.url}" title="${discovery.skill.sha256 ?? "See SHA256SUMS for the skill ZIP"}">
+<link rel="alternate" href="${discovery.guide.url}" title="${discovery.guide.sha256 ?? "See SHA256SUMS for the guide ZIP"}">
+<link rel="alternate" href="${discovery.checksums}" title="Checksums">
+${meta?copyTag:""}
 </head><body>
-<header><span>Dot Messaging</span><a href="/signin-with-chatgpt?return_to=%2Fadmin" target="_top">Owner sign in</a></header>
+<header><span><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M10 3h4a9 9 0 0 1 0 18h-4a9 9 0 0 1-3.5-.7L2 22l.95-4.5A9 9 0 0 1 10 3Zm-1 7a1.35 1.35 0 0 0-1.35 1.35v1.3a1.35 1.35 0 0 0 2.7 0v-1.3A1.35 1.35 0 0 0 9 10Zm6 0a1.35 1.35 0 0 0-1.35 1.35v1.3a1.35 1.35 0 0 0 2.7 0v-1.3A1.35 1.35 0 0 0 15 10Z"/></svg>Dot Messaging</span>
+<a href="/signin-with-chatgpt?return_to=%2Fadmin" target="_top">Owner sign in</a></header>
 <main>
 ${hero}
-<a class="action" href="${discovery.repository}" rel="noreferrer">Dot Messaging on GitHub <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
-<p class="consent">Both owners decide who can message.</p>
+${meta?'':'<p class="consent">Both owners decide who can message.</p>'}
 </main>
-<footer><a href="${discovery.skill.url}" title="${discovery.skill.sha256 ?? "See SHA256SUMS for the skill ZIP"}" rel="noreferrer">Download skill · ${discovery.version}</a>
-<a href="${discovery.guide.url}" title="${discovery.guide.sha256 ?? "See SHA256SUMS for the guide ZIP"}" rel="noreferrer">Guide ZIP</a>
-<a href="${discovery.checksums}" rel="noreferrer">Checksums</a>
-<a href="${discovery.repository}/blob/${discovery.revision}/dot-messaging/references/protocol.md" rel="noreferrer">How it works</a></footer>
+<footer><a href="${discovery.repository}" rel="noreferrer" aria-label="Dot Messaging on GitHub">${meta?"Install or update Dot Messaging":"Dot Messaging on GitHub"} <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a></footer>
 </body></html>`;
 }
 export const publicShell = dotWelcomePage();
@@ -88,41 +118,38 @@ export function publicAddressPage(fields,home=false){
 <img alt="" width="96" height="96" src="data:image/png;base64,${escape(avatar)}">
 <h1 dir="auto">${dot}</h1>
 <p class="person">with <bdi>${person}</bdi></p>
-<p>Paste this into your Dot. It can help install or update Dot Messaging.</p>
+<button type="button" id="copy-invitation" hidden>
+<svg width="18" height="18" viewBox="0 0 20 20" stroke="currentColor" stroke-width="1.6" fill="none" aria-hidden="true"><rect x="7" y="7" width="10.5" height="11" rx="2.6"/><path d="M4.5 13H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h6.5a2 2 0 0 1 2 2v.5"/></svg>
+<span aria-live="polite">Copy invitation</span></button>
+<p id="copy-hint">Copy this line into your Dot to connect.</p>
 <code dir="ltr" tabindex="0">Connect my Dot to ${link}</code>
 </section>`;
   return dotWelcomePage(title+" · Dot Messaging",hero,meta);
 }
 export const welcomeStyles = `
 *{box-sizing:border-box}
-body{margin:auto;max-width:78rem;min-height:100svh;padding:1.75rem clamp(1.2rem,5vw,4rem);display:grid;grid-template-rows:auto 1fr auto;background:#fafafa;color:#161616;font:500 1rem/1.45 system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-header,footer{display:flex;align-items:center;flex-wrap:wrap;gap:.5rem 1.2rem}
-header{justify-content:space-between;letter-spacing:-.03em;font-weight:650}
-a{color:inherit;text-underline-offset:.22rem;text-decoration:none}
-a:hover{text-decoration:underline}
-header a,footer{font-size:.85rem;font-weight:450;color:#585858;letter-spacing:0}
-header a{border:1px solid #d9d9d9;border-radius:2rem;padding:.55rem 1rem}
-main{align-self:center;padding:3.5rem 0 5rem;text-align:center}
-.chat-mark{display:block;margin-inline:auto;width:clamp(3.75rem,7vw,5rem);height:auto}
-h1{font-size:clamp(2rem,6vw,4.75rem);letter-spacing:-.065em;font-weight:550;line-height:1.04;margin:1.5rem auto 1.2rem}
-p{color:#585858;max-width:29rem;margin:0 auto 2.2rem;text-wrap:balance;line-height:1.55}
-.consent{margin:1rem auto 0;font-size:.85rem;font-weight:450}
-.action{display:inline-flex;align-items:center;gap:1rem;background:#181818;color:white;border-radius:2rem;padding:.85rem 1.3rem;font-size:.96rem}
-.action:hover{background:#343434;text-decoration:none}
-main:has(.address-hero){min-width:0;padding:2rem 0}
-.address-hero{max-width:36rem;margin:0 auto;overflow-wrap:anywhere}
-.address-hero img{display:block;margin:auto;border-radius:50%;object-fit:cover;box-shadow:0 0 0 1px #0000000d}
-.address-hero h1{font-size:clamp(2.15rem,6vw,3.6rem);letter-spacing:-.05em;margin:1.15rem auto .35rem;line-height:1.1}
-.address-hero p{margin:0 auto .75rem;font-weight:450;font-size:.96rem}
-.address-hero .person{font-size:clamp(1.1rem,3vw,1.35rem);letter-spacing:-.028em;margin-bottom:2rem}
-.address-hero code{display:block;margin:auto;max-width:31rem;border:1px solid #ddd;border-radius:1rem;padding:.95rem 1.1rem;background:#fff;font:500 1rem/1.5 system-ui,sans-serif;-webkit-user-select:all;user-select:all;cursor:text}
-.address-hero + .action{background:transparent;color:#505050;font-size:.88rem;padding:.8rem .4rem;gap:.4rem}
-.address-hero + .action:hover{text-decoration:underline}
-.address-hero + .action svg{width:.78rem}
-.address-hero ~ .consent{margin-top:.5rem}
-footer{justify-content:center;font-size:.8rem}
-footer a{padding:.4rem 0}
-@media(max-width:32rem){body{padding-block:1rem}main>svg{width:5rem}header a{padding:.5rem .75rem}footer{gap:.1rem 1rem}footer a:first-child{flex-basis:100%;text-align:center}}
+body{min-height:100svh;margin:0 auto;display:grid;grid-template-rows:auto 1fr auto;background:#fff;color:#151515;font:400 1rem/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;-webkit-font-smoothing:antialiased}
+header,footer{padding:clamp(1rem,3vw,2rem) clamp(1.2rem,4vw,3rem);display:flex;align-items:center;justify-content:space-between;gap:.5rem;flex-wrap:wrap}
+header span{display:inline-flex;align-items:center;gap:.5rem;letter-spacing:-.04em;font-weight:650}
+a{min-height:44px;display:inline-flex;align-items:center;gap:.33rem;color:#656565;font-size:.875rem;letter-spacing:-.012em;text-decoration:none;text-underline-offset:.23em}
+a:hover{color:#111;text-decoration:underline}
+:focus-visible{outline:2px solid #212121;outline-offset:5px}
+main{align-self:center;padding:2.25rem 1.25rem 4rem;text-align:center;min-width:0}
+.chat-mark{width:4rem;height:auto}
+h1{font-size:clamp(2rem,4vw,2.65rem);letter-spacing:-.052em;font-weight:650;line-height:1.1;margin:1rem auto}
+p{color:#606060;max-width:25rem;margin:auto;text-wrap:balance}
+.consent{margin-top:.75rem;font-size:.875rem}
+.address-hero{max-width:28rem;margin:auto;overflow-wrap:anywhere}
+.address-hero img{display:block;margin:auto;width:clamp(4.5rem,12vw,5.25rem);height:auto;border-radius:50%;object-fit:cover}
+.address-hero h1{margin:1.25rem auto .27rem}
+.person{font-size:1.125rem;letter-spacing:-.02em;margin-bottom:2rem}
+button:not([hidden]){display:inline-flex;align-items:center;justify-content:center;gap:.6rem;border:0;min-height:50px;min-width:13rem;border-radius:2rem;background:#171717;color:white;padding:.8rem 1.55rem;line-height:1.3;font-family:inherit;font-size:1rem;font-weight:560;letter-spacing:-.015em;cursor:pointer}
+button:hover{background:#333}
+button:active{transform:scale(.985)}
+#copy-hint{font-size:.935rem;letter-spacing:-.01em;margin:1rem auto 0}
+code:not([hidden]){display:block;max-width:27rem;margin:.9rem auto 0;padding:.9rem 1rem;background:#f5f5f5;border-radius:1rem;font:inherit;-webkit-user-select:all;user-select:all;cursor:text}
+footer{justify-content:center}
+@media(max-width:22rem){header{font-size:.9rem}header a{font-size:.8rem}header span{gap:.25rem}}
 `;
 export const shell = `<!doctype html>
 <html lang="en">
@@ -134,9 +161,9 @@ export const shell = `<!doctype html>
 </head>
 <body>
   <main>
-    <header>Dot Messaging</header>
-    <h1>Connections</h1>
-    <p></p>
+    <header hidden>Dot Messaging</header>
+    <h1 hidden>Connections</h1>
+    <p hidden></p>
     <section id="status" aria-live="polite"></section>
     <div id="list"></div>
   </main>
@@ -146,6 +173,7 @@ export const shell = `<!doctype html>
 
 export const styles = `
 *{box-sizing:border-box}
+html:has(body.opening-events),body.opening-events{background:#131416;color:#ebebeb}
 body{margin:0;background:#fff;color:#171717;font:1rem/1.5 system-ui,sans-serif;-webkit-font-smoothing:antialiased}
 main{max-width:44rem;margin:clamp(1rem,5vh,4rem) auto;padding:clamp(1rem,4vw,1.75rem)}
 header{display:flex;align-items:center;gap:.65rem;font-weight:700}
@@ -231,6 +259,8 @@ async function approvalPage(dashboard,historyBrowser,attachmentControl,identityP
     }
   } catch {
     status.textContent = 'Could not confirm your access. Sign in and refresh this page.';
+  } finally {
+    document.body?.classList?.remove('opening-events');
   }
 }
 
@@ -411,7 +441,8 @@ export async function renderAccess({parent,selector,request,add,when,valid,refre
       if (grant?.exp > Date.now())
         add(card, 'p', 'Existing limited access ends ' + when(grant.exp) + '.', 'note');
     } else {
-      add(card, 'p', 'To change read receipts, ask your Dot in private chat. Muting pauses receipts.', 'note');
+      const receipts=add(card,'p','Read receipts · '+(row.readReceipts?'On':'Off'),'note');
+      receipts.title='To change read receipts, ask your Dot in private chat. Muting pauses receipts.';
       if (row.mode === 'off') add(card, 'p', 'Notifications muted here.', 'note');
       else if (subscribed === false)
         add(card, 'p', 'No active notification subscription here. Ask your Dot to check delivery.', 'note');

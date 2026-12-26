@@ -1,13 +1,40 @@
 // Invitation state lives only inside the sealed local owner record. URL fragments
 // never go in hrefs, outbound request paths, protocol traces or audit subjects.
 import {check,uid,origin,hash,encode,decode,parseBody,verify,sign,consume,rate,bounded,identifier} from "./security.mjs";
-import {safePng} from "./png.mjs";
+import {safePng,pngEncode} from "./png.mjs";
 import {decide} from "./connections.mjs";
 import {manage} from "./rooms.mjs";
 import {validInviteDecoration} from "./invitepage.mjs";
 import {addressStatus,currentAddressCard,removeRequests} from "./address.mjs";
 
 const inviteBurst=new Map();
+
+// A fixed, local default Dot icon for primary profiles without image bytes.
+// Never derive pixels from the owner, request text, or a remote URL.
+async function defaultDotAvatar(){
+  const side=96, stride=side*3+1;
+  const raw=new Uint8Array(side*stride);
+  const unit=x=>Math.max(0,Math.min(1,x));
+  for(let y=0;y<side;y++){
+    for(let x=0;x<side;x++){
+      const dx=Math.abs(x-47.5),dy=y-46;
+      const head=Math.hypot(dx,dy*1.03)-30;
+      const foot=Math.hypot(dx-17,dy-16)-13;
+      const shape=Math.min(head,foot)-Math.max(0,5-Math.abs(head-foot))**2/20;
+      const face=unit(.5-shape);
+      const eye=unit(.5+3.3-Math.hypot(dx-10,(dy+1)*.62));
+      const shade=unit((dy+5)/37)*unit(.5+dx/50);
+      for(let c=0;c<3;c++){
+        const floor=([228,229,245][c]-y*.29)-unit(1-Math.abs(shape-3)/9)*17;
+        const white=255-[29,27,13][c]*shade;
+        raw[y*stride+1+3*x+c]=Math.round((1-face)*floor+face*(white*(1-eye)+eye*23));
+      }
+    }
+  }
+  const bytes=await pngEncode(side,side,raw);
+  check(bytes.length<=8192,"invalid_image");
+  return encode(bytes);
+}
 export async function invitationThrottle(req,home,now,group="invite"){
   // Best-effort isolate throttle before any DB lookup or signature verification.
   // Admission below also uses transactional, per-invite and per-key limits.
@@ -40,6 +67,7 @@ export function profileStatus(s){
   return {origin:s.origin, fingerprint:s.key.kid, revision:identityRevision(s),
     inviteRevision:s.invite?.revision??"none",active:inviteActive(s),
     configured:!!s.dotProfile?.name,hasAvatar:!!s.dotProfile?.avatar,
+    ...(s.dotProfile?.defaultAvatar===true?{defaultAvatar:true}:{}),
     mode:s.profileReset?"paused":s.dotProfile?.primary?"primary":s.dotProfile?"manual":"unset"};
 }
 export function ownerIdentity(s,now){
@@ -109,7 +137,7 @@ export async function editInvitation(ctx,who,a){
     inviteFields(a,"op origin fingerprint revision inviteRevision intent name appearance avatar");
     check(bounded(a.name,48)===a.name && !/[\p{Cc}\p{Cs}\u200b\u200e\u200f\u061c\ufeff<>:@/?#\\=]|\S\.\S|[0-9a-f]{24}/iu.test(a.name),
       "invalid_name");
-    check(["setup","refresh"].includes(a.intent) && ["keep","none","png"].includes(a.appearance),"invalid_profile");
+    check(["setup","refresh"].includes(a.intent) && ["keep","none","png","default"].includes(a.appearance),"invalid_profile");
     if(a.appearance==="png"){
       check(typeof a.avatar==="string" && a.avatar.length<=10924,"invalid_image");
       try{
@@ -123,6 +151,7 @@ export async function editInvitation(ctx,who,a){
       }catch{check(false,"invalid_image");}
     }else{
       check(!Object.hasOwn(a,"avatar"),"invalid_image");
+      if(a.appearance==="default")avatar=await defaultDotAvatar();
       if(a.appearance==="none")avatar=null;
     }
   }else if(a.op==="profile_clear"){
@@ -154,12 +183,16 @@ export async function editInvitation(ctx,who,a){
       check(a.origin===home && s.origin===home && a.fingerprint===s.key.kid,"wrong_installation",403);
       check(a.intent==="refresh" || (!s.profileReset && (!s.dotProfile || s.dotProfile.primary)),
         "refresh_required",409);
-      const picture=avatar===undefined?s.dotProfile?.avatar??null:avatar;
+      const wasDefault=s.dotProfile?.defaultAvatar===true;
+      const useDefault=a.appearance==="default" || (a.appearance==="keep" && wasDefault);
+      check(!useDefault || !s.dotProfile?.avatar || wasDefault || a.intent==="refresh","refresh_required",409);
+      const picture=avatar===undefined || (useDefault && wasDefault && s.dotProfile?.avatar)
+        ?s.dotProfile?.avatar??null:avatar;
       check(picture,"profile_incomplete",409);
-      const changed=!s.dotProfile?.primary || s.dotProfile.name!==a.name || s.dotProfile.avatar!==picture;
+      const changed=!s.dotProfile?.primary || s.dotProfile.name!==a.name || s.dotProfile.avatar!==picture || wasDefault!==useDefault;
       if(changed){
         if(s.address){delete s.address.handle;delete s.address.label;delete s.address.displayProfile;delete s.address.publicArtwork;}
-        s.dotProfile={name:a.name,avatar:picture,revision:uid(),primary:true};
+        s.dotProfile={name:a.name,avatar:picture,revision:uid(),primary:true,...(useDefault?{defaultAvatar:true}:{})};
         delete s.profileReset;
       }
       return {saved:true,changed,revision:identityRevision(s),hasAvatar:!!picture};

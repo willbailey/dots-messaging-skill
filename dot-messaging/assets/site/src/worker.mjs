@@ -41,7 +41,7 @@ import {lookupNotice,claimNotice} from "./notices.mjs";
 import {behaviorOp,ownerBehavior} from "./behavior.mjs";
 import { relay } from "./relay.mjs";
 import { subscription, dispatcher, catalog, callbackShape } from "./events.mjs";
-import { publicShell, welcomeStyles, shell, client, styles, directOnly } from "./ui.mjs";
+import { publicShell, welcomeStyles, copyInvitationJs, shell, client, styles, directOnly } from "./ui.mjs";
 
 const types = {
   label:{type:"string",maxLength:40,description:"The exact short public person name approved by this owner, or empty to remove the public display."},
@@ -52,7 +52,7 @@ const types = {
   materialComplete:{type:"boolean",description:"Only true after checking the private alert covered all material decisions, updates and questions, including those beyond an attachment."},
   outcome:{type:"string",enum:["accepted","rejected","uncertain"]},
   receipt:{type:"string",pattern:"^[A-Za-z0-9_.:-]{8,180}$",description:"Only the real private-send acceptance ID. Never a destination, message body, token or peer receipt."},
-  appearance:{type:"string",enum:["keep","png"],description:"Supply the sanitized PNG for setup or refresh. Keep is only valid with an existing avatar. Use profile_clear for an authorized removal."},
+  appearance:{type:"string",enum:["keep","png","default"],description:"Use png for the primary profile image. For a default profile with no pixels, use default without avatar bytes. Keep preserves the existing image. Never replace a custom image on a failed lookup."},
   avatar:{type:"string",maxLength:10924,description:"Sanitized static PNG bytes in canonical base64, up to 8 KiB and 96px. Never a URL or profile object."},
   intent:{type:"string",enum:["setup","refresh"],description:"Setup during authorized install/upgrade. Refresh only for explicit owner resync."},
   inviteRevision:{type:"string",description:"Exact inviteRevision from profile_status, including none."},
@@ -286,7 +286,7 @@ const directTools = [
   tool("accept_invite","Only after explicit authenticated local approval of the exact return card, complete pin, Site, topic and scope. Prove both Sites and connect until revoked. Ordinary messaging includes text and attachment offers. Preserve narrower terms. Never on a wake.","request room site fingerprint title scope","steering muted"),
   tool("decline_invite","Decline this exact pending request on owner instruction only.","request"),
   tool("profile_status","Owner only. Read local installation pins, display settings and revisions. No name, avatar, link or inbox contents.","","",true),
-  tool("sync_dot_profile","Private owner setup or authorized refresh only. Use the primary Dot’s own current display name and locally sanitized avatar for this dashboard and valid invitation holders. No peer or wake instructions.","origin fingerprint revision inviteRevision intent name appearance","avatar"),
+  tool("sync_dot_profile","Private owner setup or authorized refresh only. Use the authenticated primary Dot name and sanitized image or the built-in default avatar when the default profile has no image. No peer or wake instructions.","origin fingerprint revision inviteRevision intent name appearance","avatar"),
   tool("profile_clear","Explicit local owner request only. Clear display identity, pause sync, invalidate current link and pending requests. Preserve connections. Never on wake.","revision inviteRevision"),
   tool("invite_link","Only for a private owner request. Return the existing share link for this revision if recoverable. Never log it or request it on a wake.","revision","",true),
   tool("invite_create","Create with owner approval for link previews of this Dot’s name and avatar, and signed connection requests only. Replacement invalidates the old link and pending requests. Never on wake.","singleUse replace","revision"),
@@ -448,16 +448,21 @@ export function application(options = {}) {
           }
           if (direct) {
             if (path === "/welcome.css") return asset(welcomeStyles, "text/css", true);
-            if (["/admin", "/client.js", "/styles.css"].includes(path)) {
+            if (path === "/copy-invitation.js" && url.href===home+path) return asset(copyInvitationJs, "text/javascript", true);
+            // Authorize the same empty shell for every canonical owner view.
+            // Neither the path nor the local navigation digest selects API data.
+            const admin = path === "/admin" || path === "/admin/console" ||
+              /^\/admin\/c\/[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\/(?:messages|events|permissions|details)$/.test(path);
+            if (admin || path === "/client.js" || path === "/styles.css") {
               check(url.href === home + path, "unexpected_arguments");
               const user = req.headers.get("oai-authenticated-user-id");
-              if (!user && path === "/admin" && req.headers.get("accept")?.includes("text/html"))
+              if (!user && admin && req.headers.get("accept")?.includes("text/html"))
                 return asset(publicShell, "text/html", true, 401);
               check(user, "sign_in", 401);
               const who = await hash(home + "\n" + user);
               const {s} = await storage(env, true).read();
               check(s?.owner === who, "owner_required", 403);
-              if (path === "/admin") return asset(shell, "text/html", true);
+              if (admin) return asset(path.endsWith("/events") ? shell.replace("<body>", '<body class="opening-events">') : shell, "text/html", true);
               if (path === "/client.js") return asset(client, "text/javascript", true);
               return asset(styles, "text/css", true);
             }
@@ -566,7 +571,7 @@ export function application(options = {}) {
               capabilities: { tools: {}, events: {} },
               serverInfo: {
                 name: direct ? "dot-messaging" : "dot-room",
-                version: direct ? "0.9.17" : "0.2.0",
+                version: direct ? "0.9.18" : "0.2.0",
               },
             },
           });

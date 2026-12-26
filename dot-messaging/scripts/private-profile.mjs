@@ -1,4 +1,4 @@
-// Dot Messaging 0.9.17 · local adapter for a trusted private Node tool runner.
+// Dot Messaging 0.9.18 · local adapter for a trusted private Node tool runner.
 // Nothing runs on import. Never place this file in the Site's public assets.
 // 'installer' is the module namespace from the checked skill's scripts/sync-profile.mjs.
 // 'self' is the primary Dot's bound, authenticated get_dot_profile callback.
@@ -32,7 +32,7 @@ export async function applyDisplay(installer, plan, self, site) {
   // A manual or paused profile may be replaced only on an explicit refresh.
   if (plan.operation === "refresh" && plan.replaceApproved !== true)
     return {state:"approval_needed"};
-  let before, after;
+  let before, after, appearance;
   const result = await installer.syncPrimaryProfile({...plan, typedOnly:true}, {
     get_dot_profile:self,
     profile_status:async () => {
@@ -43,12 +43,23 @@ export async function applyDisplay(installer, plan, self, site) {
       return status;
     },
     sync_dot_profile:async payload => {
-      // The installer has already sanitized privately via a bounded stdin pipe.
-      if (payload.appearance !== "png" || !payload.avatar ||
-          payload.avatar.length > 10924 || payload.origin !== plan.origin ||
+      if (payload.origin !== plan.origin || payload.intent !== (plan.operation==="refresh"?"refresh":"setup") ||
           payload.fingerprint !== plan.fingerprint ||
           payload.revision !== before.revision || payload.inviteRevision !== before.inviteRevision)
         throw Error("profile_changed");
+      appearance=payload.appearance;
+      if (appearance==="default") {
+        // The installer has checked the authenticated default marker for
+        // replacement. A default selection must carry no private asset data.
+        const fields=["origin","fingerprint","revision","inviteRevision","intent","name","appearance"];
+        if (Object.keys(payload).some(k=>!fields.includes(k)) ||
+            (before.hasAvatar!==false && before.defaultAvatar!==true && plan.operation!=="refresh"))
+          throw Error("invalid_default");
+        return decodeOwnerReply(await site.sync_dot_profile(payload));
+      }
+      // The installer has already sanitized privately via a bounded stdin pipe.
+      if (appearance !== "png" || !payload.avatar || payload.avatar.length > 10924)
+        throw Error("invalid_thumbnail");
       const bytes = Buffer.from(payload.avatar, "base64");
       if (bytes.length < 33 || bytes.length > 8192 || bytes.toString("base64") !== payload.avatar ||
           bytes.readBigUInt64BE(0) !== 0x89504e470d0a1a0an ||
@@ -58,7 +69,8 @@ export async function applyDisplay(installer, plan, self, site) {
       return decodeOwnerReply(await site.sync_dot_profile(payload));
     }
   });
-  if (result.state === "synced" && (!after?.hasAvatar || !after.configured ||
+  if (result.state === "synced" && (after?.hasAvatar!==true || after.configured!==true ||
+      (appearance==="default" && after.defaultAvatar!==true) ||
       before.active !== after.active || before.inviteRevision !== after.inviteRevision))
     return {state:"check_status"};
   return result; // Only the fixed state and boolean flags. No profile or Site data.

@@ -8,7 +8,7 @@ import {randomBytes} from "node:crypto";
 import {crc32, deflateSync, inflateSync, constants} from "node:zlib";
 import profileV8 from "../dot-messaging/scripts/profile-v8.mjs";
 import * as nodeInstaller from "../dot-messaging/scripts/sync-profile.mjs";
-import {applyDisplay} from "../dot-messaging/scripts/private-profile.mjs";
+import {applyDisplay,checkDisplay} from "../dot-messaging/scripts/private-profile.mjs";
 import {pngParse,pngUnfilter} from "../dot-messaging/assets/site/src/png.mjs";
 import {application} from "../dot-messaging/assets/site/src/worker.mjs";
 import {database} from "../dot-messaging/assets/site/scripts/local-db.mjs";
@@ -77,7 +77,8 @@ function fixture(reply=profile(),overrides={}){
     profile_status:async()=>{calls.push("status");return {...status};},
     sync_dot_profile:async payload=>{
       calls.push("sync");writes.push(structuredClone(payload));
-      Object.assign(status,{configured:true,mode:"primary",revision:"next",hasAvatar:true});
+      Object.assign(status,{configured:true,mode:"primary",revision:"next",hasAvatar:true,
+        defaultAvatar:payload.appearance==="default"});
       return {saved:true,changed:true,revision:status.revision,hasAvatar:true};
     }
   };
@@ -162,8 +163,77 @@ const textBlock=value=>({type:"text",text:JSON.stringify(value)});
 const typedReply=image=>({content:[textBlock(info),image]});
 
 const nodeRun=(p,self,site)=>applyDisplay(nodeInstaller,p,self,site);
+const nodeCheck=(p,self)=>checkDisplay(nodeInstaller,p,self);
 const pillow=spawnSync("python3",["-I","-c","import PIL"]).status===0;
-for(const [runtime,runAdapter] of [["V8",run],["Node",nodeRun]]){
+const defaultProfile={name:info.name,avatar_type:"default"};
+const defaultReply={content:[textBlock(defaultProfile)]};
+for(const [runtime,runAdapter,check] of [["V8",run,run],["Node",nodeRun,nodeCheck]]){
+  test(runtime+" preflights a default profile privately and sends only the name and default selection",async()=>{
+    for(const reply of [defaultReply,{content:[textBlock({name:info.name})]},
+      {content:[textBlock({...defaultProfile,avatar_url:null,image:null})]},
+      {structuredContent:{name:info.name,avatar_type:null,avatar_url:null,avatar:null}},
+      {structuredContent:{...info,avatar_type:"DeFaUlT"}},{structuredContent:{name:info.name}}]){
+      const f=fixture(reply);
+      assert.deepEqual(await check({...plan,operation:"check"},f.self),{state:"default_avatar_ready"});
+      assert.deepEqual(f.calls,["lookup"]);
+      const result=await runAdapter({...plan,operation:"install"},f.self,f.site);
+      assert.deepEqual(result,{state:"synced",changed:true,hasAvatar:true});
+      assert.deepEqual(f.calls,["lookup","status","lookup","sync","status"]);
+      assert.deepEqual(f.writes,[{origin,fingerprint,revision:"none",inviteRevision:"none",
+        intent:"setup",name:info.name,appearance:"default"}]);
+    }
+  });
+  test(runtime+" requires explicit default appearance and avatar readback before reporting success",async()=>{
+    for(const change of [{defaultAvatar:false},{defaultAvatar:undefined},{defaultAvatar:"true"},
+      {hasAvatar:false},{hasAvatar:undefined},{inviteRevision:"replaced"}]){
+      const f=fixture(defaultReply);
+      const save=f.site.sync_dot_profile;
+      f.site.sync_dot_profile=async payload=>{
+        const saved=await save(payload);
+        Object.assign(f.status,change);
+        return saved;
+      };
+      assert.deepEqual(await runAdapter(plan,f.self,f.site),{state:"check_status"});
+      assert.equal(f.writes.length,1);
+    }
+  });
+  test(runtime+" upgrade cannot replace a saved custom image on missing bytes, including legacy status",async()=>{
+    for(const defaultAvatar of [false,undefined]){
+      for(const reply of [defaultReply,{structuredContent:{name:info.name}},
+        {content:[textBlock({...info,avatar_type:"custom"})]}]){
+        const f=fixture(reply,{mode:"primary",configured:true,hasAvatar:true,defaultAvatar,
+          revision:"custom",active:true,inviteRevision:"existing"});
+        const result=await runAdapter(plan,f.self,f.site);
+        assert.deepEqual(result,{state:"avatar_required"});
+        assert.deepEqual(f.writes,[]);
+        assert.equal(f.status.revision,"custom");
+      }
+    }
+  });
+  test(runtime+" replacing a custom avatar requires explicit default metadata and approved refresh",async()=>{
+    const previous={mode:"primary",configured:true,hasAvatar:true,revision:"custom",
+      active:true,inviteRevision:"existing"};
+    const refresh={...plan,operation:"refresh",replaceApproved:true};
+    const implicit=fixture({structuredContent:{name:info.name}},previous);
+    assert.deepEqual(await runAdapter(refresh,implicit.self,implicit.site),{state:"avatar_required"});
+    assert.deepEqual(implicit.writes,[]);
+    const explicit=fixture(defaultReply,previous);
+    assert.deepEqual(await runAdapter({...refresh,replaceApproved:false},explicit.self,explicit.site),
+      {state:"approval_needed"});
+    assert.deepEqual(explicit.calls,[]);
+    assert.deepEqual(await runAdapter(refresh,explicit.self,explicit.site),
+      {state:"synced",changed:true,hasAvatar:true});
+    assert.deepEqual(explicit.writes,[{origin,fingerprint,revision:"custom",inviteRevision:"existing",
+      intent:"refresh",name:info.name,appearance:"default"}]);
+  });
+  test(runtime+" valid PNG takes precedence over the default marker",
+    {skip:runtime==="Node" && !pillow ? "Pillow is absent" : false},async()=>{
+    const f=fixture({content:[textBlock(defaultProfile),good]});
+    assert.deepEqual(await check({...plan,operation:"check"},f.self),{state:"name_and_avatar_ready"});
+    assert.deepEqual(await runAdapter(plan,f.self,f.site),{state:"synced",changed:true,hasAvatar:true});
+    assert.equal(f.writes[0].appearance,"png");
+    assert.ok(f.writes[0].avatar && f.writes[0].avatar!==good.data);
+  });
   test(runtime+" accepts the primary tool's private JSON and PNG in either order",
     {skip:runtime==="Node" && !pillow ? "Pillow is absent" : false},async()=>{
     for(const reverse of [false,true]){
@@ -197,6 +267,22 @@ test("ambiguous or missing primary fields stop both private helpers before writi
   ];
   for(const reply of [
     ...wrongText.map(t=>({content:[block(t),good]})),
+    ...wrongText.map(t=>({content:[block(t)]})),
+    {content:[block('{"name":"Birch","avatar_type":"custom","avatar_type":"default"}')]},
+    {content:[textBlock(defaultProfile),textBlock(defaultProfile)]},
+    {structuredContent:defaultProfile,...defaultReply},
+    {structuredContent:null,content:[textBlock({name:info.name})]},
+    {structuredContent:{name:info.name},content:null},
+    {isError:true,...defaultReply},
+    {content:[textBlock({name:info.name,avatar_type:"CUSTOM"})]},
+    {content:[textBlock({name:info.name,custom_avatar:true})]},
+    {avatar_type:"custom",...defaultReply},
+    {structuredContent:{name:info.name,photo_url:info.avatar_url}},
+    {structuredContent:{name:info.name,avatar_type:{}}},
+    {structuredContent:{...defaultProfile,image:info.avatar_url}},
+    {content:[textBlock(defaultProfile),{...good,data:"bad"}]},
+    {content:[textBlock(defaultProfile),{type:"resource_link",uri:info.avatar_url}]},
+    {structuredContent:defaultProfile,content:[good,good]},
     {structuredContent:info,content:[typed,good]},
     {name:info.name,content:[typed,good]},
     {structuredContent:{...info,avatar:info.avatar_url},content:[good]},
@@ -293,7 +379,7 @@ test("uncertain writes and a changed invitation require reconciliation, never a 
   }
 });
 
-test("private V8 sends only its thumbnail through a real local owner MCP round trip",async t=>{
+async function localOwner(t){
   const app=application({directOnly:true,send:()=>assert.fail("unexpected peer request")});
   const env={DB:database(),ROOM_ORIGIN:origin,ROOM_SETUP:"private-enroll",
     ROOM_SEAL:randomBytes(32).toString("base64")};
@@ -309,6 +395,34 @@ test("private V8 sends only its thumbnail through a real local owner MCP round t
   const read=async name=>JSON.parse((await call(name)).content[0].text);
   const {fingerprint}=JSON.parse((await call("bind_owner",{origin})).content[0].text);
   delete env.ROOM_SETUP;
+  const site={profile_status:()=>call("profile_status"),sync_dot_profile:args=>call("sync_dot_profile",args)};
+  return {fingerprint,site,read};
+}
+
+test("private V8 installs a default avatar and Node upgrades it through the local owner MCP",async t=>{
+  const {fingerprint,site,read}=await localOwner(t);
+  const before=await read("profile_status");
+  assert.deepEqual(await run({...plan,fingerprint,operation:"install"},async()=>defaultReply,site),
+    {state:"synced",changed:true,hasAvatar:true});
+  const after=await read("profile_status");
+  assert.equal(after.defaultAvatar,true);
+  assert.equal(after.hasAvatar,true);
+  assert.equal(after.mode,"primary");
+  assert.equal(after.fingerprint,fingerprint);
+  assert.equal(after.inviteRevision,before.inviteRevision);
+  assert.deepEqual(await nodeRun({...plan,fingerprint},async()=>({structuredContent:{name:info.name}}),site),
+    {state:"synced",changed:false,hasAvatar:true});
+  assert.deepEqual(await read("profile_status"),after);
+  assert.deepEqual(await run({...plan,fingerprint},async()=>typedReply(good),site),
+    {state:"synced",changed:true,hasAvatar:true});
+  const custom=await read("profile_status");
+  assert.ok(custom.hasAvatar && !custom.defaultAvatar);
+  assert.notEqual(custom.revision,after.revision);
+  assert.equal(custom.inviteRevision,before.inviteRevision);
+});
+
+test("private V8 sends only its thumbnail through a real local owner MCP round trip",async t=>{
+  const {fingerprint,site,read}=await localOwner(t);
   // Add deterministic noise to successive rows to exercise multi-block DEFLATE
   // with a synthetic PNG close to the size seen in a real callback.
   const mixed=Buffer.from(raw);
@@ -320,11 +434,13 @@ test("private V8 sends only its thumbnail through a real local owner MCP round t
   const source=png(deflateSync(mixed));
   assert.ok(source.length>85_000 && source.length<105_000);
   const before=await read("profile_status");
-  const site={profile_status:()=>call("profile_status"),sync_dot_profile:args=>call("sync_dot_profile",args)};
   assert.deepEqual(await run({...plan,fingerprint,operation:"install"},async()=>typedReply(block(source)),site),
     {state:"synced",changed:true,hasAvatar:true});
   const after=await read("profile_status");
   assert.ok(after.mode==="primary" && after.hasAvatar && after.configured && !after.active);
   assert.equal(after.fingerprint,fingerprint);
   assert.equal(after.inviteRevision,before.inviteRevision);
+  const missing=await run({...plan,fingerprint},async()=>defaultReply,site);
+  assert.deepEqual(missing,{state:"avatar_required"});
+  assert.deepEqual(await read("profile_status"),after);
 });

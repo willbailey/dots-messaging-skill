@@ -48,9 +48,22 @@ export async function checkPublic(site, send = fetch) {
       if (response.error !== reason || Object.keys(response).length !== 1)
         throw Error("Unexpected response at " + path);
     } else if (path === "/") {
-      const html = applicationMarkup(await res.text());
+      const page = applicationMarkup(await res.text());
+      // A named invitation may load exactly one local, reviewed clipboard
+      // helper. Check the SRI tag and its actual bytes without executing it.
+      const tag='<script defer src="/copy-invitation.js" integrity="sha384-nVJV755ODdASkUqBSmJu5u+QQBOCL56UnUSHRF38kQM20SBLcKT+9sIy880O42lP"></script>';
+      const html=page.replace(tag,"");
+      if(html!==page) {
+        const script=await send(base+"/copy-invitation.js", {method:"GET",redirect:"error",
+          credentials:"omit",signal:AbortSignal.timeout(30000)});
+        if(!html.includes('id="copy-invitation"') || !html.includes('class="address-hero"') ||
+            script.status!==200 || script.redirected ||
+            !script.headers.get("content-type")?.startsWith("text/javascript") ||
+            !tag.includes("sha384-"+createHash("sha384").update(await script.text()).digest("base64")))
+          throw Error("Sign-in link missing or unsafe home page.");
+      }
       if (!html.includes('/signin-with-chatgpt?return_to=%2Fadmin') ||
-          /<script|\/client\.js|\/styles\.css|\/api\b|invite_link|conversation_history|protocol_detail/i.test(html))
+          /<script|\bon\w+\s*=|\/client\.js|\/styles\.css|\/api\b|invite_link|conversation_history|protocol_detail/i.test(html))
         throw Error("Sign-in link missing or unsafe home page.");
     } else if (data?.method === "tools/list") {
       const catalog = (await res.json())?.result?.tools;

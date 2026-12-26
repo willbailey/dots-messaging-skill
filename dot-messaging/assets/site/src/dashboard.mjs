@@ -30,38 +30,47 @@ export async function activityDashboard({call, add, list, status, when, historyB
     time.title = when(ms);
     return time;
   };
-  let ownerIcon, navigate, liveTimer;
-  // Only a non-authorizing digest is retained by browser history. Rebuild
-  // this map after each owner check, using current pin-bound selectors.
+  let ownerIcon, activeKey, liveTimer;
+  // The URL is a view hint only. Derive one local, non-authorizing digest per
+  // connection after each owner check. Keep selectors and raw IDs out of URLs and history.
   const tabs = ['Messages','Events','Permissions','Details'];
+  const hosted = /^\/admin(?:\/|$)/.test(window.location?.pathname);
   async function navigation({channels,consoleSelector}) {
-    const routes=new Map(), keys=new Map();
+    const routes=new Map(), keys=new Map(), legacy=new Map();
     const api=window.crypto?.subtle;
-    if(!window.history?.pushState || !api)return {routes,keys};
-    async function bindRoute(index,selector,tab) {
-      if(typeof selector!=='string' || !selector)return;
-      const bytes=new TextEncoder().encode(JSON.stringify(['dashboard-view/1',selector,tab]));
+    if(!window.history?.pushState || !api)return {routes,keys,legacy};
+    async function opaque(parts) {
+      const bytes=new TextEncoder().encode(JSON.stringify(parts));
       const digest=new Uint8Array(await api.digest('SHA-256',bytes),0,16);
       digest[6]=(digest[6]&15)|64;
       digest[8]=(digest[8]&63)|128;
       const hex=Array.from(digest,b=>b.toString(16).padStart(2,'0')).join('');
-      const key=[hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
-      routes.set(key,{index,tab});
-      keys.set(index+':'+tab,key);
+      return [hex.slice(0,8),hex.slice(8,12),hex.slice(12,16),hex.slice(16,20),hex.slice(20)].join('-');
     }
-    const jobs=[bindRoute('console',consoleSelector,'Console')];
-    channels.forEach((c,i)=>{
-      const selector=c.history?.selector || c.accessSelector;
-      for(const tab of tabs){
-        if(tab==='Messages' && (!c.history?.selector || typeof historyBrowser!=='function'))continue;
-        if(tab==='Permissions' && typeof renderAccess!=='function')continue;
-        jobs.push(bindRoute(i,selector,tab));
+    async function bindRoute(index,selector,available) {
+      if(typeof selector!=='string' || !selector)return;
+      const key=await opaque(['dashboard-view/2',selector]);
+      for(const tab of available){
+        // Retain old hash-only history for upgrades and standalone file previews.
+        const old=(!hosted || window.location.hash==='#connection')
+          ? await opaque(['dashboard-view/1',selector,tab]) : null;
+        const path=index==='console'?'/admin/console':'/admin/c/'+key+'/'+tab.toLowerCase();
+        const route={index,tab,path,key,old};
+        routes.set(path,route);
+        keys.set(index+':'+tab,route);
+        if(old)legacy.set(old,route);
       }
+    }
+    const jobs=[bindRoute('console',consoleSelector,['Console'])];
+    channels.forEach((c,i)=>{
+      const available=tabs.filter(tab=>
+        (tab!=='Messages' || (c.history?.selector && typeof historyBrowser==='function')) &&
+        (tab!=='Permissions' || typeof renderAccess==='function'));
+      jobs.push(bindRoute(i,c.history?.selector || c.accessSelector,available));
     });
     await Promise.all(jobs);
-    return {routes,keys};
+    return {routes,keys,legacy};
   }
-  window.addEventListener('popstate', e => navigate?.(e.state));
   const editors=new Map();
   function closeEditor(key){
     editors.get(key)?.();
@@ -82,10 +91,10 @@ export async function activityDashboard({call, add, list, status, when, historyB
     panel.replaceChildren();
     panel.hidden = true;
   }
-  function forget() {
+  function forget(loading=false) {
     generation++;
     clearTimeout(liveTimer);
-    navigate = null;
+    activeKey = null;
     for(const key of editors.keys())closeEditor(key);
     if (typeof cleanupIdentity === 'function') cleanupIdentity();
     cleanupIdentity = null;
@@ -98,7 +107,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
     }
     list.replaceChildren();
     main.className='overview';
-    status.textContent = 'View cleared. Reload to check access.';
+    status.textContent = loading ? '' : 'View cleared. Reload to check access.';
   }
   onSignOut?.(() => {
     forget();
@@ -170,11 +179,12 @@ export async function activityDashboard({call, add, list, status, when, historyB
     }
     block(panel,'SHA-256 of the original body',digest);
   }
-  function draw({asOf, channels, events, identity}, restore, {routes,keys}) {
+  function draw({asOf, channels, events, identity}, restore, {routes,keys,legacy}, focusKey) {
     const serial = generation;
     let view = 0, profile;
     if (identity && typeof identityPanel === 'function') {
       const parent = profile = add(list,'div','','owner-profile');
+      profile.hidden = true;
       const valid = () => serial === generation && !document.hidden;
       cleanupIdentity = identityPanel({parent,call,add,valid,identity,when,
         refresh:() => { if (valid()) return load(); }});
@@ -190,6 +200,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
       }
     }
     const left = add(list, 'section', '', 'channels');
+    left.hidden = true;
     const h = add(left, 'h2', 'Connections');
     add(h, 'span', String(channels.length), 'total');
     const board = add(left, 'div', '', 'cards');
@@ -218,21 +229,27 @@ export async function activityDashboard({call, add, list, status, when, historyB
     siteLog.textContent = 'Site activity';
     siteLog.setAttribute('aria-label',siteLog.textContent);
     const sitePanel = document.createElement('div');
-    const browser = window.history;
+    const browser = window.history, here = window.location;
     const resetPath = () => {
-      if (window.location?.hash === '#connection' && browser?.replaceState) {
-        try { browser.replaceState(null,'',window.location.pathname + window.location.search); } catch {}
-      }
+      if (!here || !browser?.replaceState) return;
+      const home=hosted?'/admin':here.pathname+here.search;
+      if(here.pathname+here.search===home && !here.hash && browser.state==null)return;
+      try { browser.replaceState(null,'',home); } catch {}
     };
     const resolve = state => {
-      if(window.location?.hash !== '#connection' || !state || typeof state!=='object' ||
-        Object.keys(state).length!==1 || !Object.hasOwn(state,'connection'))return;
-      return routes.get(state.connection);
+      if(!here || (state!=null && (typeof state!=='object' || Object.keys(state).length!==1 ||
+          !Object.hasOwn(state,'connection'))))return;
+      if(here.hash==='#connection' && (!hosted || (here.pathname==='/admin' && !here.search)))
+        return legacy.get(state?.connection);
+      if(!hosted || here.search || here.hash)return;
+      const route=routes.get(here.pathname);
+      if(route && (state==null || state.connection===route.key))return route;
     };
     const remember = (index, tab, push) => {
-      const key=keys.get(index+':'+tab);
-      if (!key) return;
-      try { browser[push?'pushState':'replaceState']({connection:key},'', '#connection'); }
+      const route=keys.get(index+':'+tab);
+      if (!route) return;
+      const state={connection:hosted?route.key:route.old};
+      try { browser[push?'pushState':'replaceState'](state,'',hosted?route.path:'#connection'); }
       catch { resetPath(); }
     };
     function enter(index,message) {
@@ -244,24 +261,12 @@ export async function activityDashboard({call, add, list, status, when, historyB
     }
     function leave() {
       if (serial !== generation) return;
+      if (browser?.state && browser.length>1 && resolve(browser.state)) return browser.back();
       const trigger = chosen == null ? siteLog : buttons[chosen];
-      const pushed = !!resolve(browser?.state);
+      resetPath();
       show(undefined);
       trigger.focus?.({preventScroll:true});
-      if (pushed) browser.back();
     }
-    navigate = state => {
-      if (serial !== generation || document.hidden) return;
-      const target = resolve(state);
-      const index = target?.index;
-      if (!target) resetPath();
-      if (target || index !== chosen) {
-        const trigger = buttons[chosen];
-        kinds.value = '';
-        show(index,target?.tab);
-        if (index === undefined) trigger?.focus?.({preventScroll:true});
-      }
-    };
     function bind(button,panel,index,id) {
       panel.hidden = true;
       panel.id = id;
@@ -317,6 +322,12 @@ export async function activityDashboard({call, add, list, status, when, historyB
     }
     const topic = (c, i) => c.topic || (c.status === 'unverified' ? 'Unverified invitation' :
       c.status === 'revoked' ? 'Revoked connection' : 'Channel') + ' ' + (i + 1);
+    // Enter a view at its heading. No control was activated by a refresh.
+    // The first Tab moves to Back, and Escape still reaches the panel.
+    function startView(){
+      head.setAttribute('tabindex','-1');
+      head.focus?.({preventScroll:true});
+    }
     function testConsole(valid){
       journal.hidden=info.hidden=true;
       historyTools.hidden=false;
@@ -399,7 +410,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
         if(e.key==='Enter' && !e.shiftKey && !e.isComposing){e.preventDefault();form.requestSubmit();}
       };
       window.scrollTo?.(0,0);
-      back.focus?.({preventScroll:true});
+      startView();
       return refresh();
     }
     function show(index, section, initialMessage) {
@@ -424,6 +435,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
       left.hidden = inPeer;
       if (profile) profile.hidden = inPeer;
       chosen = index;
+      activeKey = keys.get(index+':'+(index==='console'?'Console':'Details'))?.key;
       if (index === undefined) return;
       const valid = () => serial === generation && frame === view && !document.hidden;
       const panel = inPeer ? panels[index] : sitePanel;
@@ -467,7 +479,7 @@ export async function activityDashboard({call, add, list, status, when, historyB
         }
         if (moved) {
           window.scrollTo?.(0,0);
-          back.focus?.({preventScroll:true});
+          startView();
         } else selected?.focus?.({preventScroll:true});
         if (active==='Details') {
           const facts=add(info,'div','','connection-facts');
@@ -839,7 +851,8 @@ export async function activityDashboard({call, add, list, status, when, historyB
       buttons.push(btn);
       const row = add(btn,'span','','row');
       add(row,'bdi',topic(c,i),'topic');
-      add(row,'span',names[state],'signal ' + state);
+      const signal=add(row,'span',names[state],'signal ' + state);
+      signal.title=names[state];
       if (c.origin) add(btn,'bdi',c.origin.replace(/^https:\/\//,''),'origin');
       const software = versionOf(c);
       if (software) {
@@ -928,12 +941,31 @@ export async function activityDashboard({call, add, list, status, when, historyB
         });
     }
     const index = restore ? channels.findIndex(c=>c.history?.selector===restore) : -1;
-    if (index >= 0) enter(index);
-    else navigate(browser?.state);
+    if (index >= 0) return enter(index);
+    const target = resolve(browser?.state);
+    if (target) {
+      // A direct URL has no in-app predecessor. Seed exactly one list entry
+      // before the detail so Back works even when arriving from another site.
+      if (browser.state==null) {
+        resetPath();
+        remember(target.index,target.tab,true);
+      } else if (hosted && here.hash==='#connection') {
+        remember(target.index,target.tab,false);
+      }
+      show(target.index,target.tab);
+    } else {
+      resetPath();
+      show(undefined);
+      const prior=focusKey && Array.from(routes.values()).find(route=>route.key===focusKey);
+      if(prior)buttons[prior.index]?.focus?.({preventScroll:true});
+    }
   }
   const foreground = () => !document.hidden && (!document.hasFocus || document.hasFocus());
-  async function load(restore) {
-    forget();
+  // Recheck access and rebuild routes against a fresh snapshot before Back or
+  // Forward can expose a view. A stale key can never select a row by position.
+  window.addEventListener('popstate', () => { if(foreground())return load(undefined,activeKey); });
+  async function load(restore,focusKey) {
+    forget(true);
     if (!foreground()) return;
     const serial = generation, started = Date.now();
     status.textContent = '';
@@ -997,10 +1029,11 @@ main.overview{max-width:43rem;margin:clamp(.65rem,3vh,2rem) auto;font-family:-ap
 .cards,.events{display:grid;margin:.45rem 0;padding:0;list-style:none;min-width:0;grid-template-columns:minmax(0,1fr)}
 .connection,.blank{border-top:1px solid #e5e5e5;overflow-wrap:anywhere;min-width:0}
 .connection:last-child,.blank{border-bottom:1px solid #e5e5e5}
-.overview .channel,.blank{padding:1rem 0}
-.overview .channel{text-align:left;background:transparent;color:#171717;width:100%;display:grid;grid-template-columns:minmax(0,1fr) 1.4rem;gap:.22rem 1rem;align-items:center;border:none;border-radius:0;font-weight:400}
+.overview .channel,.blank{padding:.93rem 0}
+.overview .channel{text-align:left;background:transparent;color:#171717;width:100%;display:grid;grid-template-columns:minmax(0,1fr) 1.4rem;gap:.14rem .65rem;align-items:center;border:none;border-radius:0;font-weight:400}
 .overview .channel:not(:disabled):hover{background:#fafafa}
-.overview .channel:after{content:"";display:block;grid-column:2;grid-row:1/3;justify-self:center;width:.45rem;height:.45rem;border:solid #666;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
+.overview .channel:not(:disabled):hover:after{border-color:#191919}
+.overview .channel:after{content:"";display:block;grid-column:2;grid-row:1/3;justify-self:center;width:.45rem;height:.45rem;border:solid #999;border-width:0 1.5px 1.5px 0;transform:rotate(-45deg)}
 
 .connection-panel,.timeline{min-width:0;overflow-wrap:anywhere}
 .timeline{padding:.35rem 0 1.4rem}
@@ -1009,12 +1042,14 @@ main.overview{max-width:43rem;margin:clamp(.65rem,3vh,2rem) auto;font-family:-ap
 .topic{font-size:1.05rem;line-height:1.4;letter-spacing:-.022em;font-weight:640;min-width:0;flex:1 1 9rem}
 .signal,.peer-version{font-size:.78rem;color:#555}
 .signal{font-weight:550;display:inline-flex;align-items:center;gap:.36rem}.signal:before{content:"";width:.38rem;height:.38rem;border-radius:50%;border:1px solid currentColor}.signal.active:before{background:currentColor}
-.signal.active,.signal.revoked,.stopped{color:#171717;font-weight:650}
+.signal.active,.signal.revoked,.stopped{color:#171717;font-weight:600}
+.channel .signal.active{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.channel .peer-version{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .peer-version{font-variant-numeric:tabular-nums}
 .transport{display:flex;align-items:center;flex-wrap:wrap;gap:.2rem .55rem;font-size:.85rem;color:#4b4b4b}
 .mode{font-weight:600;color:#333}
 .origin,.grant{display:block;font-size:.875rem;color:#555}
-.origin{font-size:.84rem;letter-spacing:-.01em;direction:ltr;grid-column:1}
+.origin{font-size:.84rem;letter-spacing:-.01em;direction:ltr;grid-column:1;overflow-wrap:anywhere}
 .summary,.peer-report{flex-wrap:wrap;color:#4b4b4b;font-size:.85rem;gap:.15rem .45rem}
 .peer-report time{white-space:nowrap}
 time{font-variant-numeric:tabular-nums}
@@ -1075,10 +1110,13 @@ button.revoke-access:not(:disabled):hover{background:#fff3f3;color:#a3131b;borde
 .peer-title bdi{min-width:0;overflow-wrap:anywhere}
 .peer-domain{font-size:.9rem;display:block;color:#676767;letter-spacing:-.01em;direction:ltr}
 .peer-nav{display:flex;align-items:stretch;gap:clamp(1.2rem,4vw,2rem);margin:1.05rem 0 1rem;border-bottom:1px solid #e8e8e8}
-.overview .peer-nav button{justify-content:center;border-bottom:2px solid transparent;padding:.55rem 0;margin-bottom:-1px}
-.overview .peer-nav button[aria-current=page]{color:#111;border-color:#141414;font-weight:630}
+.peer-head:focus{outline:none}
+.overview .peer-nav button{justify-content:center;padding:.55rem 0}
+.overview .peer-nav button[aria-current=page]{color:#111;font-weight:680}
 .overview .peer-nav button:hover,.overview .back-link:hover{background:transparent;color:#111}
-.overview .back-link:focus-visible,.overview .peer-nav button:focus-visible,.overview .channel:focus-visible{outline:1.5px solid #555;border-radius:3px;outline-offset:2px}
+.overview .back-link:focus-visible,.overview .peer-nav button:focus-visible{outline:none;text-decoration:underline;text-underline-offset:.28em;text-decoration-thickness:2px}
+.overview .channel:focus-visible{outline:1.5px solid #555;border-radius:3px;outline-offset:2px}
+@media(forced-colors:active){.overview .peer-head button:focus-visible{outline:2px solid Highlight}}
 @media(max-width:34rem){
  .peer-nav{justify-content:space-between;gap:.4rem;margin-top:.85rem}
  .overview .peer-nav button{font-size:clamp(.785rem,3.65vw,.91rem)}
@@ -1153,9 +1191,9 @@ main.overview.terminal-open{max-width:none;margin-bottom:0;padding-inline:0;padd
 .overview.terminal-open .peer-title{color:#f1f1f2}
 .terminal-open .peer-domain,.overview.terminal-open .back-link,.overview.terminal-open .peer-nav button{color:#b2b6bc}
 .terminal-open .peer-nav{border-color:#323336}
-.overview.terminal-open .peer-nav button[aria-current=page]{color:#fff;border-color:currentColor}
+.overview.terminal-open .peer-nav button[aria-current=page]{color:#fff}
 .overview.terminal-open .peer-nav button:hover,.overview.terminal-open .back-link:hover{color:#fff;background:transparent}
-.overview.terminal-open .peer-head :focus-visible{outline-color:#e7e8e9}
+.overview.terminal-open .peer-head button:focus-visible{text-decoration-color:#e7e8e9}
 .terminal-open .timeline{padding:0}
 .terminal-open .event-journal{position:relative;color:#e7e8e9;min-height:calc(100svh - 12rem)}
 .terminal-open .event-journal>.filter-events{margin-top:.2rem;margin-left:.4rem;background:var(--terminal-bg);color:#e4e5e6;font:500 .81rem/1.4 ui-monospace,monospace}

@@ -258,7 +258,16 @@ for(const page of ['README.md','GUIDE.md','dot-messaging/references/activity.md'
   assert.doesNotMatch(guide,/Sync with my Dot|Copy prompt|approved name can sync alone/i);
 }
 assert.ok(read('dot-messaging/references/provision.md').includes('Stop on a security refusal'));
-assert.deepEqual(schema("sync_dot_profile").properties.appearance.enum,["keep","png"]);
+for(const file of ["PROTOCOL.md","dot-messaging/references/protocol.md"]){
+  assert.match(read(file),/clipboard helper/);
+  assert.doesNotMatch(read(file),/the public .{1,6} is script-free/i);
+}
+assert.match(read("dot-messaging/references/protocol.md"),/\/admin\/c\/<key>\/<tab>/);
+assert.deepEqual(schema("sync_dot_profile").properties.appearance.enum,["keep","png","default"]);
+for(const path of ["README.md","GUIDE.md","dot-messaging/SKILL.md",...["share","setup","profile","provision"].map(n=>"dot-messaging/references/"+n+".md")]){
+  assert.match(read(path),/default avatar/i,path+" missing default avatar handling");
+  assert.doesNotMatch(read(path),/pause creation if either field|requires both fields|only when both fields can be prepared/i);
+}
 for (const item of [discovery.skill,discovery.guide]) {
   const name=item.url.split('/').pop();
   const hash=createHash('sha256').update(readFileSync(resolve(root,'downloads',name))).digest('hex');

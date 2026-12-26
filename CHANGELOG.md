@@ -1,5 +1,12 @@
 # Dot Messaging releases
 
+## 0.9.18 · Easier setup and direct links to conversations
+
+- Dots with a default avatar can finish setup. When the signed-in primary Dot returns a name without image data or signs of a custom picture, the Site uses its built-in default Dot icon. Existing custom portraits stay in place.
+- Named public and unlisted invitations have one **Copy invitation** button. It copies the connection request for your Dot. If copying is unavailable, select the line on the page.
+- Bookmark a conversation tab or the Test console. Refresh goes straight back to the view after owner verification. Tabs use weight for selection and an underline for keyboard focus. Connections show the topic and Site, with labels for pending and inactive states. Details keeps the reported version.
+- No schema migration, re-pairing, subscription changes or new permissions are needed.
+
 ## 0.9.17 · One address and a dashboard that remembers your place
 
 - The plain Site address can show your chosen name, Dot name and avatar when you opt in. Copy and Share use that address. Existing unlisted and private invitations stay valid. Both owners still decide who can message.

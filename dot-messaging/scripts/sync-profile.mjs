@@ -27,7 +27,7 @@ function prepare(image){
   if(png.startsWith("iVBORw0KGgo") && Buffer.from(png,"base64").toString("base64")===png)return png;
 }
 // The isolated V8 helper and Node use the same rules for a trusted self reply.
-// A text-only response, a message or a user-supplied object is never a lookup.
+// Only parse the bound primary tool's result, never chat text or a user object.
 function profileParts(reply) {
   function valid(obj) {
     return obj && typeof obj==="object" && !Array.isArray(obj) &&
@@ -45,23 +45,40 @@ function profileParts(reply) {
   const text=texts[0]?.text;
   if(texts.length && (typeof text!=="string" || text.length>16384)) throw Error("invalid_text");
   if(!Object.hasOwn(profile,"name")) {
-    // The primary tool may send one typed JSON object and one PNG, in either order.
-    if(profile!==reply || !text || images.length!==1 || images[0].mimeType!=="image/png" ||
+    // One typed JSON object, optionally accompanied by one PNG in either order.
+    if(profile!==reply || !text || images.length>1 || (images.length && images[0].mimeType!=="image/png") ||
        "image" in reply) throw Error("missing_profile");
     profile=JSON.parse(text);
     // JSON.parse silently drops duplicate fields, even when keys are escaped.
     // Count structural colons before and after parsing, ignoring string contents.
     const fields=s=>s.replace(/"(?:[^"\\]|\\.)*"/g,"").split(":").length;
     if(!valid(profile) || !Object.hasOwn(profile,"name") ||
-       fields(text)!==fields(JSON.stringify(profile)) || "image" in profile ||
-       "images" in profile || "avatar" in profile) throw Error("ambiguous_profile");
+       fields(text)!==fields(JSON.stringify(profile)) || profile.image!=null ||
+       profile.images!=null || profile.avatar!=null) throw Error("ambiguous_profile");
   } else if(text && /^\s*[\[{]/.test(text)) {
     throw Error("ambiguous_profile");
   }
   const known=blocks.length===texts.length+images.length &&
     [reply,profile].every(p=>p.avatar==null && p.images==null && p.avatarRemoved!==true);
   if(profile.image!=null) images.push(profile.image);
-  return {name:profile.name,image:known && images.length===1 ? images[0] : undefined};
+  // Decide from absence of an asset before decoding. A failed conversion,
+  // conflicting source or custom URL without bytes can never become a default.
+  const explicit=typeof profile.avatar_type==="string" && /^default$/i.test(profile.avatar_type);
+  const hint=/avatar|image|custom|photo|picture|portrait|thumbnail|asset|icon|url|uri$|^(src|data|bytes|file|resource|attachment|appearance)$/i;
+  const hasHint=obj=>Object.keys(obj).some(k=>hint.test(k));
+  const noAsset=known && !images.length && reply.content!==null && reply.structuredContent!==null &&
+    (!texts.length || (profile!==reply && !reply.structuredContent && !hasHint(texts[0]))) &&
+    (profile===reply || (!hasHint(reply) && !("content" in profile) && !("structuredContent" in profile))) &&
+    Object.keys(profile).every(k=>!hint.test(k) ||
+      (["avatar_type","image","avatar","images"].includes(k) && profile[k]===null) ||
+      (k==="avatar_type" && explicit) || (k==="avatarRemoved" && profile[k]===false) ||
+      (k==="avatar_url" && (profile[k]==null || typeof profile[k]==="string" && (!profile[k] || explicit))));
+  return {name:profile.name,image:known && images.length===1 ? images[0] : undefined,
+    defaultKind:noAsset ? (explicit?"explicit":"implicit") : undefined};
+}
+function allowDefault(status,kind,refresh) {
+  return !!kind && (status.hasAvatar===false || status.hasAvatar===true &&
+    (status.defaultAvatar===true || refresh && kind==="explicit"));
 }
 async function readPrimaryDisplay(lookup,typedOnly){
   let profile;
@@ -71,7 +88,8 @@ async function readPrimaryDisplay(lookup,typedOnly){
     if(name!==profile.name || /[\p{Cc}\p{Cs}\u200b\u200e\u200f\u061c\ufeff<>:@/?#\\=]|\S\.\S|[0-9a-f]{24}/iu.test(name))
       return {};
   }catch{return {};}
-  const {name,image}=profile;
+  const {name,image,defaultKind}=profile;
+  if(defaultKind)return {name,defaultKind};
   try{
     if(typedOnly && (image?.type!=="image" || image.mimeType!=="image/png"))return {name};
     return {name,avatar:prepare(image)};
@@ -85,8 +103,9 @@ export async function checkPrimaryProfile(plan,lookup){
      plan?.operation!=="check")return {state:"wrong_context"};
   if(plan.approved!==true)return {state:"approval_needed"};
   if(typeof lookup!=="function")return {state:"lookup_unavailable"};
-  const {name,avatar}=await readPrimaryDisplay(lookup,plan.typedOnly);
+  const {name,avatar,defaultKind}=await readPrimaryDisplay(lookup,plan.typedOnly);
   if(!name)return {state:"profile_unavailable"};
+  if(defaultKind)return {state:"default_avatar_ready"};
   return {state:avatar?"name_and_avatar_ready":"name_only"};
 }
 function validTarget(plan,local){
@@ -113,11 +132,12 @@ export async function syncPrimaryProfile(plan,tools){
   // The caller resolves previously granted scope or the current instruction.
   // Existing bytes are not evidence of permission for a new disclosure.
   if(plan.approved!==true || (refresh && plan.replaceApproved!==true))return {state:"approval_needed"};
-  const {name,avatar}=await readPrimaryDisplay(options=>tools.get_dot_profile(options),plan.typedOnly);
+  const {name,avatar,defaultKind}=await readPrimaryDisplay(options=>tools.get_dot_profile(options),plan.typedOnly);
   if(!name)return {state:"profile_unavailable"};
-  if(!avatar)return {state:"avatar_required"};
+  if(!avatar && !allowDefault(status,defaultKind,refresh))return {state:"avatar_required"};
   const payload={origin:plan.origin,fingerprint:plan.fingerprint,revision:status.revision,
-    inviteRevision:status.inviteRevision,intent:refresh?"refresh":"setup",name,appearance:"png",avatar};
+    inviteRevision:status.inviteRevision,intent:refresh?"refresh":"setup",name,
+    ...(avatar?{appearance:"png",avatar}:{appearance:"default"})};
   let saved,after;
   try{
     saved=await tools.sync_dot_profile(payload);
@@ -129,7 +149,8 @@ export async function syncPrimaryProfile(plan,tools){
   }
   if(!validTarget(plan,after) || saved?.saved!==true || saved.isError || saved.error ||
     saved.revision!==after.revision || after.mode!=="primary" || saved.hasAvatar!==true ||
-    after.hasAvatar!==true || after.configured!==true || after.active!==status.active ||
+    after.hasAvatar!==true || (avatar?after.defaultAvatar===true:after.defaultAvatar!==true) ||
+    after.configured!==true || after.active!==status.active ||
     after.inviteRevision!==status.inviteRevision)return {state:"check_status"};
   return {state:"synced",changed:saved.changed===true,hasAvatar:true};
 }

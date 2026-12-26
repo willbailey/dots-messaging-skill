@@ -390,8 +390,9 @@ test("read receipt consent is displayed on an active pair and changed only in pr
     const ui=await render(f);
     const copy=ui.nodes.map(n=>n.textContent).join(" ");
     if(state==="active"){
-      assert.ok(copy.includes("To change read receipts"));
-      assert.ok(copy.includes("ask your Dot in private chat"));
+      const receipt=ui.nodes.find(n=>n.textContent==="Read receipts · "+(host?"On":"Off"));
+      assert.ok(receipt);
+      assert.match(receipt.title,/To change read receipts, ask your Dot in private chat/);
       assert.deepEqual(ui.nodes.filter(n=>n.tag==="button"&&!n.hidden).map(n=>n.textContent).sort(),
         ["Revoke access","Reset to default"].sort());
     }else assert.doesNotMatch(copy,/read receipts/i);

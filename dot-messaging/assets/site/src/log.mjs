@@ -47,6 +47,7 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
     toggle.setAttribute('aria-expanded','false');
     resetContent();
     content.hidden=true;
+    live.className='hint hist-live';
     live.textContent=note;
   }
   function action(target,label,handler,style='secondary') {
@@ -75,6 +76,7 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
     const before=cursors.at(-1);
     toggle.textContent='Hide history';
     toggle.setAttribute('aria-expanded','true');
+    live.className='hint hist-live visually-hidden';
     live.textContent=query?'Searching saved messages…':'Loading saved messages…';
     resetContent();
     content.hidden=false;
@@ -88,6 +90,7 @@ export function historyPanel({parent,selector,call,add,when,refresh,valid,openPa
           (target && (page.items.length>1 || page.items.some(m=>m.message!==target))))
         throw Error('Invalid message');
       live.textContent='';
+      live.className='hint hist-live';
       const head=add(content,'div','','hist-bar');
       const title=add(head,'h3',target?'Saved message':'Saved messages');
       title.setAttribute('tabindex','-1');
@@ -370,13 +373,22 @@ export const logStyles=`
 .hist-entry.message-row .hist-bubble{grid-area:1/1;max-width:100%}
 .hist-entry.hist-out.message-row .hist-bubble{grid-area:1/2;background:#242424;color:white}
 .hist-entry.message-row .hist-line{color:#575757}
-.hist-entry.message-row .hist-body{margin-top:.24rem}
+.hist-entry.message-row .hist-bubble{display:flex;flex-direction:column;gap:.28rem;min-width:min(5.1rem,100%)}
+.hist-entry.message-row .hist-body{margin:0;letter-spacing:-.01em;line-height:1.43}
+.hist-entry.message-row .hist-line:first-child{order:1;font-size:.72rem;line-height:1.25}
+.hist-entry.message-row .hist-read{order:2;font-size:.73rem;line-height:1.25;margin-top:0}
+.hist-entry.message-row .hist-who{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@media(hover:hover) and (pointer:fine){
+ .hist-entry.message-row:not(:hover):not(:focus-within) .message-more[aria-expanded=false]{opacity:0}
+}
 .hist-out.message-row .hist-bubble :is(.hist-line,.hist-who,.hist-file){color:#e3e3e3}
 .hist-out.message-row .hist-attachment :is(.hint,.saved-file-state){color:#ddd}
-.hist-content .hist-search{gap:.5rem}
-.hist-content .hist-search input{border:0;border-radius:.8rem;background:#f4f4f4;padding:.5rem .8rem;font-size:1rem;letter-spacing:-.015em}
-.overview .hist-search .hist-submit{background:transparent;border:none;color:#333;padding:.5rem .1rem .5rem .25rem}
-.overview .hist-search .hist-submit:hover{background:transparent;text-decoration:underline;color:#171717}
+.hist-content .hist-search{position:relative;gap:0}
+.hist-content .hist-search input{border:0;border-radius:1.5rem;background:#f5f5f5;padding:.5rem .9rem .5rem 2.7rem;font-size:1rem;letter-spacing:-.015em}
+.overview .hist-search .hist-submit{position:absolute;inset-inline-start:0;top:0;display:grid;place-items:center;width:44px;height:44px;background:transparent;border:0;border-radius:50%;padding:0;font-size:0;color:#646464}
+.hist-submit:before{position:absolute;content:'';width:12px;height:12px;top:13px;left:13px;border:1.6px solid currentColor;border-radius:50%}
+.hist-submit:after{position:absolute;content:'';width:7px;height:1.6px;top:27px;left:24px;transform:rotate(45deg);border-radius:2px;background:currentColor}
+.overview .hist-search .hist-submit:hover{background:transparent;color:#111}
 
 .hist-bar,.hist-line,.hist-actions,.hist-search{display:flex;flex-wrap:wrap;align-items:center;gap:.4rem .65rem}
 .hist-line,.hist-bar{justify-content:space-between}
@@ -386,12 +398,12 @@ export const logStyles=`
 .hist-search{margin:.8rem 0 .5rem;gap:.4rem}
 .hist-search input{flex:1 1 8rem;min-width:0;min-height:2.75rem;width:auto;margin:0;border:1px solid #adadad;background:white;color:#171717;border-radius:.8rem;padding:.55rem .75rem;font:inherit}
 .hist-nav:not(:empty){margin-top:.65rem;justify-content:center}
-.hist-feed{display:grid;gap:.9rem;list-style:none;margin:.8rem 0;padding:.15rem .25rem;grid-template-columns:minmax(0,1fr)}
-.hist-day{justify-self:center;font-size:.8rem;font-weight:600;color:#5d5d5d;margin:.5rem 0}
+.hist-feed{display:grid;gap:.65rem;list-style:none;margin:1.35rem 0;padding:.15rem 0;grid-template-columns:minmax(0,1fr)}
+.hist-day{justify-self:center;font-size:.79rem;font-weight:500;color:#666;margin:.5rem 0}
 .hist-day:first-child{margin-top:0}
 .hist-entry{display:grid;grid-template-columns:minmax(0,1fr);min-width:0}
-.hist-bubble{padding:.7rem .82rem;border-radius:1.15rem 1.15rem 1.15rem .27rem;justify-self:start;min-width:0;max-width:93%;background:#f4f4f4}
-.hist-out .hist-bubble{justify-self:end;border-radius:1.15rem 1.15rem .27rem 1.15rem;background:#e5e5e5}
+.hist-bubble{padding:.68rem .95rem .52rem;border-radius:1.2rem 1.2rem 1.2rem .38rem;justify-self:start;min-width:0;max-width:93%;background:#f4f4f4}
+.hist-out .hist-bubble{justify-self:end;border-radius:1.2rem 1.2rem .38rem 1.2rem;background:#e5e5e5}
 .hist-bubble .hist-line{gap:.18rem .45rem;justify-content:start;font-size:.8rem}
 .hist-who{font-weight:675;color:#191919}
 .hist-bubble time{margin-left:auto}

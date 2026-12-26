@@ -275,6 +275,17 @@ test("readiness verifies only local public entry points without credentials", as
       ? new Response(body,{status:401}) : send(url,opts));
   assert.deepEqual(await gated("Unauthorized"),{ownerCatalogRequired:true});
   await assert.rejects(gated("Unauthorized private field"),/unexpected error/);
+  const {copyInvitationJs,copyTag}=await import("../dot-messaging/assets/site/src/ui.mjs");
+  const named=publicHome.replace("</head>",copyTag+"</head>").replace("<main>",'<main class="address-hero" id="copy-invitation">');
+  const checkNamed=(page,js=copyInvitationJs)=>checkPublic(home,(url,opts)=>{
+    if(url===home+"/")return new Response(page);
+    if(url===home+"/copy-invitation.js")return new Response(js,{headers:{"Content-Type":"text/javascript"}});
+    return send(url,opts);
+  });
+  await checkNamed(named);
+  await assert.rejects(checkNamed(named,copyInvitationJs+";"),/unsafe home page/);
+  await assert.rejects(checkNamed(named.replace("integrity=","onload=")),/unsafe home page/);
+  await assert.rejects(checkNamed(named+copyTag),/unsafe home page/);
   const fake=publicHome.replace("</body>","<script>"+"/cdn-cgi/challenge-platform/scripts/jsd/main.js".padEnd(1000," ")+"</script></body>");
   await assert.rejects(checkPublic(home,(url,opts)=>url===home+"/"?new Response(fake):send(url,opts)),/unsafe home page/);
   await assert.rejects(checkPublic(home, async (url,opts) =>

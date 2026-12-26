@@ -5,10 +5,11 @@ import {readFileSync,writeFileSync,mkdtempSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
-import {randomBytes} from 'node:crypto';
+import {createHash,randomBytes} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {application} from '../dot-messaging/assets/site/src/worker.mjs';
 import {storage} from '../dot-messaging/assets/site/src/store.mjs';
+import {saveHistory} from '../dot-messaging/assets/site/src/history.mjs';
 import {keys} from '../dot-messaging/assets/site/src/security.mjs';
 import {database} from '../dot-messaging/assets/site/scripts/local-db.mjs';
 const {chromium,webkit}=createRequire(import.meta.url)('playwright');
@@ -34,7 +35,7 @@ const tool=async(name,args)=>{
 const {fingerprint}=await tool('bind_owner',{origin});
 delete env.ROOM_SETUP;
 await tool('sync_dot_profile',{name:'Birch',origin,fingerprint,inviteRevision:'none',revision:'none',
-  appearance:'png',avatar:sample,intent:'setup'});
+  appearance:'default',intent:'setup'});
 const {url}=await tool('invite_create',{singleUse:false,replace:false});
 // Exercise the recipient navigation with the engine's own request headers.
 // A simulated fetch, or manually adding Origin to the request, masks WebKit's
@@ -44,12 +45,14 @@ async function recipient(engine,options){
   try{
     const page=await browser.newPage({serviceWorkers:'block',isMobile:true,viewport:{width:390,height:844}});
     const observed=[],unexpected=[];
+    let namedPath;
     await page.addInitScript(()=>Object.defineProperty(navigator,'clipboard',{value:{
       writeText:async prompt=>{window.copied=prompt}
     }}));
-    await page.route('**/*',async route=>{
+    const anonymous=async route=>{
       const req=route.request(),target=new URL(req.url()),headers=new Headers(req.headers());
-      const welcome=req.method()==='GET' && ['/', '/welcome.css'].includes(target.pathname);
+      const welcome=req.method()==='GET' && !target.search && (['/','/welcome.css'].includes(target.pathname) ||
+        namedPath && [namedPath,'/copy-invitation.js'].includes(target.pathname));
       if(target.origin!==origin || target.hash || (!welcome && !target.pathname.startsWith('/invite')) ||
         headers.has('referer') || headers.has('cookie') || headers.has('authorization')){
         unexpected.push('unexpected destination or header');
@@ -62,9 +65,19 @@ async function recipient(engine,options){
       const response=await site.fetch(new Request(target.href,{method:req.method(),headers,body:req.postDataBuffer()}),env);
       if(req.method()==='POST')observed.push({sameSite:headers.get('origin')===origin,status:response.status});
       await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
-    });
+    };
+    await page.route('**/*',anonymous);
     const full=new URL(url);
     const status=await tool('profile_status',{});
+    assert.equal(status.defaultAvatar,true);
+    assert.equal(status.hasAvatar,true);
+    const defaultImage=async locator=>{
+      await locator.waitFor();
+      return locator.evaluate(async img=>{
+        await img.decode();
+        return {width:img.naturalWidth,height:img.naturalHeight,src:img.src};
+      });
+    };
     await page.goto(origin);
     assert.match(await page.locator('main').innerText(),/Paste this Site address into your private Dot chat/);
     assert.equal(await page.getByRole('link',{name:'Dot Messaging on GitHub'}).getAttribute('href'),repo);
@@ -72,22 +85,62 @@ async function recipient(engine,options){
     assert.deepEqual([observed,unexpected],[[],[]]);
     const addr=await tool('set_address',{enabled:true,revision:(await tool('address_status',{})).revision});
     const shown=await tool('set_address_display',{label:'Casey',publicHome:true,profileRevision:status.revision,revision:addr.revision});
+    namedPath='/i/'+shown.handle;
     await page.goto(origin);
     assert.equal(await page.locator('h1').innerText(),'Birch');
     assert.equal(await page.locator('.person bdi').innerText(),'Casey');
     assert.equal(await page.locator('.address-hero code').textContent(),'Connect my Dot to '+origin);
-    assert.equal(await page.locator('.address-hero img').evaluate(el=>el.complete && el.naturalWidth>0),true);
+    const portrait=await defaultImage(page.locator('.address-hero img'));
+    assert.deepEqual([portrait.width,portrait.height],[96,96]);
+    assert.match(portrait.src,/^data:image\/png;base64,iVBOR/);
+    assert.notEqual(portrait.src,'data:image/png;base64,'+sample);
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
-    assert.equal(await page.locator('script,form,button,.dot-card').count(),0);
+    assert.equal(await page.locator('form,.dot-card').count(),0);
+    assert.deepEqual(await page.locator('script').evaluateAll(tags=>tags.map(t=>t.src)),[origin+'/copy-invitation.js']);
+    const copy=page.getByRole('button',{name:'Copy invitation',exact:true});
+    await copy.waitFor({timeout:4000});
+    assert.equal(await page.locator('button').count(),1);
+    assert.ok(await page.locator('.address-hero code').isHidden());
     assert.ok(!(await page.content()).includes(shown.handle));
     await page.screenshot({path:join(folder,engine.name()+'-public-home.png')});
+    await page.setViewportSize({width:1240,height:860});
+    await page.screenshot({path:join(folder,engine.name()+'-public-home-desktop.png')});
+    await page.setViewportSize({width:390,height:844});
+    await copy.click();
+    assert.equal(await page.evaluate(()=>window.copied),'Connect my Dot to '+origin);
+    await page.evaluate(()=>{delete window.copied;});
+    await page.goto(origin+namedPath);
+    await copy.click();
+    assert.equal(await page.evaluate(()=>window.copied),'Connect my Dot to '+origin+namedPath);
+    await page.evaluate(()=>{delete window.copied;});
+    // A denied clipboard must leave a selectable address and never navigate.
+    await page.reload();
+    await page.evaluate(()=>{navigator.clipboard.writeText=async()=>{throw Error('denied');};});
+    await copy.click();
+    const fallback=page.locator('.address-hero code');
+    await fallback.waitFor({timeout:4000});
+    assert.equal(await fallback.textContent(),'Connect my Dot to '+origin+namedPath);
+    assert.equal(await page.evaluate(()=>window.copied),undefined);
+    assert.equal(page.url(),origin+namedPath);
+    const noScript=await browser.newPage({serviceWorkers:'block',javaScriptEnabled:false});
+    try{
+      await noScript.route('**/*',anonymous);
+      await noScript.goto(origin);
+      assert.equal(await noScript.getByRole('button').count(),0);
+      assert.ok(await noScript.locator('.address-hero code').isVisible());
+      assert.equal(await noScript.locator('.address-hero code').textContent(),'Connect my Dot to '+origin);
+    }finally{await noScript.close();}
     await tool('set_address',{enabled:false,revision:shown.revision});
+    namedPath=undefined;
     assert.deepEqual([observed,unexpected],[[],[]]);
     await page.goto(url);
     await page.waitForFunction(()=>document.querySelector('#notice') && !document.querySelector('#notice').textContent.includes('Checking'));
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(observed,[{sameSite:true,status:200}],engine.name()+' anonymous invite resolution');
     assert.equal(page.url(),origin+'/invite');
+    assert.deepEqual(await defaultImage(page.locator('#avatar')),portrait);
+    assert.equal(await page.locator('link[rel=icon]').getAttribute('href'),origin+full.pathname+'/avatar.png');
+    await page.screenshot({path:join(folder,engine.name()+'-default-invite.png')});
     await page.locator('#copy').click({timeout:4000});
     assert.ok((await page.evaluate(()=>window.copied)).endsWith('\n'+url));
     await page.reload();
@@ -109,6 +162,13 @@ async function recipient(engine,options){
 }
 if(process.env.CHECK_WEBKIT==='1')await recipient(webkit,{executablePath:webkit.executablePath()});
 await recipient(chromium,{executablePath:process.env.CHROMIUM||undefined});
+// Switch the same synthetic owner and invitation to a custom image.
+const initialProfile=await tool('profile_status',{});
+await tool('sync_dot_profile',{name:'Birch',origin,fingerprint,inviteRevision:initialProfile.inviteRevision,
+  revision:initialProfile.revision,appearance:'png',avatar:sample,intent:'refresh'});
+const custom=await tool('profile_status',{});
+assert.ok(custom.hasAvatar && !custom.defaultAvatar && custom.active);
+assert.equal(custom.inviteRevision,initialProfile.inviteRevision);
 const browser=await chromium.launch({executablePath:process.env.CHROMIUM||undefined,
   args:['--disable-background-networking','--host-resolver-rules=MAP * ~NOTFOUND']});
 const errors=[];
@@ -124,25 +184,54 @@ try{
   const page=await context.newPage();
   page.setDefaultTimeout(4000);
   page.on('pageerror',err=>errors.push(err.name));
+  // Observe actual painted frames from the first document render. Allow a
+  // screen-reader live region, but never paint the generic shell, overview,
+  // loading copy or a different conversation during a thread restore.
+  await page.addInitScript(()=>{
+    if(!/^\/admin\/c\/[a-f0-9-]+\/messages$/.test(location.pathname))return;
+    const visible=el=>{
+      const {height,width}=el.getBoundingClientRect();
+      return width>1 && height>1 && el.checkVisibility({opacityProperty:true,visibilityProperty:true});
+    };
+    const evidence=window.threadRestore={frames:0,flashes:[]};
+    const probe=()=>{
+      evidence.frames++;
+      for(const el of document.querySelectorAll('main > header, main > h1, .channels, .owner-profile, #status, .hist-live')){
+        if(el.textContent.trim() && visible(el))evidence.flashes.push(el.id || el.className || el.tagName);
+      }
+      if(!document.querySelector('.hist-body') && evidence.frames<180)requestAnimationFrame(probe);
+    };
+    requestAnimationFrame(probe);
+  });
   let signedIn=false;
+  let slowRestore;
   const operations=[];
   await context.route('**/*',async route=>{
     const req=route.request(),target=new URL(req.url());
-    if(target.href===preview)return route.fulfill({contentType:'text/html',body:demo});
+    if(target.href===preview || target.href.startsWith(preview+'/'))
+      return route.fulfill({contentType:'text/html',body:demo});
     if(target.origin!==origin || target.hash){errors.push("unexpected destination");return route.abort();}
     const headers=new Headers(req.headers());
     if(signedIn)headers.set('oai-authenticated-user-id',signedIn===true?owner:'visitor');
-    if(target.pathname==='/api')operations.push(req.postDataJSON().op);
+    if(target.pathname==='/api'){
+      const {op}=req.postDataJSON();
+      operations.push(op);
+      if(slowRestore){
+        slowRestore.push(op);
+        // Hold each response through a full frame, even on a fast local DB.
+        await page.evaluate(()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(done))));
+      }
+    }
     if(target.pathname.startsWith('/invite') && headers.has('referer'))errors.push("unexpected referrer");
     const response=await site.fetch(new Request(target.href,{method:req.method(),headers,body:req.postDataBuffer()}),env);
     await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
   });
   const button=name=>page.getByRole('button',{name,exact:true}).first();
-  async function opaqueRoute(base=preview) {
-    assert.equal(page.url(),base+'#connection');
+  async function opaqueRoute(tab,base=preview) {
     const route=await page.evaluate(()=>history.state);
     assert.deepEqual(Object.keys(route),['connection']);
     assert.match(route.connection,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    assert.equal(page.url(),base+(tab==='Console'?'/console':'/c/'+route.connection+'/'+tab.toLowerCase()));
     return route.connection;
   }
   async function shot(file){
@@ -153,7 +242,7 @@ try{
   await page.getByText('Owner sign in',{exact:true}).waitFor();
   assert.match(await page.locator('main').innerText(),/Paste this Site address into your private Dot chat/);
   assert.equal(await page.getByRole('link',{name:'Dot Messaging on GitHub'}).getAttribute('href'),repo);
-  assert.equal(await page.locator('link[rel=alternate]').getAttribute('href'),'/.well-known/dot-messaging.json');
+  assert.equal(await page.locator('link[rel=alternate][type="application/json"]').getAttribute('href'),'/.well-known/dot-messaging.json');
   const mark=page.locator('main > svg.chat-mark');
   await mark.waitFor();
   assert.equal(await mark.getAttribute('aria-hidden'),'true');
@@ -293,7 +382,8 @@ try{
   await page.getByText('Version unknown',{exact:true}).waitFor();
   const {s:fixture}=await fixtureDB.read();
   const privateIds=fixture.rooms.flatMap(r=>[r.id,r.members[0].id]);
-  assert.ok(!privateIds.includes(await opaqueRoute(admin)));
+  const firstId=await opaqueRoute('Details',admin);
+  assert.ok(!privateIds.includes(firstId));
   await fixtureDB.change(s=>{
     s.directOrder.reverse();
     s.rooms.find(r=>r.title==='First').observedSoftware={version:'1.2.3',at:Date.now()};
@@ -304,7 +394,7 @@ try{
   assert.deepEqual(operations.slice(beforeReload),['session','activity']);
   assert.equal(await page.locator('.peer-title').textContent(),'First');
   assert.deepEqual(await page.locator('.peer-nav [aria-current=page]').allTextContents(),['Details']);
-  assert.ok(!privateIds.includes(await opaqueRoute(admin)));
+  assert.equal(await opaqueRoute('Details',admin),firstId);
   await page.goBack();
   await page.waitForURL(admin);
   await page.locator('.channel .topic').first().waitFor();
@@ -312,11 +402,98 @@ try{
   await page.goForward();
   await page.getByText('Peer reports v1.2.3',{exact:true}).waitFor();
   assert.equal(await page.locator('.peer-title').textContent(),'First');
-  // The opaque history entry cannot authorize even the dashboard shell.
-  signedIn='other';
+  assert.equal(await opaqueRoute('Details',admin),firstId);
+  // Use the actual Worker and encrypted local archive for a pasted URL,
+  // without relying on history.state or the offline fixture's fake API.
+  await fixtureDB.change(s=>{
+    for(const r of s.rooms.filter(r=>['First','Second'].includes(r.title))){
+      saveHistory(s,r,{id:crypto.randomUUID(),text:'Saved in '+r.title,at:Date.now()},'incoming');
+    }
+  });
+  const thread=admin+'/c/'+firstId+'/messages';
+  async function quietHeader(){
+    assert.deepEqual(await page.locator('.peer-head,.peer-head button').evaluateAll(nodes=>nodes.filter(el=>{
+      const style=getComputedStyle(el);
+      return style.outlineStyle!=='none' || style.textDecorationLine!=='none' ||
+        (el.tagName==='BUTTON' && (el===document.activeElement || style.borderBottomWidth!=='0px'));
+    }).map(el=>el.textContent)),[]);
+  }
+  async function restoredThread(navigate){
+    slowRestore=[];
+    try{
+      const response=await navigate();
+      assert.equal(response.status(),200);
+      assert.equal(response.url(),thread);
+      await page.getByText('Saved in First',{exact:true}).waitFor();
+      assert.deepEqual(slowRestore,['session','activity','conversation_history']);
+      assert.equal(await opaqueRoute('Messages',admin),firstId);
+      assert.equal(await page.locator('.peer-title').textContent(),'First');
+      assert.deepEqual(await page.locator('.hist-body').allTextContents(),['Saved in First']);
+      const report=await page.evaluate(()=>window.threadRestore);
+      assert.ok(report.frames>=3);
+      await quietHeader();
+      assert.deepEqual(report.flashes,[],'Visible placeholder or overview during thread restore');
+    }finally{slowRestore=undefined;}
+  }
+  await page.goto(origin);
+  await restoredThread(()=>page.goto(thread));
+  await restoredThread(()=>page.reload());
+  await page.keyboard.press('Tab');
+  assert.ok(await button('All connections').evaluate(el=>el===document.activeElement &&
+    getComputedStyle(el).textDecorationLine==='underline' && getComputedStyle(el).outlineStyle==='none'));
+  await page.goBack();
+  await page.waitForURL(admin);
+  await page.locator('.channel .topic').first().waitFor();
+  assert.equal(await page.locator('.hist-body,.peer-title').count(),0);
+  await page.goForward();
+  await page.getByText('Saved in First',{exact:true}).waitFor();
+  assert.equal(await opaqueRoute('Messages',admin),firstId);
+  for(const tab of ['Permissions','Events','Details','Messages']){
+    await button(tab).click();
+    assert.equal(await opaqueRoute(tab,admin),firstId);
+    const response=await page.reload();
+    assert.equal(response.status(),200);
+    await page.locator('.peer-nav [aria-current=page]').filter({hasText:tab}).waitFor();
+    await quietHeader();
+    assert.equal(await opaqueRoute(tab,admin),firstId);
+    assert.equal(await page.locator('.peer-title').textContent(),'First');
+  }
+  await button('All connections').click();
+  await page.waitForURL(admin);
+  await page.locator('.console-link').click();
+  const consoleId=await opaqueRoute('Console',admin);
+  assert.notEqual(consoleId,firstId);
+  assert.equal((await page.reload()).status(),200);
+  await page.getByRole('textbox',{name:'Test message'}).waitFor();
+  assert.equal(await opaqueRoute('Console',admin),consoleId);
+  await page.goBack();
+  await page.waitForURL(admin);
+  await page.locator('.channel .topic').first().waitFor();
+  // A missing or conflicting selector must not silently open a different row.
+  for(const stale of [null,{connection:crypto.randomUUID()}]){
+    const start=operations.length;
+    if(stale)await page.evaluate(({stale,thread})=>history.replaceState(stale,'',thread),{stale,thread});
+    const response=stale?await page.reload():await page.goto(admin+'/c/'+crypto.randomUUID()+'/messages');
+    assert.equal(response.status(),200);
+    await page.waitForURL(admin);
+    await page.locator('.channel .topic').first().waitFor();
+    assert.equal(await page.evaluate(()=>history.state),null);
+    assert.equal(await page.locator('.peer-title,.hist-body,.console-stream').count(),0);
+    assert.deepEqual(operations.slice(start),['session','activity']);
+  }
+  // No cached tab, path or history entry authorizes the private shell.
+  await page.goto(thread);
+  await page.getByText('Saved in First',{exact:true}).waitFor();
   const deniedAt=operations.length;
+  signedIn='other';
   assert.equal((await page.reload()).status(),403);
-  assert.equal(await page.locator('script,.dot-card,.peer-title,.channel').count(),0);
+  for(const [viewer,status] of [[false,401],['other',403]]){
+    signedIn=viewer;
+    for(const path of [thread,admin+'/console']){
+      assert.equal((await page.goto(path)).status(),status);
+      assert.equal(await page.locator('script,.dot-card,.peer-title,.channel,.hist-body').count(),0);
+    }
+  }
   assert.equal(operations.length,deniedAt);
   await page.setViewportSize({width:390,height:844});
   signedIn=false;
@@ -403,7 +580,7 @@ try{
   };
   async function connection(active){
     await button('All connections').waitFor();
-    await opaqueRoute();
+    await opaqueRoute(active);
     assert.equal(await page.locator('.channel:visible,.dot-card:visible').count(),0);
     assert.equal(await button('Copy invitation').isVisible(),false);
     await markers[active].waitFor();
@@ -431,7 +608,7 @@ try{
   await input.fill('Unsent synthetic draft');
   await page.reload();
   await input.waitFor();
-  await opaqueRoute();
+  await opaqueRoute('Console');
   assert.equal(await input.inputValue(),'');
   assert.equal(await page.locator('.console-stream li').count(),0);
   assert.equal(await views.count(),0);
@@ -614,7 +791,7 @@ try{
     for(const selector of ['.peer-domain','.back-link','.peer-nav button:not([aria-current=page])']){
       assert.equal(await page.locator(selector).first().evaluate(el=>getComputedStyle(el).color),'rgb(178, 182, 188)');
     }
-    assert.equal(await nav('Events').evaluate(el=>getComputedStyle(el).borderBottomColor),'rgb(255, 255, 255)');
+    assert.equal(await nav('Events').evaluate(el=>getComputedStyle(el).color),'rgb(255, 255, 255)');
     const box=await page.locator('.events').boundingBox();
     assert.equal(box.x,0);
     assert.equal(box.width,width);
@@ -623,7 +800,7 @@ try{
   }
   await nav('Events').focus();
   await page.keyboard.press('Tab');
-  assert.equal(await nav('Permissions').evaluate(el=>el.matches(':focus-visible') && getComputedStyle(el).outlineColor),'rgb(231, 232, 233)');
+  assert.equal(await nav('Permissions').evaluate(el=>el.matches(':focus-visible') && getComputedStyle(el).textDecorationLine==='underline' && getComputedStyle(el).textDecorationColor),'rgb(231, 232, 233)');
   await button('Older events').click();
   await page.locator('.event-redacted').first().waitFor();
   assert.equal(await rawLines.count(),6);
@@ -701,8 +878,17 @@ try{
   assert.equal(await page.locator('#list > *,link[rel=icon]').count(),0);
   await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   await connection('Details');
+  // A pre-upgrade hash navigation with its intact opaque state migrates once.
+  const legacy=createHash('sha256').update(JSON.stringify(['dashboard-view/1','demo-0','Messages'])).digest().subarray(0,16);
+  legacy[6]=(legacy[6]&15)|64;
+  legacy[8]=(legacy[8]&63)|128;
+  const oldKey=legacy.toString('hex').replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/,'$1-$2-$3-$4-$5');
+  await page.evaluate(connection=>history.replaceState({connection},'','/admin#connection'),oldKey);
+  await page.reload();
+  await connection('Messages');
+  assert.notEqual(await opaqueRoute('Messages'),oldKey);
   for(const state of [null,{connection:'demo-0'},{connection:crypto.randomUUID()}]){
-    await page.evaluate(state=>history.replaceState(state,'','#connection'),state);
+    await page.evaluate(state=>history.replaceState(state,'','/admin#connection'),state);
     await page.reload();
     await overview();
     assert.equal(await page.evaluate(()=>history.state),null);

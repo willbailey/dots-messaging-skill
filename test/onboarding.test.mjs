@@ -64,6 +64,17 @@ test("prefer a supported same-account Work handoff for skill installation and ve
   step({...active,skill:"missing",direct:"unavailable",work:"delegate",...allYes},"ready","install_via_work");
 });
 
+test("default avatar readiness unblocks fresh provisioning even before a personal installer is available",()=>{
+  for (const input of [fresh,siteOnly]) for(const profile of ["default_avatar_ready","name_and_avatar_ready"]){
+    const ready={...input,...allYes,codex:"delegate",profile};
+    const result=step(ready,"ready","provision_site_via_codex");
+    assert.equal(result.profileVerified,false);
+    assert.equal(result.skillVerified,false);
+    step({...ready,profileApproved:false},"approval","display_profile");
+    step({...ready,site:"current",plugin:"verified"},"check","check_profile_status");
+  }
+});
+
 test("an authorized Codex thread handles setup first even if the direct tools work",()=>{
   const input={...fresh,...allYes,sites:"available",direct:"available",work:"delegate",codex:"delegate"};
   step({...input,siteApproved:false},"approval","provision_site");

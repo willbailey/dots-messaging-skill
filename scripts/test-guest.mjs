@@ -184,6 +184,17 @@ async function rehearse(dest) {
         const preflight={actor:plan.actor,context:plan.context,operation:"check",approved:true};
         assert.deepEqual(await checkPrimaryProfile(preflight),{state:"lookup_unavailable"});
         assert.deepEqual(await checkPrimaryProfile(preflight,tools.get_dot_profile),{state:"name_only"});
+        if(since09(18)){
+          const defaultLookup=async()=>({content:[{type:"text",text:JSON.stringify({name:"Juniper",avatar_type:"default"})}]});
+          assert.deepEqual(await checkDisplay(installer,preflight,defaultLookup),{state:"default_avatar_ready"});
+          assert.deepEqual(await applyDisplay(installer,plan,defaultLookup,tools),{state:"synced",changed:true,hasAvatar:true});
+          assert.equal((await tools.profile_status({})).defaultAvatar,true);
+          const {identity}=await (await api("activity")).json();
+          assert.equal(identity.name,"Juniper");
+          const icon=Buffer.from(identity.avatar,"base64");
+          assert.ok(icon.length<=8192 && icon.subarray(0,8).toString("hex")==="89504e470d0a1a0a");
+          assert.equal((await applyDisplay(installer,plan,defaultLookup,tools)).changed,false);
+        }
         const before=await tools.profile_status({});
         const image=execFileSync("python3",["-I","-c",[
           "from PIL import Image, PngImagePlugin",
