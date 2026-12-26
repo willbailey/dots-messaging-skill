@@ -72,7 +72,7 @@ async function fixture(t){
     t.after(()=>env.DB.sql.close());
     const start=()=>application({directOnly,clock:()=>now,send,fetchProof});
     let app=start();
-    const get=path=>app.fetch(new Request(site+path),env);
+    const get=(path,headers)=>app.fetch(new Request(site+path,{headers}),env);
     const post=(path,data,user=null,source=null)=>app.fetch(new Request(site+path,{
       method:"POST",headers:{"Content-Type":"application/json",
         ...(user?{"oai-authenticated-user-id":user}:{}),...(source?{Origin:source}:{})},
@@ -974,3 +974,106 @@ test("address opt-out immediately removes the label and old artwork without revo
   await receiver.enable();
   await anonymousFallback(receiver,shown.handle);
 });
+
+test("an unlisted display needs a fresh, explicit owner decision to appear at the Site root",async t=>{
+  const {receiver,sender,events,posts}=await fixture(t);
+  const name="set_address_display";
+  const spec=(await receiver.rpc("tools/list",{})).tools.find(tool=>tool.name===name);
+  assert.equal(spec.inputSchema.properties.publicHome.type,"boolean");
+  assert.ok(!spec.inputSchema.required.includes("publicHome"));
+  await legacyLink(receiver);
+  await receiver.enable();
+  const unlisted=await publishDisplay(receiver);
+  receiver.restart();
+  const args=await displayArgs(receiver);
+  const request={jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:{...args,publicHome:true}}};
+  assert.equal((await receiver.post("/mcp",request)).status,401);
+  assert.equal((await (await receiver.post("/mcp",request,sender.owner)).json()).error.code,-32001);
+  for(const publicHome of ["true",1,null])await assert.rejects(receiver.tool(name,{...args,publicHome}));
+  await assert.rejects(receiver.tool(name,{...args,publicHome:true,revision:uuid()}));
+  await assert.rejects(receiver.tool(name,{...args,publicHome:true,profileRevision:uuid()}));
+  assert.deepEqual(await receiver.tool("address_status"),unlisted);
+  await genericHome(receiver,unlisted.handle);
+  assert.equal(events.length+posts.length,0);
+  await noTrust(receiver);
+});
+
+test("the public home uses the bare origin, keeps the named link working and grants no access",async t=>{
+  const {receiver,sender,events,posts}=await fixture(t);
+  const {url}=await legacyLink(receiver);
+  await renameProfile(receiver,displayName);
+  await receiver.enable();
+  const unlisted=await publishDisplay(receiver);
+  const {handle}=unlisted,site=receiver.site;
+  const generic=await genericHome(receiver,handle);
+  const promote={...await displayArgs(receiver),publicHome:true};
+  await receiver.tool("set_address_display",promote);
+  receiver.restart();
+  const status=await receiver.tool("address_status");
+  assert.equal(status.publicHome,true);
+  assert.equal(status.handle,handle);
+  assert.notEqual(status.revision,unlisted.revision);
+  const html=await anonymousPage(receiver),named=await anonymousPage(receiver,identityPath(handle));
+  const avatar=named.match(/data:image\/png;base64,[A-Za-z0-9+/=]+/)?.[0];
+  assert.ok(avatar&&html.includes(avatar));
+  for(const [page,link] of [[html,site],[named,site+identityPath(handle)]]){
+    assert.match(page,/Juniper &amp; &quot;Aster&quot;/);
+    assert.match(page,/with <bdi>Casey Rowan<\/bdi>/);
+    assert.ok(page.includes('<link rel="canonical" href="'+link+'">'));
+    assert.ok(page.includes('<meta property="og:url" content="'+link+'">'));
+    assert.ok(page.includes("Connect my Dot to "+link+"</code>"));
+  }
+  const legacy=new URL(url);
+  for(const value of [receiver.owner,receiver.fingerprint,status.revision,handle,legacy.pathname,legacy.hash.slice(1).split(".")[0]])
+    assert.ok(!html.includes(value));
+  const artwork=new URL(html.match(/property="og:image" content="([^"]+)"/)[1]);
+  assert.equal(artwork.origin,site);
+  const image=await receiver.get(artwork.pathname);
+  assert.equal(image.status,200);
+  assert.equal(image.headers.get("Content-Type"),"image/png");
+  assert.equal((await receiver.get(artwork.pathname.replace("/address-card/","/i/").replace(".png",""))).status,404);
+  const admin=await receiver.get("/admin",{Accept:"text/html"});
+  assert.equal(admin.status,401);
+  assert.equal(await admin.text(),generic);
+  assert.equal(posts.length,0);
+  for(const address of [site,site+identityPath(handle)])
+    assert.deepEqual(await sender.tool("inspect_address",{site:address}),pin(receiver));
+  assert.equal(events.length,0);
+  assert.deepEqual((await receiver.inbox()).requests,[]);
+  await noTrust(receiver);
+  await noTrust(sender);
+  await receiver.tool("set_address_display",{...await displayArgs(receiver),publicHome:false});
+  assert.equal((await receiver.get(artwork.pathname)).status,404);
+  await assert.rejects(receiver.tool("set_address_display",promote));
+  receiver.restart();
+  const hidden=await receiver.tool("address_status");
+  assert.ok(!hidden.publicHome);
+  assert.equal(await genericHome(receiver,hidden.handle),generic);
+  assert.match(await anonymousPage(receiver,identityPath(hidden.handle)),/Casey Rowan/);
+});
+
+for(const change of ["remove label","disable address","change profile","clear profile"]){
+  test("public home withdraws the old name and artwork on "+change,async t=>{
+    const {receiver}=await fixture(t);
+    await legacyLink(receiver);
+    await receiver.enable();
+    await receiver.tool("set_address_display",{...await displayArgs(receiver),publicHome:true});
+    const {handle}=await receiver.tool("address_status");
+    assert.match(await anonymousPage(receiver),/Casey Rowan/);
+    if(change==="remove label")await publishDisplay(receiver,"");
+    if(change==="disable address")await receiver.enable(false);
+    if(change==="change profile")await renameProfile(receiver,displayName);
+    if(change==="clear profile"){
+      const {revision,inviteRevision}=await receiver.tool("profile_status");
+      await receiver.tool("profile_clear",{revision,inviteRevision});
+    }
+    receiver.restart();
+    await anonymousFallback(receiver,handle);
+    assert.ok(!(await receiver.tool("address_status")).publicHome);
+    if(change==="disable address")await receiver.enable();
+    if(change!=="clear profile"){
+      const unlisted=await publishDisplay(receiver);
+      await genericHome(receiver,unlisted.handle);
+    }
+  });
+}

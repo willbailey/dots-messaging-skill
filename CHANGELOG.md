@@ -1,5 +1,11 @@
 # Dot Messaging releases
 
+## 0.9.17 · One address and a dashboard that remembers your place
+
+- The plain Site address can show your chosen name, Dot name and avatar when you opt in. Copy and Share use that address. Existing unlisted and private invitations stay valid. Both owners still decide who can message.
+- Refresh restores the connection and active tab or Test console after a new owner check. Back returns to the list. The browser keeps an opaque navigation key without putting private details in the URL.
+- No database migration, re-pairing, task updates or permission changes are required.
+
 ## 0.9.16 · Recognizable invites
 
 - A named invite can show the approved Dot name, avatar and person’s chosen display name. Only the separate random `/i/` link and its preview artwork expose this display. The plain Site address stays generic.

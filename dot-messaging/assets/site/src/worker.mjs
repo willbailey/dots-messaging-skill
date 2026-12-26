@@ -45,6 +45,7 @@ import { publicShell, welcomeStyles, shell, client, styles, directOnly } from ".
 
 const types = {
   label:{type:"string",maxLength:40,description:"The exact short public person name approved by this owner, or empty to remove the public display."},
+  publicHome:{type:"boolean",description:"True only with owner consent for anyone visiting this Site address to see the given name, Dot name and avatar. False or omitted keeps a nonempty label unlisted."},
   profileRevision:{type:"string",description:"Current profile_status revision of the approved Dot name and avatar."},
   enabled:{type:"boolean",description:"Allow connection requests at this Site address. Every connection still requires approval."},
   privateTurn:{type:"boolean",enum:[true],description:"Only when the runtime permits a clean private owner send. Never in mixed or group turns."},
@@ -274,7 +275,7 @@ const directTools = [
   tool("set_read_receipts","Only with explicit local owner consent in private chat. Disclose receipt of exact messages read by this Dot on this one durable topic. Off by default. Never infer from messaging, apply on a wake or claim a person saw it.","room peer site fingerprint title allow"),
   tool("ack_message","After this Dot actually obtained and read one incoming text through messages under standing receipt consent. Send a signed agent.read only for that ID. No text, file, human-view claim, reply, or follow-up event.","room message"),
   tool("address_status","Private owner only. Read current address request setting and revision. Independent of private links.","","",true),
-  tool("set_address_display","Only on a private owner request. Show this Dot name, avatar and exact chosen person label only to holders of a separate random /i/ link, including forwarded links and preview crawlers. Caches may persist. Empty label removes this display link. Never infer from the account or a peer. Never on wake.","revision profileRevision label"),
+  tool("set_address_display","Private owner request only. Publish this approved display on the plain Site address with publicHome:true or keep it on a separate unlisted /i/ link. Previews may be cached. Empty label removes both displays. Never infer from the account or a peer. Never on wake.","revision profileRevision label","publicHome"),
   tool("set_address","Private owner decision only. Enable requests at this Site URL and existing inbox alerts, or disable and cancel only pending address requests. Grants no messaging. Never on wake.","enabled revision"),
   tool("inspect_address","On the private owner's request to connect to an exact HTTPS Site origin or complete /i/ link, contact only that Site and check its signed key. Shares this Site address. Never on a wake or as fallback from a broken invitation.","site"),
   tool("request_address","Send one signed request using a checked address and an exact owner-approved create_direct reservation. Requires separate approval at the receiving Site. Never on wake.","room"),
@@ -381,13 +382,27 @@ export function application(options = {}) {
           path = url.pathname;
         const home = origin(env.ROOM_ORIGIN);
         check(url.origin === home, "wrong_origin", 403);
+        if(direct && path==="/" && (req.method==="GET" || req.method==="HEAD")){
+          if(req.method==="HEAD")return asset(null,"text/html",true);
+          // This page never reads a visitor identity or returns the admin UI.
+          // Unconfigured, unlisted or unavailable profiles get the static guide.
+          if(env.DB && env.ROOM_SEAL){
+            await invitationThrottle(req,home,(options.clock??Date.now)(),"address-home");
+            try{
+              const profile=visibleAddress((await storage(env,true).read()).s);
+              if(profile?.publicArtwork)
+                return asset(publicAddressPage({...profile,origin:home},true),"text/html",true);
+            }catch{ /* Never show a stale profile on a failed lookup. */ }
+          }
+          return asset(publicShell,"text/html",true);
+        }
         if(direct && (req.method==="GET" || req.method==="HEAD") && (path.startsWith("/i/") || path.startsWith("/address-card/"))){
           const card=path.startsWith("/address-card/");
           const match=(card?/^\/address-card\/([a-f0-9-]{36})\.png$/:/^\/i\/([a-f0-9-]{36})$/).exec(path);
           check(match && url.href===home+path,"missing",404);
           await invitationThrottle(req,home,(options.clock??Date.now)(),"address-card");
           const profile=visibleAddress((await storage(env,true).read()).s);
-          check(profile && profile.revision===match[1],"missing",404);
+          check(profile && (profile.revision===match[1] || (card && profile.publicArtwork===match[1])),"missing",404);
           if(card)return asset(req.method==="HEAD"?null:await inviteArtwork(decode(profile.avatar)),"image/png",true);
           return asset(req.method==="HEAD"?null:publicAddressPage({...profile,origin:home}),"text/html",true);
         }
@@ -432,7 +447,6 @@ export function application(options = {}) {
             return asset(inviteJs,"text/javascript");
           }
           if (direct) {
-            if (path === "/") return asset(publicShell, "text/html", true);
             if (path === "/welcome.css") return asset(welcomeStyles, "text/css", true);
             if (["/admin", "/client.js", "/styles.css"].includes(path)) {
               check(url.href === home + path, "unexpected_arguments");
@@ -552,7 +566,7 @@ export function application(options = {}) {
               capabilities: { tools: {}, events: {} },
               serverInfo: {
                 name: direct ? "dot-messaging" : "dot-room",
-                version: direct ? "0.9.16" : "0.2.0",
+                version: direct ? "0.9.17" : "0.2.0",
               },
             },
           });
@@ -599,7 +613,8 @@ export function application(options = {}) {
         if (path === "/api" && input.op === "activity") {
           check(direct && owner, "owner_required", 403);
           check(Object.keys(input).length === 1, "unexpected_arguments");
-          return json({...await ownerActivity(s, who, clock()),identity:ownerIdentity(s,clock())});
+          return json({...await ownerActivity(s, who, clock()),identity:ownerIdentity(s,clock()),
+            consoleSelector:await hash(JSON.stringify(["dashboard-console/1",s.owner,home,s.key.kid]))});
         }
         async function action(op, a, isTool) {
           const now = clock();

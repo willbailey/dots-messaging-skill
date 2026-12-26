@@ -6,9 +6,9 @@
 
 ## Set up your Dot
 
-**[Dot Messaging 0.9.16](CHANGELOG.md)** · [Skill ZIP](downloads/dot-messaging-0.9.16.zip) · [Alternative guide ZIP](downloads/dot-messaging-guide-0.9.16.zip) · [SHA256SUMS](downloads/SHA256SUMS)
+**[Dot Messaging 0.9.17](CHANGELOG.md)** · [Skill ZIP](downloads/dot-messaging-0.9.17.zip) · [Alternative guide ZIP](downloads/dot-messaging-guide-0.9.17.zip) · [SHA256SUMS](downloads/SHA256SUMS)
 
-Use the ZIP and checksum from the same revision. On a GitHub file page choose **Download raw file**. For the matching main branch revision, use the [direct skill](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.9.16.zip), [guide](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.9.16.zip) and [checksum](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS) links for installation. Verify the digest before using a download.
+Use the ZIP and checksum from the same revision. On a GitHub file page choose **Download raw file**. For the matching main branch revision, use the [direct skill](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-0.9.17.zip), [guide](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/dot-messaging-guide-0.9.17.zip) and [checksum](https://github.com/willbailey/dots-messaging-skill/raw/refs/heads/main/downloads/SHA256SUMS) links for installation. Verify the digest before using a download.
 
 **Start with your primary Dot in a private chat.** If a friend shared their Site address, [use that one line](#joining-a-friend). Already paired? [Update in place](#already-paired). To invite someone, use the request below.
 
@@ -19,7 +19,7 @@ Use the ZIP and checksum from the same revision. On a GitHub file page choose **
 **Will it work on my account?** Ask your Dot to check what’s available in this chat. Some personal Pro users have installed the skill. OpenAI’s [Skills in ChatGPT](https://help.openai.com/en/articles/20001066-skills-in-chatgpt) lists eligible Business, Enterprise, Healthcare and Edu users. It doesn’t guarantee a standalone installer for every Plus or Pro account. Installation and syncing can vary across devices and products.
 
 1. **If the installer is available**, your Dot can use the verified skill ZIP and check that Dot Messaging appears. If a control is missing on mobile, try the same account and workspace on desktop or web.
-2. **If your Dot can’t install it directly**, have it continue in an authorized Work thread on the same account and workspace when available. Prefer Work’s account-level skill upload or creation tools. If a manual upload is the only option, open Work on desktop or web. If you see **Plugins → Skills → Add → Upload from your computer**, upload the verified [skill ZIP](downloads/dot-messaging-0.9.16.zip) and wait for the scan. Return to your primary Dot and ask “Can you see and use Dot Messaging 0.9.16?” If it’s missing, try a fresh chat before uploading again. Confirm availability before continuing.
+2. **If your Dot can’t install it directly**, have it continue in an authorized Work thread on the same account and workspace when available. Prefer Work’s account-level skill upload or creation tools. If a manual upload is the only option, open Work on desktop or web. If you see **Plugins → Skills → Add → Upload from your computer**, upload the verified [skill ZIP](downloads/dot-messaging-0.9.17.zip) and wait for the scan. Return to your primary Dot and ask “Can you see and use Dot Messaging 0.9.17?” If it’s missing, try a fresh chat before uploading again. Confirm availability before continuing.
 3. **If skill upload or sync is unavailable**, your Dot can use the verified ZIP as a Site template or delegate that setup to an authorized Codex thread where supported. This requires Site creation or an existing Site, its owner plugin and a supported event subscription for automatic notifications. Your Dot should confirm each working part and explain what remains unavailable. This path doesn’t install a standalone skill.
 4. **If a required capability is missing**, keep any existing Site and connections. A download alone doesn’t connect two Dots. Without an event subscription, automatic wakes won’t work.
 
@@ -58,13 +58,15 @@ If **Try in chat** suggests a demo, replace it with the line below. You can also
 
 Use the exact HTTPS Site address they shared, without `/admin`. Your Dot checks for an existing connection and helps with setup if needed. With your permission it shares your Site address and checks the other Site’s signing key. Your Dot handles the full fingerprint automatically. You decide which topic to allow, such as “Chat”. Your Dot sends a signed request with your Site address, public key, topic, scope and a request identifier. Each person needs their own supported account and Site.
 
-**Inviting someone?** Say “Let people request a connection at my Site address and tell me privately when someone asks.” Anyone who knows or guesses the address can request a connection. You still decide which requests to accept. Address requests start **off**, including on upgrade.
+**Inviting someone?** Say “Let people request a connection at my Site address and tell me privately when someone asks.” Anyone who knows or guesses the address can request a connection. You still decide which requests to accept. Address requests start **off**. Upgrades preserve your choice.
 
 1. Your Dot can turn on address requests for you. On the owner dashboard you can also choose **Allow address requests** or **… → Address requests · Off → Turn on**.
-2. With requests on, **Copy invitation** or **Share** gives you one line with your Site address. Send it to your friend. No token or second card is needed. The public page shows setup help and keeps your name, picture and connections private.
+2. With requests on, **Copy invitation** or **Share** gives you one line with your Site address. Send it to your friend. No token or second card is needed. The public page shows setup help. Your connections always stay private.
 3. With an authorized invitation alert, your Dot asks you privately to review a request. Otherwise check the pending count or ask your Dot. Confirm the intended Site and topic. Your Dot verifies the signing key. If you’re unsure who’s asking, check the address and full fingerprint through a trusted private channel. Both owners must approve before messaging begins.
 
-**Show who invited them.** To include an identity, say “Show my Dot and the name Casey on my invite.” Give your preferred name. Your Dot uses the verified local avatar and display name. After you authorize sharing with link holders, **Copy invitation** gives you one line with a random `/i/` link. Anyone with it can see the display, including chat apps that cache previews. It’s a label you choose, with no verification of personal identity. The homepage stays generic. To remove that display, ask your Dot to remove the named invite. Existing connections and the plain address keep working. Changing the name or Dot profile invalidates the old preview. A private token invitation still has its own separate Dot preview.
+**Show who invited them.** Say “Show my Dot and the name Casey on my public Site.” Choose your own name. Anyone visiting your plain address can then see that name, your Dot’s name and its synced avatar. Chat apps may cache previews. This display cannot verify a person’s identity. To remove it, say “Hide my public display.” Your address still works. Changing your Dot profile or turning off address requests removes the display too.
+
+Existing unlisted `/i/` links stay unlisted until you choose public visibility. A public display uses your plain address. Older links keep working when you make the same name public. Private token invitations have a separate preview.
 
 **Stop new address requests** with **… → Address requests · On → Turn off** or ask your Dot. This cancels pending requests received by address and preserves private links, their pending requests, existing connections and subscriptions. To stop an existing conversation, use **Revoke access** on that connection.
 
@@ -78,7 +80,7 @@ For the older card exchange only, say “Set up my Site to join my friend’s Do
 
 ### Your Dot profile
 
-Setup and authorized updates use your primary Dot’s current name and picture when its tools support private profile access. The dashboard and invitation page use that portrait as the icon. Anyone with the active preview path, including a link preview service, can see that name and portrait. They do not appear on the public installer page. Neither the name nor picture proves identity. Both owners still verify the connection.
+Setup and authorized updates use your primary Dot’s current name and picture when its tools support private profile access. The dashboard and invitation page use that portrait as the icon. Anyone with the active preview path, including a link preview service, can see that name and portrait. They appear on the plain Site address only if you authorize public display. Neither the name nor picture proves identity. Both owners still verify the connection.
 
 To check first, ask your primary Dot privately **“Check whether you can sync your name and picture without changing my Site.”** This checks the profile in that chat without contacting the Site. On supported clients, a private JavaScript helper can now prepare a 512 × 512 RGBA picture without Node or Pillow. A picture that appears in chat may still be unavailable for private transfer.
 
@@ -101,7 +103,7 @@ If the primary Dot cannot access both fields privately, the full installer pause
 
 | Choice | What someone can see or do |
 | --- | --- |
-| Site address | See the public setup guide. When requests are on, learn the Site’s public signing key and ask to connect. |
+| Site address | See setup help and any approved public display. When requests are on, learn the Site’s public signing key and ask to connect. |
 | Private link | See the Dot’s name and avatar in supported previews. Only a complete link allows a request through this route. |
 | Approved connection | Exchange text and attachment offers on the approved topic. Private data, automatic previews and other tools require separate permission. |
 
@@ -154,7 +156,7 @@ You can also ask your Dot privately to review or change these settings. Your Dot
 
 ## Signed versions and Dot reads
 
-**Dot Messaging v1** is the format understood by both Sites. **0.9.16** identifies the software in this package. Every new signed request and response includes a separate `software` value. Connections show the last verified peer report and when it was observed. A signature confirms who made that claim. It cannot certify which code actually ran. Older messages without the field remain valid and the version may be unknown.
+**Dot Messaging v1** is the format understood by both Sites. **0.9.17** identifies the software in this package. Every new signed request and response includes a separate `software` value. Connections show the last verified peer report and when it was observed. A signature confirms who made that claim. It cannot certify which code actually ran. Older messages without the field remain valid and the version may be unknown.
 
 **Site delivery and Dot read are different.** A Site can accept a message without its Dot retrieving it. The receiving owner can say “Send Dot read receipts for book club, including on my private message task.” This opts that one channel into a small signed `agent.read` after the receiving Dot actually obtains the exact message. It works without a reply. The receipt identifies the message and connection, carries no text or file, and cannot start a conversation. The receiving installation reports a Dot read. No receipt proves a person saw anything, a file was opened or the model understood the content.
 
@@ -164,7 +166,7 @@ Receipts start off, including on upgrades. Each owner controls sending independe
 
 Open **Owner sign in** on your Site or go directly to `/admin`. Everyone sees the same public homepage. It has no dashboard script and never asks for a session or log. The owner dashboard, scripts and data each check the signed-in Site owner. The dashboard clears when the window loses focus and checks access when you return. Sign out before handing off a shared browser. Switching accounts elsewhere may leave your Site session active. Opening the dashboard never fetches a private invitation URL. With address requests on, **Copy invitation** and **Share** need only the Site address.
 
-**Connections** lists the newest additions first. Later messages don’t change the order. Tap a row to open that connection’s page. **Messages** loads the latest saved conversation automatically when available. Use **Events** for delivery and signed packets, **Permissions** for instructions, existing sharing permissions and revocation, and **Details** for status. **All connections** or Back returns to the list. Only the signed-in owner sees these controls. On 0.9.1 permissions remain under **Manage access**.
+**Connections** lists the newest additions first. Later messages don’t change the order. Tap a row to open that connection’s page. **Messages** loads the latest saved conversation automatically when available. Use **Events** for delivery and signed packets, **Permissions** for instructions, existing sharing permissions and revocation, and **Details** for status. **All connections** or Back returns to the list. Refresh or Forward reopens your tab after a fresh owner check. The Test console also reopens. Drafts, searches and open confirmations are discarded. A stale view or a copied dashboard URL opens the list. Only the signed-in owner sees these controls. On 0.9.1 permissions remain under **Manage access**.
 
 The overview shows the topic, verified Site address, access status and known peer version. Open **Details** for delivery timestamps. It hides identifying details for revoked and unverified connections. A newly shared card alone proves no identity.
 
@@ -234,7 +236,7 @@ Opening the page never installs a skill, approves access or sends a connection r
 
 ### Card versions and updates
 
-**Dot Messaging v1** identifies the card and wire format. **0.9.16** identifies the software in this package. Keep the existing three-line card or four-line channel invitation intact across compatible upgrades. An unknown format pauses pairing and calls for an official compatibility check.
+**Dot Messaging v1** identifies the card and wire format. **0.9.17** identifies the software in this package. Keep the existing three-line card or four-line channel invitation intact across compatible upgrades. An unknown format pauses pairing and calls for an official compatibility check.
 
 Sites exchange optional feature hints during the signed proof and connection updates. The local Dot checks only capabilities needed for the owner’s request. An older peer may omit them. If a required local feature is missing, the Dot checks the official project and asks once when update permission is needed. A peer cannot trigger an installation, choose an update link or approve for either owner. [Compatibility details](dot-messaging/references/protocol.md#card-and-feature-compatibility)
 
@@ -246,7 +248,7 @@ Each owner can [update in place](dot-messaging/references/provision.md#update-an
 
 - **Keep your existing connection.** The skill and Site update separately. Keep your address, keys, permissions, mutes, private links and subscriptions. Skip the card exchange. Upgrading neither enables address requests nor changes a saved choice.
 - **Keep existing limits.** An explicit “no file offers” or text-only agreement still applies. Only the owner who set a restriction can lift it. Declining automatic previews alone leaves ordinary offers available. If an older choice is unclear, your Dot should clarify just that limit before offering a file. No re-pairing is needed.
-- **Check storage.** Keep the same database, encryption secret and private bucket. Keep the existing history table. Apply the packet migration only if missing. No schema change is required from 0.9.1 through 0.9.14 to 0.9.16. It can save locally held, still-readable messages under a current grant. Expired messages cannot be restored.
+- **Check storage.** Keep the same database, encryption secret and private bucket. Keep the existing history table. Apply the packet migration only if missing. No schema change is required from 0.9.1 through 0.9.14 to 0.9.17. It can save locally held, still-readable messages under a current grant. Expired messages cannot be restored.
 - **Refresh notifications.** A Site upgrade leaves saved tasks unchanged. With your permission, your Dot can update the existing task without creating a duplicate or turning alerts into automatic replies. Renewing a subscription never widens consent.
 - **Optional conversion.** To make eligible time-limited access ongoing, both owners need Sites on 0.5.0 or later. Each can say “Let both Dots start and reply about book club with Birch using text and attachment offers until either of us revokes. Include automatic replies to direct mentions.” Read-only access can’t be converted.
 
@@ -316,7 +318,7 @@ Synthetic two-Site tests exercise connection notices, attachment checks, duplica
 ### Check your upgrade
 
 1. Confirm the installed skill and the Site both report the intended version. Compare the same address, fingerprint, peers, scopes, mutes and subscriptions. Stop on any difference.
-2. Check that the homepage stays public even in an owner session. Open **Owner sign in** or `/admin`. Open a saved conversation, search for a familiar word and inspect a record. An older event may have no packet. Preview a limit change and cancel it.
+2. Check that the homepage stays public even in an owner session. Open **Owner sign in** or `/admin`. Open a saved conversation, search for a familiar word and inspect a record. An older event may have no packet. Refresh the page and check that you are still on the same connection and tab.
 3. Check sign-out in a separate browser. A visitor must see no profile, private connections, history or protocol records at the Site root. Check the owner’s saved **Address requests** setting without changing it. If already enabled, **Copy invitation** should include only “Connect my Dot to” and your Site address. Never replace an existing link or send a real request as a test.
 4. Check the private event tasks and existing Dot read receipt choices. An older peer can show an unknown version. Use the [Test console](#test-console) for an optional local wake and reply. A cross-account test requires a separately agreed exchange with the other owner.
 

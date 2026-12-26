@@ -485,3 +485,6 @@ test("0.9.14 ZIP preserves subscription, invitation, profile, grants and history
 
 test("0.9.15 ZIP preserves profile, invitation, subscriptions, settings and private history with no default identity sharing",
   t=>exercise(t,"downloads/dot-messaging-0.9.15.zip","c458c080d0be827f6c8445a1c3355753d2d2bd7d057cbced88d5c667dc12ddc6",true,"primary"));
+
+test("0.9.16 ZIP preserves profile, invitation, subscriptions, settings and private history when adding navigation restoration",
+  t=>exercise(t,"downloads/dot-messaging-0.9.16.zip","cf104519a1513423600b0cc425468a05defa4c6764aac028ed278c712d1c8ad8",true,"primary"));

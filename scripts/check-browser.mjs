@@ -70,6 +70,19 @@ async function recipient(engine,options){
     assert.equal(await page.getByRole('link',{name:'Dot Messaging on GitHub'}).getAttribute('href'),repo);
     assert.equal(await page.locator('script,form,button,.dot-card').count(),0);
     assert.deepEqual([observed,unexpected],[[],[]]);
+    const addr=await tool('set_address',{enabled:true,revision:(await tool('address_status',{})).revision});
+    const shown=await tool('set_address_display',{label:'Casey',publicHome:true,profileRevision:status.revision,revision:addr.revision});
+    await page.goto(origin);
+    assert.equal(await page.locator('h1').innerText(),'Birch');
+    assert.equal(await page.locator('.person bdi').innerText(),'Casey');
+    assert.equal(await page.locator('.address-hero code').textContent(),'Connect my Dot to '+origin);
+    assert.equal(await page.locator('.address-hero img').evaluate(el=>el.complete && el.naturalWidth>0),true);
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+    assert.equal(await page.locator('script,form,button,.dot-card').count(),0);
+    assert.ok(!(await page.content()).includes(shown.handle));
+    await page.screenshot({path:join(folder,engine.name()+'-public-home.png')});
+    await tool('set_address',{enabled:false,revision:shown.revision});
+    assert.deepEqual([observed,unexpected],[[],[]]);
     await page.goto(url);
     await page.waitForFunction(()=>document.querySelector('#notice') && !document.querySelector('#notice').textContent.includes('Checking'));
     assert.deepEqual(unexpected,[]);
@@ -125,6 +138,13 @@ try{
     await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
   });
   const button=name=>page.getByRole('button',{name,exact:true}).first();
+  async function opaqueRoute(base=preview) {
+    assert.equal(page.url(),base+'#connection');
+    const route=await page.evaluate(()=>history.state);
+    assert.deepEqual(Object.keys(route),['connection']);
+    assert.match(route.connection,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
+    return route.connection;
+  }
   async function shot(file){
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,file+' horizontal overflow');
     await page.screenshot({path:join(folder,file+'.png')});
@@ -265,6 +285,39 @@ try{
     await button('All connections').click();
     await topics.first().waitFor();
   }
+  // Reorder the synthetic owner's records while the page is open. A reload
+  // must resolve the same pin-bound connection against new authorized data.
+  const admin=origin+'/admin';
+  await page.locator('.channel .topic').last().click();
+  await button('Details').click();
+  await page.getByText('Version unknown',{exact:true}).waitFor();
+  const {s:fixture}=await fixtureDB.read();
+  const privateIds=fixture.rooms.flatMap(r=>[r.id,r.members[0].id]);
+  assert.ok(!privateIds.includes(await opaqueRoute(admin)));
+  await fixtureDB.change(s=>{
+    s.directOrder.reverse();
+    s.rooms.find(r=>r.title==='First').observedSoftware={version:'1.2.3',at:Date.now()};
+  });
+  const beforeReload=operations.length;
+  await page.reload();
+  await page.getByText('Peer reports v1.2.3',{exact:true}).waitFor();
+  assert.deepEqual(operations.slice(beforeReload),['session','activity']);
+  assert.equal(await page.locator('.peer-title').textContent(),'First');
+  assert.deepEqual(await page.locator('.peer-nav [aria-current=page]').allTextContents(),['Details']);
+  assert.ok(!privateIds.includes(await opaqueRoute(admin)));
+  await page.goBack();
+  await page.waitForURL(admin);
+  await page.locator('.channel .topic').first().waitFor();
+  assert.deepEqual(await page.locator('.channel .topic').allTextContents(),['First','Second','Third']);
+  await page.goForward();
+  await page.getByText('Peer reports v1.2.3',{exact:true}).waitFor();
+  assert.equal(await page.locator('.peer-title').textContent(),'First');
+  // The opaque history entry cannot authorize even the dashboard shell.
+  signedIn='other';
+  const deniedAt=operations.length;
+  assert.equal((await page.reload()).status(),403);
+  assert.equal(await page.locator('script,.dot-card,.peer-title,.channel').count(),0);
+  assert.equal(operations.length,deniedAt);
   await page.setViewportSize({width:390,height:844});
   signedIn=false;
   await page.goto(url);
@@ -350,7 +403,7 @@ try{
   };
   async function connection(active){
     await button('All connections').waitFor();
-    assert.equal(page.url(),preview+'#connection');
+    await opaqueRoute();
     assert.equal(await page.locator('.channel:visible,.dot-card:visible').count(),0);
     assert.equal(await button('Copy invitation').isVisible(),false);
     await markers[active].waitFor();
@@ -362,9 +415,6 @@ try{
     assert.doesNotMatch(await page.locator('main').innerText(),/Book club|Messaging · Until revoked|View history|Hide history/);
     assert.equal(await page.getByRole('button',{name:/^[+−-]$/}).count(),0);
     assert.equal(await page.locator('.connection-facts>summary:visible,.event-journal>summary:visible,.hist-toggle:visible,.access-toggle:visible').count(),0);
-    const route=await page.evaluate(()=>history.state);
-    assert.deepEqual(Object.keys(route),['connection']);
-    assert.match(route.connection,/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
     assert.deepEqual(await views.locator('[aria-current="page"]').allTextContents(),[active]);
   }
   await overview();
@@ -378,6 +428,13 @@ try{
   await page.getByText('Test received. This preview stays on your device.').waitFor();
   assert.equal(await page.locator('.channel:visible,.events:visible,.hist-body:visible').count(),0);
   await shot('test-console');
+  await input.fill('Unsent synthetic draft');
+  await page.reload();
+  await input.waitFor();
+  await opaqueRoute();
+  assert.equal(await input.inputValue(),'');
+  assert.equal(await page.locator('.console-stream li').count(),0);
+  assert.equal(await views.count(),0);
   await button('All connections').click();
   await overview();
   assert.equal(await page.locator('.console-stream').count(),0);
@@ -613,6 +670,43 @@ try{
   assert.equal(await instructions.inputValue(),guidance);
   await button('All connections').click();
   await overview();
+  // Reload only restores the view. The offline fixture starts with pristine
+  // records on each load, so old editor text and expanded packets must go.
+  await weekend.click();
+  for(const tab of ['Messages','Events','Permissions','Details']){
+    if(tab!=='Messages')await nav(tab).click();
+    await connection(tab);
+    if(tab==='Events'){
+      await page.locator('button.event-row').first().click();
+      await page.getByText('SHA-256 of the original body',{exact:true}).first().waitFor({state:'attached'});
+    }
+    if(tab==='Permissions')await instructions.fill('Unsent synthetic draft');
+    await page.reload();
+    await connection(tab);
+    assert.equal(await page.locator('.peer-title').textContent(),'Weekend plans');
+    if(tab==='Messages')assert.equal(await page.locator('.hist-body').count(),7);
+    if(tab==='Events'){
+      assert.equal(await rawLines.count(),3);
+      assert.equal(await page.locator('.event-row[aria-expanded=true]').count(),0);
+    }
+    if(tab==='Permissions')assert.equal(await instructions.inputValue(),'Keep suggestions short and ask me about weather changes.');
+    await page.goBack();
+    await overview();
+    await page.goForward();
+    await connection(tab);
+  }
+  // A simulated focus transition must clear private content synchronously
+  // and re-enter the same view only after a fresh snapshot.
+  await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+  assert.equal(await page.locator('#list > *,link[rel=icon]').count(),0);
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await connection('Details');
+  for(const state of [null,{connection:'demo-0'},{connection:crypto.randomUUID()}]){
+    await page.evaluate(state=>history.replaceState(state,'','#connection'),state);
+    await page.reload();
+    await overview();
+    assert.equal(await page.evaluate(()=>history.state),null);
+  }
   assert.deepEqual(errors,[]);
   console.log('Offline visitor, owner, invitation, keyboard, connection navigation, history and packet checks passed.',folder);
 }finally{await browser.close();env.DB.sql.close();}

@@ -4,7 +4,7 @@ The primary Dot completes this step automatically in its private owner chat duri
 
 ## One decision
 
-Include the display and its audience in the normal setup decision. For an owner who wants a link, a short question is enough.
+Include the display and its audience in the normal setup decision. Use [the plain Site address](setup.md#connect-by-site-address) by default. A public display requires the owner’s chosen name and public audience. A changed profile withdraws that display until authorized again. For an owner who specifically wants a separate private link, a short question is enough.
 
 > May I use my current name and picture on your dashboard and a reusable invitation, and alert you privately about requests? Anyone with the preview address can see the name and picture. Chat apps may keep previews after a reset.
 
@@ -16,7 +16,7 @@ Propose only the requested actions. Reuse clear authorization covering the same 
 2. The primary Dot verifies owner binding and closed enrollment, then matches the verified origin and full installation fingerprint against the personal plugin’s `room_status` and `profile_status({})`. Refresh a stale catalog. Resume at this checkpoint on interruption and reuse the same Site. Never substitute a different Site, account, chat participant or delegated agent for the intended identity.
 3. Preserve a manual display or paused state on setup and upgrade. Only an explicit owner request to replace or resume allows a refresh. Keep every existing link, peer pin, permission and subscription intact.
 4. Bind the authenticated primary Dot’s own `get_dot_profile` and only the checked owner plugin’s `profile_status` and `sync_dot_profile` to a verified [private JavaScript helper](#private-javascript-runtime) or [Node adapter](#private-byte-transfer). Use the appropriate helper directly. It requests `{include_image:true}`, validates both fields, converts the image, sends one paired update and checks the saved result. Never ask the owner to copy a prompt or run code.
-5. Require `synced`, the same installation, the returned revision, primary mode, configured display, an avatar and unchanged invitation state. A changed name or appearance is reflected on the dashboard and valid invitation previews. Continue directly to [one ready-to-share link](setup.md#one-invitation-link) only when requested and authorized. If a valid link already exists, preserve it.
+5. Require `synced`, the same installation, the returned revision, primary mode, configured display, an avatar and unchanged invitation state. A changed name or appearance is reflected on the dashboard and valid invitation previews. Use the plain Site address unless the owner specifically requested [a private link](setup.md#one-invitation-link). If a valid link already exists, preserve it.
 
 A profile is for display. Its name and image do not establish account ownership or replace the signed challenge, key pin or either owner’s scoped approval.
 

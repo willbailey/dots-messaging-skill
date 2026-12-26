@@ -226,7 +226,7 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
     if(op==='activity'){
       const latest=visible.find(p=>p.kind==='agent.read');
       const agentRead=latest?{at:latest.at,direction:latest.direction}:undefined;
-      return {identity:structuredClone(identity),channels:[{...channels[0],agentRead},...channels.slice(1)],
+      return {identity:structuredClone(identity),consoleSelector:'demo-console',channels:[{...channels[0],agentRead},...channels.slice(1)],
         events:events.filter(e=>!e.protocol || visible.some(p=>p.ref===e.protocol)),asOf:Date.now()};
     }
     if(op==='protocol_page' && args.archive==='sample-archive'){

@@ -112,6 +112,10 @@ for (const name of ["set_address_display","address_status","set_address","inspec
   assert.ok(schema(name),name);
   assert.ok(read('dot-messaging/references/setup.md').includes(name),name+' missing from setup');
 }
+assert.equal(schema("set_address_display").properties.publicHome.type,"boolean");
+assert.ok(!schema("set_address_display").required.includes("publicHome"));
+for(const file of ["dot-messaging/SKILL.md","dot-messaging/references/setup.md","dot-messaging/references/protocol.md"])
+  assert.ok(read(file).includes("publicHome:true"),file);
 assert.equal(schema("sync_dot_profile").properties.avatar.maxLength,10924);
 assert.ok(!schema("dot_profile"));
 assert.deepEqual(schema("invite_link").required,["revision"]);

@@ -56,7 +56,7 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
   // profile, existing private link or browser URL.
   const address=identity.address;
   const byAddress=address?.enabled===true;
-  const handle=byAddress && validRevision(address.handle)?address.handle:null;
+  const handle=byAddress && !address.publicHome && validRevision(address.handle)?address.handle:null;
   let uncertain=((active || pending || revision!=null) && !validRevision(revision)) ||
     (address!==undefined && (typeof address?.enabled!=="boolean" ||
       ((byAddress || address.revision!=="none") && !validRevision(address.revision))));
@@ -198,7 +198,8 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
       const title=add(content,"strong",byAddress?"Turn off address requests?":"Allow requests by Site address?");
       add(content,"p",(byAddress?
         "This cancels pending requests made through your Site address."+
-          (handle?" Your identity link will stop working. Saved previews may remain.":""):
+          (address.publicHome?" This removes your public display and named link. Saved previews may remain.":
+            handle?" Your identity link will stop working. Saved previews may remain.":""):
         "Anyone with your Site address can request a connection. Both owners must approve before messaging. Requests use your invitation alerts if enabled.")+
         " Private links and existing connections stay unchanged.").id="address-review";
       const row=actions();

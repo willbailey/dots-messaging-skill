@@ -134,6 +134,17 @@ test("only an active owner-approved identity handle adds a path to copy and shar
   assert.deepEqual(disabled.copied,[invitation(url)]);
 });
 
+test("a public display shares only the Site address even with a legacy handle",async()=>{
+  const ui=mount({...active,address:{...address,publicHome:true,label:"Casey",handle:prior}},readLink);
+  await ui.click("Copy invitation");
+  await ui.click("Share");
+  assert.deepEqual(ui.copied,[addressText]);
+  assert.deepEqual(ui.shared,[{text:addressText}]);
+  assert.deepEqual(ui.calls,[]);
+  ui.click("…");ui.click("Address requests · On");
+  assert.match(ui.text(),/removes your public display/);
+});
+
 test("private links remain a deliberate menu action and never override address sharing",async()=>{
   const ui=mount({...active,address},readLink);
   ui.click("…");

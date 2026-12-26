@@ -145,7 +145,7 @@ export async function editInvitation(ctx,who,a){
         (a.inviteRevision===null?"none":a.inviteRevision)===(s.invite?.revision??"none"),"profile_changed",409);
       if(a.op==="profile_clear"){
         check(s.dotProfile,"no_profile",409);
-        if(s.address){delete s.address.handle;delete s.address.label;delete s.address.displayProfile;}
+        if(s.address){delete s.address.handle;delete s.address.label;delete s.address.displayProfile;delete s.address.publicArtwork;}
         delete s.dotProfile;
         s.profileReset=uid();
         clearInvites(s);
@@ -158,7 +158,7 @@ export async function editInvitation(ctx,who,a){
       check(picture,"profile_incomplete",409);
       const changed=!s.dotProfile?.primary || s.dotProfile.name!==a.name || s.dotProfile.avatar!==picture;
       if(changed){
-        if(s.address){delete s.address.handle;delete s.address.label;delete s.address.displayProfile;}
+        if(s.address){delete s.address.handle;delete s.address.label;delete s.address.displayProfile;delete s.address.publicArtwork;}
         s.dotProfile={name:a.name,avatar:picture,revision:uid(),primary:true};
         delete s.profileReset;
       }

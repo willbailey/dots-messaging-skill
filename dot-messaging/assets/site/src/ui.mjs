@@ -36,9 +36,9 @@ ${hero}
 }
 export const publicShell = dotWelcomePage();
 
-// Only the verified /i/<handle> route may supply this opt-in profile. The
-// Site root and signed-out owner route always use the generic publicShell.
-export function publicAddressPage(fields){
+// Only the current opted-in profile can supply this display. A home
+// publication has its own artwork and never embeds the unlisted URL.
+export function publicAddressPage(fields,home=false){
   const {name,avatar,label,origin:site,revision}=fields??{};
   function escape(s){
     return s.replace(/[&<>"']/g,c=>({
@@ -55,12 +55,13 @@ export function publicAddressPage(fields){
   try{
     origin(site);
     identifier(revision);
+    if(home)identifier(fields.publicArtwork);
     // Accept only the local opaque PNG copy produced by the profile sync.
     const {width,height,channels}=pngParse(decode(avatar));
     if(width>96 || height>96 || channels!==3)return publicShell;
   }catch{return publicShell;}
-  const link=escape(site+"/i/"+revision);
-  const image=escape(site+"/address-card/"+revision+".png");
+  const link=escape(home?site:site+"/i/"+revision);
+  const image=escape(site+"/address-card/"+(home?fields.publicArtwork:revision)+".png");
   const title=dot+" with "+person;
   const description="Ask your Dot to connect privately. Both owners decide who can message.";
   const meta=`
@@ -87,7 +88,7 @@ export function publicAddressPage(fields){
 <img alt="" width="96" height="96" src="data:image/png;base64,${escape(avatar)}">
 <h1 dir="auto">${dot}</h1>
 <p class="person">with <bdi>${person}</bdi></p>
-<p>Paste this link into your private Dot chat and ask to connect.</p>
+<p>Paste this into your Dot. It can help install or update Dot Messaging.</p>
 <code dir="ltr" tabindex="0">Connect my Dot to ${link}</code>
 </section>`;
   return dotWelcomePage(title+" · Dot Messaging",hero,meta);

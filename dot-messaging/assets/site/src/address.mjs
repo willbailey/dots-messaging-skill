@@ -21,11 +21,13 @@ export function visibleAddress(s){
   if(!s?.directOnly || !s.owner || !a?.epoch || a.key!==s.key.kid ||
      !d?.primary || !d.avatar || !d.revision || d.revision!==a.displayProfile ||
      !a.handle || !validByline(a.label))return null;
-  return {name:d.name,avatar:d.avatar,label:a.label,revision:a.handle};
+  return {name:d.name,avatar:d.avatar,label:a.label,revision:a.handle,
+    ...(a.publicArtwork?{publicArtwork:a.publicArtwork}:{})};
 }
 export async function setAddressDisplay(ctx,who,args){
-  exactAddressKeys(args,"revision profileRevision label");
-  const {label,revision,profileRevision}=args;
+  exactAddressKeys(args,"revision profileRevision label"+(Object.hasOwn(args,"publicHome")?" publicHome":""));
+  const {label,revision,profileRevision,publicHome=false}=args;
+  check(typeof publicHome==="boolean" && (!publicHome || label!==""),"invalid_visibility");
   check(label==="" || validByline(label),"invalid_display_label");
   return ctx.db.change(s=>{
     check(who && s?.owner===who && s.directOnly,"owner_required",403);
@@ -33,10 +35,15 @@ export async function setAddressDisplay(ctx,who,args){
     check(current.enabled && revision===current.revision,"address_changed",409);
     const d=s.dotProfile;
     check(d?.primary && d.avatar && d.revision && d.revision===profileRevision,"profile_changed",409);
-    if((current.label??"")===label)return current;
+    const sameLabel=(current.label??"")===label;
+    if(sameLabel && !!current.publicHome===publicHome)return current;
     s.address.revision=uid();
+    // A separate revocable image path keeps the unlisted handle off the
+    // homepage. Old displays have no public artwork, even after upgrade.
+    if(publicHome)s.address.publicArtwork=uid();
+    else delete s.address.publicArtwork;
     if(label){
-      s.address.handle=uid();
+      if(!sameLabel)s.address.handle=uid();
       s.address.label=label;
       s.address.displayProfile=d.revision;
     }else{
@@ -44,13 +51,14 @@ export async function setAddressDisplay(ctx,who,args){
       delete s.address.label;
       delete s.address.displayProfile;
     }
-    audit(s,label?"address_display_enabled":"address_display_removed",null,null,ctx.clock());
+    audit(s,publicHome?"address_home_enabled":label?"address_display_enabled":"address_display_removed",null,null,ctx.clock());
     return addressStatus(s);
   },ctx.clock());
 }
 export function addressStatus(s){
   return {enabled:!!s?.directOnly && !!s.owner && !!s.address?.epoch && s.address.key===s.key.kid,
-    revision:s?.address?.revision??"none",...(visibleAddress(s)?{label:s.address.label,handle:s.address.handle}:{})};
+    revision:s?.address?.revision??"none",...(visibleAddress(s)?{label:s.address.label,handle:s.address.handle,
+      ...(s.address.publicArtwork?{publicHome:true}:{})}:{})};
 }
 export function currentAddressCard(s,c){
   return c.address===true && addressStatus(s).enabled && c.epoch===s.address.epoch;
