@@ -12,6 +12,23 @@ export function validInviteDecoration(search){
     /^\?(?:igsh|fbclid)=[A-Za-z0-9_-]{1,512}(?:={1,2}|(?:%3[Dd]){1,2})?$/.test(search);
 }
 
+// Static recovery for failed browser navigations. Never reflect the path,
+// query, profile or failure details, or load resources from this document.
+export function invalidInvitePage(){
+  return `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<title>Dot Messaging invitation</title>
+</head><body><main>
+<h1>Couldn’t open this invitation</h1>
+<p>Copy the full link from the sender’s original message, including everything after #. Paste it into your private Dot chat and ask your Dot to connect.</p>
+<p>If the link is incomplete, ask the sender to share it privately again.</p>
+</main></body></html>`;
+}
+
 // Only a validated, active preview gets display metadata. The handle is
 // preview-only. Neither the invitation token nor the signing pin belongs here.
 export function invitePage({origin:site,handle,name,hasAvatar=false}={}) {
@@ -64,8 +81,8 @@ export function invitePage({origin:site,handle,name,hasAvatar=false}={}) {
 <button type="button" id="copy" disabled>Copy link for my Dot</button>
 <textarea id="prompt" readonly hidden autocomplete="off" spellcheck="false" aria-label="Private invitation and setup instructions"></textarea>
 </div></section>
-<p id="notice" role="status" aria-live="polite"></p>
-<noscript>Copy the sender’s entire original message, including everything after #, and paste it into your private Dot chat. Ask your Dot to install or update Dot Messaging to the latest version and connect.</noscript>
+<p id="notice" role="status" aria-live="polite">Paste the full link from the original message, including everything after #, into your private Dot chat and ask your Dot to connect.</p>
+<noscript>If needed, ask in that private Dot chat to install or update Dot Messaging to the latest version.</noscript>
 <a target="_blank" rel="noreferrer noopener" referrerpolicy="no-referrer" href="${discovery.repository}">Dot Messaging on GitHub</a>
 </main></body></html>`;
 }
@@ -76,7 +93,7 @@ export const inviteCss=`
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--paper);color:var(--ink);font:1.0625rem/1.5 system-ui,sans-serif;-webkit-font-smoothing:antialiased}
-main{max-width:23rem;margin:auto;padding:clamp(2rem,17svh,10rem) 1.5rem 3rem;text-align:center}
+main{max-width:23rem;margin:auto;padding:3rem 1.5rem;padding:clamp(2rem,17svh,10rem) 1.5rem 3rem;text-align:center}
 .label{margin:0 0 2.25rem;font-weight:600;font-size:.875rem;letter-spacing:.04em}
 img{display:block;margin:0 auto 1.2rem;border-radius:50%;object-fit:cover}
 h1{margin:0;font-size:clamp(2rem,8vw,2.5rem);letter-spacing:-.04em;line-height:1.14;overflow-wrap:anywhere}
@@ -99,14 +116,17 @@ export async function invitationPage(instructions,validDecoration){
   const copy=byId("copy"), avatar=byId("avatar"), field=byId("prompt");
   const actions=byId("actions");
   const {hash,origin,pathname,search}=location;
-  let left=false;
+  const recovery="Couldn’t verify the invitation here. Paste the full original link, including everything after #, into your private Dot chat and ask your Dot to connect.";
+  let left=false,request,timer;
   function forget(){
     left=true;
+    clearTimeout(timer);
+    request?.abort();
     copy.disabled=true;copy.onclick=null;
-    field.value="";field.hidden=true;
+    field.value="";field.hidden=true;field.onclick=null;
     avatar.hidden=true;avatar.removeAttribute("src");
     title.textContent="";card.hidden=true;
-    notice.textContent="Open the original invitation to continue.";
+    notice.textContent="Reopen the original invitation from the sender’s message to continue.";
   }
   if(typeof window!=="undefined")window.addEventListener("pagehide",forget,{once:true});
   try{
@@ -117,19 +137,27 @@ export async function invitationPage(instructions,validDecoration){
     const handle=path[1];
     if(handle && (card.hidden || !title.textContent))throw Error();
     if(!/^#[A-Za-z0-9_-]{43}\.[a-f0-9]{64}$/.test(hash)){
-      notice.textContent=(!handle && !hash ? "Reopen the original invitation. This page clears the private link when it opens. " : "This link is incomplete. ")+
-        "Copy the sender’s entire original message, including everything after #, and paste it into your private Dot chat. Ask your Dot to install or update Dot Messaging and connect.";
+      notice.textContent=!handle && !hash
+        ? "Reopen the original invitation from the sender’s message. This page clears the private link when it opens."
+        : "This link is incomplete. Paste the sender’s entire original message, including everything after #, into your private Dot chat. Ask your Dot to install or update Dot Messaging and connect.";
       return;
     }
     const [token,fingerprint]=hash.slice(1).split(".");
+    // Bound the entire check, including a stalled response body. Never retry
+    // automatically or enable copy from a result arriving after the deadline.
+    request=new AbortController();
+    timer=setTimeout(()=>{
+      request.abort();
+      if(!left)notice.textContent=recovery;
+    },10000);
     // WebKit can send Origin: null with same-origin mode and no-referrer.
     // Fetch's CORS mode keeps Origin intact. The target is still this exact
     // origin, pinned independently of document.baseURI, with redirects blocked.
     const res=await fetch(origin+"/invite",{method:"POST",mode:"cors",credentials:"omit",
-      referrerPolicy:"no-referrer",cache:"no-store",redirect:"error",
+      referrerPolicy:"no-referrer",cache:"no-store",redirect:"error",signal:request.signal,
       headers:{"Content-Type":"application/json"},
       body:JSON.stringify({op:"resolve",token,fingerprint,...(handle?{handle}:{})})});
-    if(left)return;
+    if(left || request.signal.aborted)return;
     if(res.status===404){
       notice.textContent="This invitation didn’t match an active link. Check the full original link with the sender.";
       return;
@@ -140,7 +168,7 @@ export async function invitationPage(instructions,validDecoration){
     }
     if(!res.ok || res.redirected)throw Error();
     const display=await res.json();
-    if(left)return;
+    if(left || request.signal.aborted)return;
     const name=display?.name, image=display?.avatar;
     if(typeof name!=="string" || !name || name.length>48 || name!==name.trim() ||
        /[\p{Cc}\p{Cs}\u202a-\u202e\u2066-\u2069\ufeff]/u.test(name))throw Error();
@@ -162,16 +190,20 @@ export async function invitationPage(instructions,validDecoration){
       try{
         await navigator.clipboard.writeText(prompt);
         if(left)return;
-        field.value="";field.hidden=true;
+        field.value="";field.hidden=true;field.onclick=null;
         notice.textContent="Copied. Paste into your private Dot chat.";
       }catch{
         if(left)return;
-        field.value=prompt;field.hidden=false;field.select();
-        notice.textContent="Copy the selected text into your private Dot chat.";
+        field.value=prompt;field.hidden=false;
+        field.onclick=()=>field.select();
+        field.focus?.();field.select();
+        notice.textContent="Tap the text to select it, then copy it into your private Dot chat.";
       }
     };
   }catch{
-    if(!left)notice.textContent="Couldn’t verify the invitation here. Copy the full original link into your private Dot chat and ask your Dot to connect.";
+    if(!left)notice.textContent=recovery;
+  }finally{
+    clearTimeout(timer);
   }
 }
-export const inviteJs="await ("+invitationPage.toString()+")("+JSON.stringify(inviteInstructions)+","+validInviteDecoration.toString()+")";
+export const inviteJs="("+invitationPage.toString()+")("+JSON.stringify(inviteInstructions)+","+validInviteDecoration.toString()+")";

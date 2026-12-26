@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {invitePage,inviteJs,inviteCss} from "../dot-messaging/assets/site/src/invitepage.mjs";
+import {invitePage,invalidInvitePage,inviteJs,inviteCss} from "../dot-messaging/assets/site/src/invitepage.mjs";
 
 const origin="https://direct.fir.chatgpt.site";
 const handle="H".repeat(41)+"-_";
@@ -47,6 +47,27 @@ test("invite instructions point to the latest official version independent of th
   assert.doesNotMatch(inviteJs,/Install only|0\.1\.0|\d+\.\d+\.\d+/);
 });
 
+test("a preview still gives a private next step if the module never loads or scripting is disabled",()=>{
+  for(const page of [invitePage({}),invitePage(preview)]){
+    assert.match(page,/<\/section>\s*<p id="notice" role="status" aria-live="polite">[^<]*original message[^<]*after #[^<]*private Dot chat[^<]*connect\.<\/p>/);
+    assert.match(page,/<noscript>[^<]*install or update Dot Messaging to the latest version/);
+    assert.match(page,/<div id="actions" hidden>/);
+    for(const secret of [token,fingerprint,fragment])assert.ok(!page.includes(secret));
+  }
+  // Older webviews can parse the self-invoking expression without module await.
+  assert.doesNotThrow(()=>new Function(inviteJs));
+});
+
+test("browser error recovery is a fixed document with no identity, reflected inputs or assets",()=>{
+  const page=invalidInvitePage({...preview,token,fingerprint,url:full});
+  assert.equal(page,invalidInvitePage());
+  assert.match(page,/original message.*after #.*private Dot chat.*connect/);
+  assert.match(page,/name="referrer" content="no-referrer"/);
+  assert.match(page,/name="robots" content="noindex,nofollow,noarchive"/);
+  assert.doesNotMatch(page,/<script|<style|<img|<form|<iframe|<link|<button|href=|src=|https?:|og:/i);
+  for(const secret of [origin,name,handle,token,fingerprint,fragment,image])assert.ok(!page.includes(secret));
+});
+
 test("generic and invalid GETs have no identity, personalized previews or outgoing image loads",()=>{
   const shell=invitePage({});
   assert.ok(shell.includes('<section id="card" hidden>'));
@@ -66,29 +87,37 @@ test("generic and invalid GETs have no identity, personalized previews or outgoi
 // contact an external service or the actual clipboard.
 function open({
   url=full,show=true,photo=true,label=name,reply={name,avatar:image},ok=true,
-  redirected=false,noClipboard=false,failHistory=false,failRead=false,status=ok?200:403
+  redirected=false,noClipboard=false,failHistory=false,failRead=false,status=ok?200:403,stall
 }={}){
   const uploads=[],copied=[],events=[];
   const elements={
     name:{textContent:show?label:""},avatar:{hidden:!photo || !show,removeAttribute(k){delete this[k];}},
-    notice:{},copy:{disabled:true},prompt:{hidden:true,value:"",select(){this.selected=true;}},
+    notice:{},copy:{disabled:true},prompt:{hidden:true,value:"",focus(){this.focused=true;},select(){this.selected=true;}},
     actions:{hidden:true},card:{hidden:!show}
   };
   const doc={getElementById:k=>elements[k]};
   const location=new URL(url);
   const history={replaceState:(a,b,c)=>{events.push(c);if(failHistory)throw Error();location.href=origin+c;}};
   const nav={clipboard:{writeText:async value=>{if(noClipboard)throw Error();copied.push(value);}}};
-  let leave;
+  let leave,deadline,resume;
   const win={addEventListener:(k,fn)=>{if(k==="pagehide")leave=fn;}};
+  const schedule=(fn,ms)=>(deadline={fn,ms});
+  const cancel=id=>{if(id===deadline)deadline=undefined;};
+  const pause=()=>new Promise(resolve=>{resume=resolve;});
   const fetch=async(path,options)=>{
     events.push("resolve");
     uploads.push({path,...options});
-    return {ok,status,redirected,json:async()=>{if(failRead)throw Error(fragment);return reply;}};
+    if(stall==="headers")await pause();
+    return {ok,status,redirected,json:async()=>{
+      if(failRead)throw Error(fragment);
+      if(stall==="body")await pause();
+      return reply;
+    }};
   };
-  const run=new Function("document","location","history","navigator","fetch","window",
-    "return (async()=>{"+inviteJs+"})()");
-  const ready=run(doc,location,history,nav,fetch,win);
-  return {elements,location,events,copied,uploads,ready,leave:()=>leave()};
+  const run=new Function("document","location","history","navigator","fetch","window","setTimeout","clearTimeout",
+    "return "+inviteJs);
+  const ready=run(doc,location,history,nav,fetch,win,schedule,cancel);
+  return {elements,location,events,copied,uploads,ready,leave:()=>leave(),deadline:()=>deadline,resume:()=>resume()};
 }
 
 test("resolve clears the full path before the sole local POST and copies the exact link only on a click",async()=>{
@@ -96,6 +125,7 @@ test("resolve clears the full path before the sole local POST and copies the exa
   const {elements:e,events,uploads,copied,location}=browser;
   assert.equal(e.copy.disabled,true);
   await browser.ready;
+  assert.equal(browser.deadline(),undefined);
   assert.deepEqual(events,["/invite","resolve"]);
   assert.equal(location.href,prefix);
   assert.equal(uploads.length,1);
@@ -120,6 +150,31 @@ test("resolve clears the full path before the sole local POST and copies the exa
   assert.equal(e.prompt.value,"");
   assert.ok(!e.notice.textContent.includes(fragment));
   assert.equal(uploads.length,1);
+});
+
+test("stalled headers and response bodies abort with private recovery and never enable a late copy",async()=>{
+  for(const stall of ["headers","body"]){
+    const b=open({stall});
+    await Promise.resolve();
+    const [req]=b.uploads;
+    assert.equal(req.signal.aborted,false);
+    assert.equal(b.deadline().ms,10000);
+    b.deadline().fn();
+    assert.equal(req.signal.aborted,true);
+    const e=b.elements;
+    assert.match(e.notice.textContent,/verify.*full original link.*after #.*private Dot chat/);
+    for(const secret of [handle,token,fingerprint])assert.ok(!e.notice.textContent.includes(secret));
+    // Simulate an embedded client that delivers a late success after abort.
+    b.resume();
+    await b.ready;
+    assert.equal(b.deadline(),undefined);
+    assert.equal(b.uploads.length,1);
+    assert.deepEqual(b.copied,[]);
+    assert.equal(e.copy.disabled,true);
+    assert.equal(e.copy.onclick,undefined);
+    assert.equal(e.actions.hidden,true);
+    assert.equal(e.prompt.value,"");
+  }
 });
 
 test("legacy links resolve privately without a handle and remain usable when there is no avatar",async()=>{
@@ -274,8 +329,13 @@ test("clipboard fallback reveals the private setup prompt only on demand and cle
   const click=e.copy.onclick;
   await click();
   assert.equal(e.prompt.value,ask+full);
+  assert.equal(e.prompt.focused,true);
+  assert.equal(e.prompt.selected,true);
+  e.prompt.selected=false;
+  e.prompt.onclick();
   assert.equal(e.prompt.selected,true);
   browser.leave();
+  assert.equal(e.prompt.onclick,null);
   assert.equal(e.copy.onclick,null);
   assert.equal(e.copy.disabled,true);
   assert.equal(e.prompt.hidden,true);
@@ -287,6 +347,8 @@ test("clipboard fallback reveals the private setup prompt only on demand and cle
   const interrupted=open();
   interrupted.leave();
   await interrupted.ready;
+  assert.equal(interrupted.uploads[0].signal.aborted,true);
+  assert.equal(interrupted.deadline(),undefined);
   assert.equal(interrupted.elements.copy.disabled,true);
   assert.equal(interrupted.elements.card.hidden,true);
 });

@@ -4,6 +4,7 @@ import {check,uid,origin,hash,encode,decode,parseBody,verify,sign,consume,rate,b
 import {safePng} from "./png.mjs";
 import {decide} from "./connections.mjs";
 import {manage} from "./rooms.mjs";
+import {validInviteDecoration} from "./invitepage.mjs";
 
 const inviteBurst=new Map();
 export async function invitationThrottle(req,home,now){
@@ -54,6 +55,30 @@ async function inviteDerived(prefix,material){
 }
 function invitationURL(home,handle,token,pin){
   return home+"/invite/"+handle+"#"+token+"."+pin;
+}
+// Parse privately before reserving a channel. Never ask a browser, URL
+// resolver or external service to canonicalize a capability. A forwarded
+// sentence can identify a link, but can supply neither authority nor scope.
+async function parseInvitation(input){
+  const invalid="invalid_invite";
+  check(typeof input==="string" && input.length<=2048 &&
+    !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/u.test(input),invalid);
+  // Private chat can escape the scheme colon and mark a hard line break.
+  // Never unescape any part of a hostname, handle, secret or pin.
+  const text=input.replace(/https\\:\/\//g,"https://").replace(/\\(?=\r?\n|$)/g,"").trim();
+  const m=/(?:^|[\s<“"‘'(])(https:\/\/[a-z0-9.-]+)\/invite(?:\/([A-Za-z0-9_-]{43}))?(\?[^#\s]*)?#([A-Za-z0-9_-]{43})\.([a-f0-9]{64})(?=[>”"’')]?[.,!]?(?:\s|$))/.exec(text);
+  check(m && (text.match(/\/invite\b/gi)||[]).length===1,invalid);
+  // Reject wrappers, competing destinations and multiple invitations. The
+  // fixed installer line copied by this service is the one additional URL.
+  const prose=text.slice(0,m.index)+" "+text.slice(m.index+m[0].length);
+  check(!/[:][/][/]|\.chatgpt\.site\b/i.test(prose.replace(
+    /(^|\s)https:\/\/github\.com\/willbailey\/dots-messaging-skill(?=\s|$)/," ")),invalid);
+  const [,raw,handle,decoration,token,fingerprint]=m;
+  let site;
+  try{site=origin(raw);}catch{check(false,invalid);}
+  check(!decoration || (handle && validInviteDecoration(decoration)),invalid);
+  check(!handle || await inviteDerived("preview",token)===handle,invalid);
+  return {site,fingerprint,token};
 }
 export async function currentInviteLink(s,home,who,args){
   check(who && s?.owner===who && s.directOnly && s.origin===home,"owner_required",403);
@@ -162,6 +187,16 @@ function denyExisting(s,site,pin,title){
   }
   check(!s.declinedSites?.includes(site),"invitation_blocked",403);
 }
+export function queueInvitations(s,sub,now){
+  if(!s.directOnly || !sub || sub.room!==s.inviteRoute || sub.mode!=="mentions" || sub.exp<=now)return;
+  for(const card of pendingCards(s,now)){
+    if(card.denied || card.route || card.notified || s.jobs.length>=120)continue;
+    try{denyExisting(s,card.site,card.fingerprint,card.title);}catch{continue;}
+    card.route=sub.id;
+    s.jobs.push({id:uid(),sub:sub.id,room:s.inviteRoute,message:card.request,
+      invite:true,at:now,exp:Math.min(card.exp,now+120000),attempt:0});
+  }
+}
 export async function incomingInvitation(ctx,input,source){
   const {db,clock,home}=ctx;
   if(input.op==="resolve"){
@@ -201,11 +236,7 @@ export async function incomingInvitation(ctx,input,source){
       s.inbox.push(card);
       if(s.invite.singleUse)s.invite.consumed=true;
       const sub=s.subs.find(x=>x.room===s.inviteRoute && x.mode==="mentions" && x.exp>now);
-      if(!denied && sub && s.jobs.length<120){
-        card.route=sub.id;
-        s.jobs.push({id:uid(),sub:sub.id,room:s.inviteRoute,message:card.request,
-          invite:true,at:now,exp:now+120000,attempt:0});
-      }
+      if(!denied)queueInvitations(s,sub,now);
     }
     return sign(s,p.from,"invite.request.ok",{room:d.room,request:card.request},now,p.id);
   },clock());
@@ -214,11 +245,18 @@ export function inviteNotice(s,room,message,now){
   if(!room || room!==s.inviteRoute)return null;
   const card=pendingCards(s,now).find(x=>x.request===message && !x.denied && !x.notified);
   if(!card?.route || !s.subs.some(x=>x.id===card.route && x.room===room && x.exp>now && x.mode==="mentions")) return null;
+  try{denyExisting(s,card.site,card.fingerprint,card.title);}catch{return null;}
   return card;
 }
 export async function invitationAction(ctx,network,who,op,a){
   const {db,clock,home,send}=ctx;
   const owner=s=>check(who && s?.owner===who && s.directOnly,"owner_required",403);
+  if(op==="inspect_invite"){
+    const {s}=await db.read();owner(s);
+    const {site,fingerprint}=await parseInvitation(a.url);
+    check(site!==home,"own_invite");
+    return {site,fingerprint};
+  }
   if(op==="invitation_requests"){
     const {s}=await db.read();owner(s);
     return {inbox:s.inviteRoute??null,active:inviteActive(s),revision:s.invite?.revision??null,
@@ -239,15 +277,13 @@ export async function invitationAction(ctx,network,who,op,a){
     check(invite && !row.closed && !row.locked && invite.key===s.key.kid && s.allowed.includes(invite.site),
       "signed_invitation_required",403);
     const site=origin(invite.site);
-    check(typeof a.url==="string" && a.url.length<=330 && site!==home && a.url.startsWith(site+"/invite"),"invalid_invite");
-    const suffix=a.url.slice((site+"/invite").length);
-    const parts=/^(?:\/([A-Za-z0-9_-]{43}))?#([A-Za-z0-9_-]{43})\.([a-f0-9]{64})$/.exec(suffix);
-    check(parts && parts[0]===suffix && parts[3]===invite.fingerprint,"invalid_invite");
-    const [,handle,token]=parts;
-    check(!handle || await inviteDerived("preview",token)===handle,"invalid_invite");
+    const parsed=await parseInvitation(a.url);
+    check(site!==home && site===parsed.site && parsed.fingerprint===invite.fingerprint,"invalid_invite");
+    const {token}=parsed;
     const packet=await sign(s,site,"invite.request",{token,fingerprint:invite.fingerprint,room:row.id,
       title:invite.title,scope:invite.scope},clock());
     const res=await send(site+"/invite",JSON.stringify(packet));
+    check(res.status!==429,"invitation_busy",429);
     check(res.ok && !res.redirected,"check_invitation",409);
     const ack=await verify(await parseBody(res,4096),home,clock(),{from:site,kind:"invite.request.ok",reply:JSON.parse(packet.body).id});
     check(await hash(ack.pub)===invite.fingerprint && ack.data.room===row.id && identifier(ack.data.request),"pin_changed",403);

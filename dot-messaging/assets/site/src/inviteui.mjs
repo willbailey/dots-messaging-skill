@@ -61,7 +61,9 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
       /^(?:\/[A-Za-z0-9_-]{43})?#[A-Za-z0-9_-]{43}\.[a-f0-9]{64}$/.test(url.slice(prefix.length));
   }
   function eraseField(){
-    if(field)field.value="";
+    if(!field)return;
+    field.value="";
+    field.remove();
     field=null;
   }
   function outside(event){
@@ -161,10 +163,12 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
         btn.onclick=()=>{
           if(!ready() || menu.hidden)return;
           dismissMenu(true);
+          if(typeof next==="function")return next();
           draw(next);
         };
       }
       if(active || pending){
+        if(active && !unavailable)item("Copy link only",()=>useLink("link"));
         if(complete)item("Reset link","reset");
         item("Revoke link","revoke",true);
       }else if(complete)item("Single-use link","once");
@@ -223,13 +227,15 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
       action(row,"Cancel",()=>draw());
       return;
     }
-    if(active && !unavailable){
-      const row=add(content,"div","","dot-link");
-      // Don't request a sealed link on page load or put it in a form.
-      // Clipboard fallback is the only case that needs selectable text.
-      async function useLink(share){
+    // Only a deliberate action requests the sealed link. Serialize clipboard
+    // writes so an earlier request cannot overwrite a newer selection.
+    async function useLink(kind){
+      if(!ready())return;
+      busy=true;
+      try{
+        eraseField();
+        notice.textContent="";
         if(!link){
-          busy=true;
           try{
             const response=await call("invite_link",{revision});
             if(!stillHere())return;
@@ -244,32 +250,42 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
           }catch{
             if(stillHere()){uncertain=true;draw();}
             return;
-          }finally{busy=false;}
+          }
         }
-        if(!ready())return;
-        if(share){
-          try{await navigator.share({url:link});}
+        if(!stillHere())return;
+        // Share a single plain-text payload. Separate URL and text fields
+        // can be reordered or dropped by the receiving app.
+        const only=kind==="link";
+        const text=only?link:
+          "Paste this whole message into your private Dot chat.\n\n"+
+          "Help me connect to this Dot. If needed, install or update Dot Messaging from willbailey/dots-messaging-skill on GitHub.\n"+link;
+        if(kind==="share"){
+          try{await navigator.share({text});}
           catch(e){if(stillHere() && e?.name!=="AbortError")notice.textContent="Use Copy to share privately.";}
           return;
         }
         try{
-          await navigator.clipboard.writeText(link);
-          if(stillHere())notice.textContent="Link copied.";
+          await navigator.clipboard.writeText(text);
+          if(stillHere())notice.textContent=only?"Link copied.":"Invitation copied.";
         }catch{
           if(!stillHere())return;
-          if(!field){
-            field=add(content,"input","","dot-url");
-            field.type="text";field.readOnly=true;field.autocomplete="off";field.spellcheck=false;
-            field.setAttribute("aria-label",single?"Single-use invitation link":"Private invitation link");
-            field.value=link;
-            field.onclick=()=>{if(ready())field.select?.();};
-          }
-          field.focus?.();field.select?.();
-          notice.textContent="Select and copy the link above.";
+          // A single-line input would strip the invitation's line breaks.
+          const box=field=add(content,"textarea","","dot-url");
+          box.rows=only?3:7;
+          box.readOnly=true;box.autocomplete="off";box.spellcheck=false;
+          box.setAttribute("translate","no");
+          box.setAttribute("aria-label",(single?"Single-use":"Private")+(only?" invitation link":" invitation"));
+          box.value=text;
+          box.onclick=()=>{if(ready() && field===box)box.select();};
+          box.focus();box.select();
+          notice.textContent=only?"Select and copy the link above.":"Select and copy the invitation above.";
         }
-      }
-      action(row,"Copy invitation",()=>useLink(false),"");
-      if(typeof navigator.share==="function")action(row,"Share",()=>useLink(true));
+      }finally{busy=false;}
+    }
+    if(active && !unavailable){
+      const row=add(content,"div","","dot-link");
+      action(row,"Copy invitation",()=>useLink("invite"),"");
+      if(typeof navigator.share==="function")action(row,"Share",()=>useLink("share"));
       if(single)add(content,"p","Single-use link");
     }else if(active){
       add(content,"p","Your earlier link still works. Reset it to get a new one.");

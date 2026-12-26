@@ -472,3 +472,6 @@ test("0.9.6 ZIP preserves the primary profile, invitations, grants, subscription
 
 test("0.9.7 ZIP preserves the primary profile, invitations, grants, subscriptions and history across the Events update",
   t=>exercise(t,"downloads/dot-messaging-0.9.7.zip","9221c4307d3e297d9967c456a86665ac0a0753370ae2352e333ba4d9b52a5820",true,"primary"));
+
+test("0.9.13 ZIP preserves existing profile, invitation, signed receipts, grants, subscriptions and history across the handoff update",
+  t=>exercise(t,"downloads/dot-messaging-0.9.13.zip","95033b399d59460c82b2848f5f95579b11734be2fec0b9e3f01c9324fe70eb9a",true,"primary"));

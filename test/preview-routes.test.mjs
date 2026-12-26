@@ -126,6 +126,9 @@ test("decorated preview GETs preserve canonical metadata and cannot resolve, con
   const canonical=await (await request(path)).text();
   const resolve=data=>request("/invite","POST",{op:"resolve",token,fingerprint,handle,...data},null,{origin:site});
   for(const search of ["?igsh=sample_1-%3D","?fbclid=syntheticID"]){
+    const head=await request(path+search,"HEAD");
+    assert.equal(head.status,200);
+    assert.equal(await head.text(),"");
     const page=await request(path+search);
     assert.equal(page.status,200);
     assert.equal(page.headers.get("referrer-policy"),"no-referrer");
@@ -150,6 +153,14 @@ test("decorated preview GETs preserve canonical metadata and cannot resolve, con
   assert.deepEqual(await db.read(),before);
   await tool("invite_revoke",{revision});
   assert.equal((await request(path+"?igsh=sample")).status,404);
+  const recovery=await request(path,"GET",null,null,{accept:"text/html,application/xhtml+xml"});
+  assert.equal(recovery.status,404);
+  assert.equal(recovery.headers.get("cache-control"),"no-store");
+  assert.equal(recovery.headers.get("referrer-policy"),"no-referrer");
+  const html=await recovery.text();
+  assert.match(html,/private Dot chat/);
+  for(const secret of [handle,token,fingerprint,"Birch","<script","og:image"])assert.ok(!html.includes(secret));
+  assert.equal((await request(path)).headers.get("content-type").split(";")[0],"application/json");
   assert.equal((await resolve({})).status,404);
 });
 test("reusable link is recoverable only by the owner and survives restart and refresh until explicit replacement",async t=>{

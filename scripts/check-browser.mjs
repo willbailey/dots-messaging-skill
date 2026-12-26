@@ -159,7 +159,7 @@ try{
     const anchor=await profileMore.boundingBox(), box=await menu.boundingBox();
     assert.ok(box.x>=0 && box.x+box.width<=width && box.y+box.height<=844);
     assert.ok(box.y>=anchor.y+anchor.height && Math.abs(box.x+box.width-anchor.x-anchor.width)<1);
-    assert.deepEqual(await items.allTextContents(),['Reset link','Revoke link','Clear profile']);
+    assert.deepEqual(await items.allTextContents(),['Copy link only','Reset link','Revoke link','Clear profile']);
     assert.ok(await items.evaluateAll(rows=>rows.every(row=>getComputedStyle(row).textAlign==='left' && getComputedStyle(row).outlineStyle==='none')));
     if(width===390)await shot('menu');
     await page.keyboard.press('ArrowDown');
@@ -180,6 +180,12 @@ try{
   await button('Copy invitation').click();
   await page.waitForFunction(()=>document.querySelector('.dot-card output').textContent!=='');
   assert.equal(operations.filter(x=>x==='invite_link').length,1);
+  const shared=await page.evaluate(()=>window.testCopies.at(-1));
+  assert.match(shared,/install or update Dot Messaging/i);
+  assert.equal(shared.split('\n').at(-1),url);
+  await profileMore.click();
+  await menu.getByRole('menuitem',{name:'Copy link only'}).click();
+  await page.waitForFunction(value=>window.testCopies.at(-1)===value,url);
   await page.locator('.site-settings>summary').click();
   await button('Incoming messages').click();
   await button('Edit instructions').click();
@@ -266,7 +272,7 @@ try{
     assert.ok(await install.isVisible());
     assert.equal(await install.getAttribute('href'),repo);
     assert.equal(await install.getAttribute('referrerpolicy'),'no-referrer');
-    assert.match(await bare.locator('body').innerText(),/entire original message, including everything after #/);
+    assert.match(await bare.locator('body').innerText(),/original message, including everything after #/);
     assert.equal(await bare.getByRole('button').count(),0);
   }finally{await plain.close();}
   const art=await site.fetch(new Request(img),env);

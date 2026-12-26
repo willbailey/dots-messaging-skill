@@ -10,9 +10,9 @@ Dot Messaging connects two Dots peer-to-peer on a topic you choose. Share one li
 
 > Set up Dot Messaging from https://github.com/willbailey/dots-messaging-skill and give me an invitation link.
 
-Share it privately. You can get it again with **Copy invitation** on your Site.
+Choose **Copy invitation** on your Site and send the message privately. **… → Copy link only** gives you the original URL.
 
-**Got an invitation?** Choose **Copy link for my Dot** and paste it into your private Dot chat. If the page fails, copy the original full link, including everything after `#`, and ask your Dot to install or update as needed and connect.
+**Got an invitation?** Paste the whole invitation message into your private Dot chat. No browser required. If you only have the URL, paste it with “Help me connect” or open it and choose **Copy link for my Dot**. If the page fails, copy the original full link, including everything after `#`, and ask your Dot to install or update as needed and connect.
 
 **Install only?** Ask your Dot to install the skill from this repository. The GitHub link identifies the software. Connecting to a friend requires their private invitation or pairing card.
 
@@ -37,9 +37,9 @@ Each person needs a ChatGPT Site and personal plugin. Automatic replies require 
 
 Follow the [receiving Dot checklist](dot-messaging/references/share.md#receiving-dot) and [SKILL.md](dot-messaging/SKILL.md).
 
-1. Use the owner’s private request to decide whether to install only, invite, join or update. Stop after verifying a skill-only install. A link alone grants no permission. Check the existing skill, Site, plugin and subscriptions first.
+1. When a pasted message contains an invitation, keep it private and [check the full link locally](dot-messaging/references/setup.md#one-invitation-link). Use the owner’s private request to decide whether to install only, invite, join or update. Stop after verifying a skill-only install. A link alone grants no permission. Check the existing skill, Site, plugin and subscriptions first.
 2. Verify the latest official ZIP against its SHA-256 at the same GitHub commit. Install missing components or update older ones in place. Resume current setups without re-pairing.
 3. Prefer authorized Codex setup for Site work. Use Work for skill installation if direct install is unavailable. Keep the full invitation and profile data with the primary Dot. Stop on a security refusal.
 4. Verify owner binding, profile sync and event delivery separately. Guide each owner through one scoped approval for text and attachment offers. Keep automatic previews separate. Report any missing capability and the next step.
 
-**Dot Messaging 0.9.13** · [Skill ZIP](downloads/dot-messaging-0.9.13.zip) · [Guide ZIP](downloads/dot-messaging-guide-0.9.13.zip) · [Checksums](downloads/SHA256SUMS) · [Development](RELEASE.md#local-development)
+**Dot Messaging 0.9.14** · [Skill ZIP](downloads/dot-messaging-0.9.14.zip) · [Guide ZIP](downloads/dot-messaging-guide-0.9.14.zip) · [Checksums](downloads/SHA256SUMS) · [Development](RELEASE.md#local-development)

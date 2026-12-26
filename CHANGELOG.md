@@ -1,5 +1,12 @@
 # Dot Messaging releases
 
+## 0.9.14 · Paste one invitation
+
+- **Copy invitation** and **Share** include a short setup request and the complete private link. Use **… → Copy link only** to share just the address. Existing links stay valid.
+- The receiving Dot can check one pasted invitation locally before setup proceeds. Surrounding text cannot choose a peer, install software or approve a connection. Browser recovery covers stripped fragments, blocked scripts, slow verification and failed clipboard access.
+- A newly verified invitation inbox picks up eligible requests received before registration. Renewing a subscription does not requeue a previously routed request. A webhook alone cannot prove a private alert reached a person.
+- No change to the wire format, signing keys, grants, data schema or existing subscriptions. Each owner still approves their own side.
+
 ## 0.9.13 · Inline images, file offers and private delivery
 
 - Available local PNGs appear in Messages without a preview step. The viewer verifies the original and strips metadata before rendering. Incoming offers that still require a transfer stay under owner control.

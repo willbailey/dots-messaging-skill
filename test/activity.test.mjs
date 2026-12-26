@@ -210,6 +210,44 @@ async function fails(side,name,args,reason){
   if(reason)assert.equal(r.result.content[0].text,reason);
 }
 function review(c){const {exp,...a}=c;return a;}
+test("a full private paste with chat escaping, plain prose or a copy prompt parses offline and submits one pinned request",async t=>{
+  const {host,guest,packets}=await fixture(t);
+  const {url,token}=await newLink(guest);
+  const paste=url.replace("https:","https\\:")+"\\\n\\\nGive this to your Dot to install or update.";
+  const prompt="Help me connect to this Dot. If needed, install or update Dot Messaging to the latest version from https://github.com/willbailey/dots-messaging-skill\n"+url;
+  const before=await host.db.read();
+  for(const text of [url,paste,prompt,"Join via <"+url+">.",url.replace("#","?igsh=demo#"),
+    "Paste this whole message into your private Dot chat.\n\nHelp me connect to this Dot. If needed, install or update Dot Messaging from willbailey/dots-messaging-skill on GitHub.\n"+url]){
+    assert.deepEqual(await host.tool("inspect_invite",{url:text}),{site:guest.site,fingerprint:guest.fingerprint});
+  }
+  await fails(guest,"inspect_invite",{url},"own_invite");
+  const outsider=await host.call({jsonrpc:"2.0",method:"tools/call",id:1,params:{name:"inspect_invite",arguments:{url}}},guest.owner,"/mcp");
+  assert.ok(!(await outsider.text()).includes(guest.fingerprint));
+  assert.deepEqual(await host.db.read(),before);
+  assert.equal(packets.length,0);
+  const {room}=await localApproval(host,guest);
+  const sent=await host.tool("request_invite",{room,url:paste});
+  assert.equal(sent.pending,true);
+  assert.equal(packets.length,1);
+  assert.ok(!packets[0].body.includes("Give this"));
+  assert.equal((await host.tool("request_invite",{room,url:prompt})).request,sent.request);
+  for(const side of [host,guest])assert.ok(!JSON.stringify(await side.db.read()).includes(token));
+});
+test("partial, wrapped, conflicting or changed invitations never contact a Site",async t=>{
+  const {host,guest,packets}=await fixture(t);
+  const {url,token}=await newLink(guest);
+  const {room}=await localApproval(host,guest);
+  for(const bad of [url.slice(0,-1),url.split("#")[0],url+"?",url+"/",url+"#other",url+"A",
+    url+" "+url, url+" "+url.split("#")[0],"https://invalid.example/?target="+url,
+    url.replace("#","?other=a#"),url.replace("#","?igsh=a&fbclid=b#"),
+    url.replace(token,"x".repeat(43)),url.replace("https://","https://attacker@"),
+    url.replace(".site/",".site.attacker/"),url.replace(".site/",".site:443/"),
+    url.replace(token,token.slice(0,5)+"\n"+token.slice(5)),url+"\u202e","z".repeat(2048)+" "+url]){
+    for(const [tool,args] of [["inspect_invite",{}],["request_invite",{room}]])
+      await fails(host,tool,{...args,url:bad},"invalid_invite");
+  }
+  assert.equal(packets.length,0);
+});
 test("invitation page isolates its public profile and protects edits, tokens, rotation and reset",async t=>{
   const {host,guest}=await fixture(t);
   const args={op:"dot_profile",name:"Synthetic Dot"};
@@ -429,7 +467,7 @@ test("landing clears the fragment, never forwards it, and offers a private copy 
   const {url}=await newLink(host,true);
   const elements={card:{hidden:false},name:{textContent:"Synthetic Dot"},avatar:{hidden:false},copy:{},notice:{},prompt:{}};
   let cleared=false,copied,calls=0;
-  const run=Function("document","location","history","navigator","fetch","return (async()=>{"+inviteJs+"})()");
+  const run=Function("document","location","history","navigator","fetch","return "+inviteJs);
   await run({getElementById:id=>elements[id]},new URL(url),{
     replaceState:(a,b,c)=>{assert.equal(c,"/invite");cleared=true;}
   },{clipboard:{writeText:text=>{copied=text;}}},async(path,options)=>{
@@ -462,7 +500,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
       delivery:{mode:"webhook",url:"https://connectors.api.openai.com/webhook/mcp-events/synthetic",secret:"whsec_"+randomBytes(32).toString("base64")}});
     assert.ok(reg.result?.id);
     const view=(await side.view()).channels[0];
-    assert.equal(view.peerSoftware.version,"0.9.13");assert.ok(!view.agentRead);
+    assert.equal(view.peerSoftware.version,"0.9.14");assert.ok(!view.agentRead);
   }
   const consent={peer,room:link,site:host.site,fingerprint:host.fingerprint,title:topic,allow:true};
   const {id}=await host.tool("channel_message",{room,channel,clientId:uuid(),text:"Synthetic greeting",turn:1});
@@ -484,7 +522,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
   const sent=frames.filter(x=>JSON.parse(x.body).kind==="agent.read");
   assert.equal(sent.length,1);
   const receipt=JSON.parse(sent[0].body);
-  assert.equal(receipt.software,"0.9.13");
+  assert.equal(receipt.software,"0.9.14");
   assert.deepEqual(receipt.data,{room,peer,channel,message:id});
   assert.ok(!sent[0].body.includes("greeting"));
   assert.equal((await host.call(sent[0],null,"/room/v1",null)).status,409);
@@ -501,7 +539,7 @@ for(const p2p of [false,true])test("signed agent.read is opt-in, exact, independ
     for(const ref of records){
       const detail=await (await side.call({op:"protocol_detail",ref:ref.ref})).json();
       assert.equal(detail.format,"exact");
-      assert.equal(JSON.parse(detail.packet.body).software,"0.9.13");
+      assert.equal(JSON.parse(detail.packet.body).software,"0.9.14");
       assert.deepEqual(JSON.parse(detail.packet.body).data,receipt.data);
     }
     const current=await side.tool("channel_status",{room:local,channel});

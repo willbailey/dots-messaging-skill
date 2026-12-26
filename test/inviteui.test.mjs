@@ -5,6 +5,8 @@ import { identityPanel, inviteStyles } from "../dot-messaging/assets/site/src/in
 const origin="https://dot.synthetic.chatgpt.site";
 const legacyURL=origin+"/invite#"+"x".repeat(43)+"."+"3".repeat(64);
 const url=legacyURL.replace("invite#", "invite/"+"x".repeat(43)+"#");
+const invitation=link=>"Paste this whole message into your private Dot chat.\n\n"+
+  "Help me connect to this Dot. If needed, install or update Dot Messaging from willbailey/dots-messaging-skill on GitHub.\n"+link;
 const revision="10000000-0000-4000-8000-000000000001";
 const prior="10000000-0000-4000-8000-000000000002";
 const profileRevision="10000000-0000-4000-8000-000000000003";
@@ -12,7 +14,10 @@ const avatar="iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQ
 
 function element(tag,textContent="",className=""){
   return {tag,textContent,className,children:[],
-    append(child){this.children.push(child);},
+    append(child){
+      this.children.push(child);
+      child.remove=()=>{this.children=this.children.filter(n=>n!==child);};
+    },
     contains(child){return child===this || this.children.some(node=>node.contains(child));},
     replaceChildren(...children){this.children=children;},
     set innerHTML(value){assert.fail("Use plain text for all identity fields");},
@@ -120,20 +125,23 @@ test("the anchored menu supports keyboard navigation, light dismissal and stale-
   assert.equal(trigger["aria-expanded"],"true");
   assert.equal(menu.hidden,false);
   assert.ok(ui.get("Copy invitation"));
-  const [reset,revoke,clear]=menu.children;
+  const [linkOnly,reset,revoke,clear]=menu.children;
+  assert.deepEqual(menu.children.map(n=>n.textContent),["Copy link only","Reset link","Revoke link","Clear profile"]);
   assert.ok(menu.children.every(item=>item.role==="menuitem" && item.tabIndex===-1));
-  assert.ok(reset.focused);
+  assert.ok(linkOnly.focused);
+  assert.ok(key("ArrowDown",linkOnly) && reset.focused);
   assert.ok(key("ArrowDown",reset) && revoke.focused);
   assert.ok(key("End",revoke) && clear.focused);
-  assert.ok(key("ArrowDown",clear) && reset.focused);
-  assert.ok(key("ArrowUp",reset) && clear.focused);
-  assert.ok(key("Home",clear) && reset.focused);
-  assert.ok(key("Escape",reset) && trigger.focused);
+  assert.ok(key("ArrowDown",clear) && linkOnly.focused);
+  assert.ok(key("ArrowUp",linkOnly) && clear.focused);
+  assert.ok(key("Home",clear) && linkOnly.focused);
+  assert.ok(key("Escape",linkOnly) && trigger.focused);
   assert.equal(trigger["aria-expanded"],"false");
   assert.equal(menu.hidden,true);
   assert.equal(ui.clicks.size,0);
   assert.ok(key("ArrowUp") && ui.get("Clear profile").focused);
   clear.click();
+  linkOnly.click();
   assert.ok(!ui.get("Confirm removal"));
   assert.equal(key("Tab",ui.get("Clear profile")),false);
   assert.equal(menu.hidden,true);
@@ -169,13 +177,16 @@ test("one click creates a reusable link, with explicit Copy and native Share onl
   assert.deepEqual(ui.copied,[]);
   assert.deepEqual(ui.shared,[]);
   await ui.click("Copy invitation");
+  assert.match(ui.text(),/Invitation copied\./);
   await ui.click("Share");
-  assert.deepEqual(ui.copied,[url]);
-  assert.deepEqual(ui.shared,[{url}]);
+  assert.deepEqual(ui.copied,[invitation(url)]);
+  assert.deepEqual(ui.shared,[{text:invitation(url)}]);
   ui.nav.clipboard=undefined;
   await ui.click("Copy invitation");
   const field=ui.css("dot-url");
-  assert.equal(field.value,url);
+  assert.equal(field.tag,"textarea");
+  assert.equal(field.value,invitation(url));
+  assert.equal(field["aria-label"],"Private invitation");
   assert.equal(field.readOnly,true);
   assert.equal(field.autocomplete,"off");
   assert.ok(field.selected);
@@ -192,6 +203,88 @@ test("one click creates a reusable link, with explicit Copy and native Share onl
   await fallback.click("Create link");
   assert.equal(fallback.get("Share"),undefined);
   assert.ok(fallback.get("Copy invitation"));
+});
+
+test("owner can copy just the complete URL or share one plain-text invite without profile or setup links",async()=>{
+  for(const saved of [url,legacyURL]){
+    const ui=mount({...active,name:"Synthetic Owner https://untrusted.example"},()=>({url:saved,revision:prior}));
+    assert.equal(ui.get("Copy link only"),undefined);
+    ui.click("…");
+    assert.deepEqual(ui.calls,[]);
+    await ui.click("Copy link only");
+    assert.deepEqual(ui.calls,[["invite_link",{revision:prior}]]);
+    assert.deepEqual(ui.copied,[saved]);
+    assert.equal(ui.css("dot-menu").hidden,true);
+    assert.match(ui.text(),/Link copied\./);
+    assert.deepEqual(ui.shared,[]);
+    await ui.click("Share");
+    await ui.click("Copy invitation");
+    const text=ui.copied.at(-1);
+    assert.equal(text,invitation(saved));
+    assert.deepEqual(ui.shared,[{text}]);
+    assert.equal(text.split("\n").at(-1),saved);
+    assert.equal(text.match(/https?:\/\//g).length,1);
+    assert.ok(!ui.text().includes(saved));
+    assert.equal(ui.css("dot-url"),undefined);
+  }
+});
+
+test("blocked clipboard selects exactly the chosen payload and clears it on change or retry",async()=>{
+  const ui=mount({...active,invite:{...active.invite,singleUse:true}},readLink);
+  const clipboard=ui.nav.clipboard;
+  ui.nav.clipboard=undefined;
+  ui.click("…");
+  await ui.click("Copy link only");
+  const first=ui.css("dot-url");
+  assert.equal(first.value,url);
+  assert.ok(first.readOnly && first.selected && first.focused);
+  assert.equal(first["aria-label"],"Single-use invitation link");
+  assert.match(ui.text(),/Select and copy the link above/);
+  await ui.click("Copy invitation");
+  const second=ui.css("dot-url");
+  assert.equal(first.value,"");
+  assert.equal(second.value,invitation(url));
+  assert.equal(second.translate,"no");
+  assert.match(ui.text(),/Select and copy the invitation above/);
+  ui.nav.clipboard=clipboard;
+  await ui.click("Copy invitation");
+  assert.deepEqual(ui.copied,[invitation(url)]);
+  assert.equal(second.value,"");
+  assert.equal(ui.css("dot-url"),undefined);
+  assert.ok(!ui.text().includes(url));
+});
+
+test("an in-flight clipboard operation cannot race another write or expose a late fallback",async()=>{
+  for(const expired of [true,false]){
+    const ui=mount(active,readLink);
+    const write=Promise.withResolvers();
+    ui.nav.clipboard.writeText=value=>{ui.copied.push(value);return write.promise;};
+    ui.click("…");
+    const pending=ui.click("Copy link only");
+    await settle();
+    await ui.click("Copy invitation");
+    await ui.click("Share");
+    assert.deepEqual(ui.copied,[url]);
+    assert.deepEqual(ui.shared,[]);
+    if(expired)ui.doc.hide();
+    write.reject(Error(url));
+    await pending;
+    if(expired)assert.equal(ui.css("dot-url"),undefined);
+    else assert.equal(ui.css("dot-url").value,url);
+    assert.ok(!ui.text().includes(url));
+  }
+});
+
+test("a link-only lookup cannot outlive the signed-in view",async()=>{
+  const lookup=Promise.withResolvers(),ui=mount(active,()=>lookup.promise);
+  ui.click("…");
+  const pending=ui.click("Copy link only");
+  ui.cleanup();
+  lookup.resolve({url,revision:prior});
+  await pending;
+  assert.deepEqual(ui.copied,[]);
+  assert.deepEqual(ui.shared,[]);
+  assert.equal(ui.css("dot-url"),undefined);
 });
 
 test("returning authenticated owner gets one recoverable link, never writes a new one",async()=>{
@@ -216,7 +309,8 @@ test("returning authenticated owner gets one recoverable link, never writes a ne
     assert.equal(ui.calls.length,1);
     assert.deepEqual(ui.calls,[["invite_link",{revision:prior}]]);
     await ui.click("Copy invitation");
-    assert.deepEqual(ui.copied,[saved]);
+    assert.deepEqual(ui.copied,[invitation(saved)]);
+    assert.match(ui.text(),/Invitation copied\./);
   }
 });
 
@@ -227,6 +321,7 @@ test("legacy digest-only link remains valid until an explicit confirmed reset",a
   assert.match(ui.text(),/earlier link still works/);
   assert.ok(!ui.css("dot-url") && !ui.get("Create link") && !ui.get("Copy invitation"));
   ui.click("…");
+  assert.equal(ui.get("Copy link only"),undefined);
   ui.click("Reset link");
   const stale=ui.get("Replace link");
   ui.click("Cancel");
@@ -251,7 +346,7 @@ test("optional single-use links are under the menu and require deliberate replac
   ui.nav.clipboard=undefined;
   await ui.click("Copy invitation");
   const first=ui.css("dot-url");
-  assert.equal(first["aria-label"],"Single-use invitation link");
+  assert.equal(first["aria-label"],"Single-use invitation");
   ui.click("…");
   ui.click("Reset link");
   assert.ok(ui.checkbox().checked);
@@ -394,6 +489,7 @@ test("consumed links stay manageable without lookups and warn before canceling a
     assert.match(ui.text(),/review the pending request/);
     assert.equal(ui.get("Copy invitation"),undefined);
     ui.click("…");
+    assert.equal(ui.get("Copy link only"),undefined);
     ui.click(replace?"Reset link":"Revoke link");
     assert.match(ui.text(),/cancels all pending requests/);
     assert.match(ui.text(),/Existing connections stay open/);
@@ -402,7 +498,7 @@ test("consumed links stay manageable without lookups and warn before canceling a
     assert.deepEqual(ui.calls,[replace?["invite_create",{singleUse:true,replace:true,revision:prior}]:
       ["invite_revoke",{revision:prior}]]);
     assert.doesNotMatch(ui.text(),/pending request/);
-    if(replace){await ui.click("Copy invitation");assert.deepEqual(ui.copied,[url]);}
+    if(replace){await ui.click("Copy invitation");assert.deepEqual(ui.copied,[invitation(url)]);}
     else assert.ok(ui.get("Create link"));
   }
 });
@@ -471,7 +567,7 @@ test("a stale revision cannot reveal, replace or replay the wrong link",async()=
     await ui.click("Replace link");
   }
   await first.click("Copy invitation");
-  assert.deepEqual(first.copied,[url]);
+  assert.deepEqual(first.copied,[invitation(url)]);
   assert.equal(stale.css("dot-url"),undefined);
   assert.ok(stale.get("…").disabled);
   assert.deepEqual(stale.calls.at(-1),["invite_create",{singleUse:false,replace:true,revision:prior}]);

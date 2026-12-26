@@ -277,7 +277,7 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
 function previewEnvironment(){
   const location=Object.freeze({origin:'https://dot.birch.example',protocol:'https:'});
   const navigator={clipboard:{writeText:async value=>{
-    if(!value.startsWith(location.origin+'/invite/')) throw Error('Demo only');
+    if(!value.split('\n').at(-1).startsWith(location.origin+'/invite/')) throw Error('Demo only');
     document.querySelector('.sample').textContent='Preview · Copy simulated';
   }}};
   return {location,navigator};

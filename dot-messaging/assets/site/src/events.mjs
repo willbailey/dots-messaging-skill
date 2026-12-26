@@ -1,4 +1,4 @@
-import {inviteNotice} from "./invites.mjs";
+import {inviteNotice,queueInvitations} from "./invites.mjs";
 import {consoleRoom,consoleWake} from "./console.mjs";
 import {recordExchange} from "./trace.mjs";
 import {canPeerWake} from "./peers.mjs";
@@ -217,6 +217,9 @@ export async function subscription(ctx, p, owner, remove = false) {
       Object.assign(sub, { old: prev.old, oldUntil: prev.oldUntil });
     s.subs = s.subs.filter((x) => x.id !== id);
     s.subs.push(sub);
+    // Cover a request that raced initial registration. Never bind a card
+    // twice, including during normal webhook renewal.
+    if(!prev && s.inviteRoute===room)queueInvitations(s,sub,clock());
     audit(s, prev ? "refreshed" : "subscribed", room, id, clock());
     return {
       id,
