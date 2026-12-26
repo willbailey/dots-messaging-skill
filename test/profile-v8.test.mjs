@@ -167,7 +167,39 @@ const nodeCheck=(p,self)=>checkDisplay(nodeInstaller,p,self);
 const pillow=spawnSync("python3",["-I","-c","import PIL"]).status===0;
 const defaultProfile={name:info.name,avatar_type:"default"};
 const defaultReply={content:[textBlock(defaultProfile)]};
+const interactive={name:info.name,avatar_type:"rendered-interactive",avatar_url:null,appearance:{style:marker}};
+const selfReplies=fields=>[{structuredContent:fields},{content:[textBlock(fields)]}];
 for(const [runtime,runAdapter,check] of [["V8",run,run],["Node",nodeRun,nodeCheck]]){
+  test(runtime+" syncs rendered-interactive privately once and reuses the Site default",async t=>{
+    const {fingerprint,site,read}=await localOwner(t);
+    const save=site.sync_dot_profile,writes=[];
+    site.sync_dot_profile=args=>{writes.push(structuredClone(args));return save(args);};
+    let status=await read("profile_status");
+    for(const [i,reply] of selfReplies(interactive).entries()){
+      const self=fixture(reply).self;
+      assert.deepEqual(await check({...plan,operation:"check"},self),{state:"default_avatar_ready"});
+      const result=await runAdapter({...plan,fingerprint,operation:i?"upgrade":"install"},self,site);
+      assert.deepEqual(result,{state:"synced",changed:i===0,hasAvatar:true});
+      assert.deepEqual(writes.splice(0),[{origin,fingerprint,revision:status.revision,inviteRevision:status.inviteRevision,
+        intent:"setup",name:info.name,appearance:"default"}]);
+      const after=await read("profile_status");
+      assert.ok(after.defaultAvatar && after.hasAvatar);
+      if(i)assert.deepEqual(after,status);
+      status=after;
+    }
+  });
+  test(runtime+" rejects incomplete or conflicting rendered-interactive replies before writing",async()=>{
+    const invalid=[undefined,null,[],marker,1,false].map(appearance=>({appearance}));
+    invalid.push({avatar_url:undefined},{avatar_url:""},{avatar_url:info.avatar_url},{photo_url:info.avatar_url});
+    for(const reply of [...invalid.flatMap(change=>selfReplies({...interactive,...change})),
+      {content:[textBlock(interactive),{...good,data:"bad"}]},
+      {structuredContent:interactive,content:[good,good]}]){
+      const f=fixture(reply);
+      assert.ok(["name_only","profile_unavailable"].includes((await check({...plan,operation:"check"},f.self)).state));
+      assert.ok(["avatar_required","profile_unavailable"].includes((await runAdapter(plan,f.self,f.site)).state));
+      assert.deepEqual(f.writes,[]);
+    }
+  });
   test(runtime+" preflights a default profile privately and sends only the name and default selection",async()=>{
     for(const reply of [defaultReply,{content:[textBlock({name:info.name})]},
       {content:[textBlock({...defaultProfile,avatar_url:null,image:null})]},
@@ -214,9 +246,11 @@ for(const [runtime,runAdapter,check] of [["V8",run,run],["Node",nodeRun,nodeChec
     const previous={mode:"primary",configured:true,hasAvatar:true,revision:"custom",
       active:true,inviteRevision:"existing"};
     const refresh={...plan,operation:"refresh",replaceApproved:true};
-    const implicit=fixture({structuredContent:{name:info.name}},previous);
-    assert.deepEqual(await runAdapter(refresh,implicit.self,implicit.site),{state:"avatar_required"});
-    assert.deepEqual(implicit.writes,[]);
+    for(const reply of [{structuredContent:{name:info.name}},...selfReplies(interactive)]){
+      const implicit=fixture(reply,previous);
+      assert.deepEqual(await runAdapter(refresh,implicit.self,implicit.site),{state:"avatar_required"});
+      assert.deepEqual(implicit.writes,[]);
+    }
     const explicit=fixture(defaultReply,previous);
     assert.deepEqual(await runAdapter({...refresh,replaceApproved:false},explicit.self,explicit.site),
       {state:"approval_needed"});
@@ -226,13 +260,16 @@ for(const [runtime,runAdapter,check] of [["V8",run,run],["Node",nodeRun,nodeChec
     assert.deepEqual(explicit.writes,[{origin,fingerprint,revision:"custom",inviteRevision:"existing",
       intent:"refresh",name:info.name,appearance:"default"}]);
   });
-  test(runtime+" valid PNG takes precedence over the default marker",
+  test(runtime+" valid PNG takes precedence over default and rendered-interactive markers",
     {skip:runtime==="Node" && !pillow ? "Pillow is absent" : false},async()=>{
-    const f=fixture({content:[textBlock(defaultProfile),good]});
-    assert.deepEqual(await check({...plan,operation:"check"},f.self),{state:"name_and_avatar_ready"});
-    assert.deepEqual(await runAdapter(plan,f.self,f.site),{state:"synced",changed:true,hasAvatar:true});
-    assert.equal(f.writes[0].appearance,"png");
-    assert.ok(f.writes[0].avatar && f.writes[0].avatar!==good.data);
+    for(const fields of [defaultProfile,interactive]){
+      const f=fixture({content:[textBlock(fields),good]});
+      assert.deepEqual(await check({...plan,operation:"check"},f.self),{state:"name_and_avatar_ready"});
+      assert.deepEqual(await runAdapter(plan,f.self,f.site),{state:"synced",changed:true,hasAvatar:true});
+      assert.equal(f.writes[0].appearance,"png");
+      assert.ok(f.writes[0].avatar && f.writes[0].avatar!==good.data);
+      assert.ok(!JSON.stringify(f.writes).includes(marker));
+    }
   });
   test(runtime+" accepts the primary tool's private JSON and PNG in either order",
     {skip:runtime==="Node" && !pillow ? "Pillow is absent" : false},async()=>{

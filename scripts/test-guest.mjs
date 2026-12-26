@@ -185,12 +185,16 @@ async function rehearse(dest) {
         assert.deepEqual(await checkPrimaryProfile(preflight),{state:"lookup_unavailable"});
         assert.deepEqual(await checkPrimaryProfile(preflight,tools.get_dot_profile),{state:"name_only"});
         if(since09(18)){
-          const defaultLookup=async()=>({content:[{type:"text",text:JSON.stringify({name:"Juniper",avatar_type:"default"})}]});
+          const profile=since09(19)
+            ? {name:"Juniper",avatar_type:"rendered-interactive",avatar_url:null,appearance:{style:"private-fixture"}}
+            : {name:"Juniper",avatar_type:"default"};
+          const defaultLookup=async()=>({content:[{type:"text",text:JSON.stringify(profile)}]});
           assert.deepEqual(await checkDisplay(installer,preflight,defaultLookup),{state:"default_avatar_ready"});
           assert.deepEqual(await applyDisplay(installer,plan,defaultLookup,tools),{state:"synced",changed:true,hasAvatar:true});
           assert.equal((await tools.profile_status({})).defaultAvatar,true);
           const {identity}=await (await api("activity")).json();
           assert.equal(identity.name,"Juniper");
+          assert.ok(!JSON.stringify(identity).includes("private-fixture"));
           const icon=Buffer.from(identity.avatar,"base64");
           assert.ok(icon.length<=8192 && icon.subarray(0,8).toString("hex")==="89504e470d0a1a0a");
           assert.equal((await applyDisplay(installer,plan,defaultLookup,tools)).changed,false);

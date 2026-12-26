@@ -98,7 +98,19 @@ test("profile dry-run recognizes a trusted default appearance without requiring 
     assert.deepEqual(Object.keys(result),["state"]);
   }
 });
-test("profile dry-run distinguishes one private image from URL-only, render-only and ambiguous results",withPillow,async()=>{
+test("rendered-interactive self lookup without a PNG reports only default readiness",async()=>{
+  const fields={name:"Birch",avatar_type:"rendered-interactive",avatar_url:null,appearance:{style:marker}};
+  for(const reply of [fields,{structuredContent:fields},{content:[{type:"text",text:JSON.stringify(fields)}]}]){
+    assert.deepEqual(await checkPrimaryProfile(plan,async()=>reply),{state:"default_avatar_ready"});
+  }
+  for(const change of [{avatar_type:"rendered"},{avatar_type:"custom"},{avatar_type:"RENDERED-INTERACTIVE"},
+    {avatar_url:""},{image:Buffer.from("invalid")},{thumbnail:marker},{avatarRemoved:true}]){
+    const result=await checkPrimaryProfile(plan,async()=>({...fields,...change}));
+    assert.ok(["name_only","profile_unavailable"].includes(result.state));
+    assert.deepEqual(Object.keys(result),["state"]);
+  }
+});
+test("profile dry-run distinguishes one private image from URL-only, missing custom and ambiguous results",withPillow,async()=>{
   const fields={name:marker,avatar_type:"custom",avatar_url:"https://invalid.example/"+marker,profile_id:marker};
   const block={type:"image",mimeType:"image/png",data:fixture("noisy").toString("base64")};
   const check=value=>checkPrimaryProfile(plan,async()=>value);

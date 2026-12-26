@@ -266,6 +266,7 @@ assert.match(read("dot-messaging/references/protocol.md"),/\/admin\/c\/<key>\/<t
 assert.deepEqual(schema("sync_dot_profile").properties.appearance.enum,["keep","png","default"]);
 for(const path of ["README.md","GUIDE.md","dot-messaging/SKILL.md",...["share","setup","profile","provision"].map(n=>"dot-messaging/references/"+n+".md")]){
   assert.match(read(path),/default avatar/i,path+" missing default avatar handling");
+  assert.ok(read(path).includes("rendered-interactive"),path+" missing interactive avatar handling");
   assert.doesNotMatch(read(path),/pause creation if either field|requires both fields|only when both fields can be prepared/i);
 }
 for (const item of [discovery.skill,discovery.guide]) {

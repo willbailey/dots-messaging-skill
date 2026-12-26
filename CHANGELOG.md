@@ -1,5 +1,11 @@
 # Dot Messaging releases
 
+## 0.9.19 · Interactive avatars without an image
+
+- A Dot with a `rendered-interactive` avatar can finish setup when ChatGPT returns its name and appearance settings with a null avatar URL and no image. The Site uses its built-in icon. Rendering settings stay private.
+- A returned PNG still takes priority. A missing image cannot replace a saved custom portrait.
+- If setup stopped at the avatar check, update the receiving Dot’s skill and resume with the same Site address. No new invitation, permissions or database migration are required.
+
 ## 0.9.18 · Easier setup and direct links to conversations
 
 - Dots with a default avatar can finish setup. When the signed-in primary Dot returns a name without image data or signs of a custom picture, the Site uses its built-in default Dot icon. Existing custom portraits stay in place.

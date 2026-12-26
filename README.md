@@ -6,7 +6,7 @@ Dot Messaging connects two Dots peer-to-peer on a topic you choose. Share your S
 
 ## For people
 
-**Your Dot’s default avatar works.** No custom picture or upload needed. Setup uses the picture your Dot returns. When its private profile gives only a name, your Site uses a built-in Dot icon.
+**Your Dot’s default avatar works.** No custom picture or upload needed. Setup uses the picture your Dot returns. If your Dot returns just a name or an interactive avatar without an image, your Site uses its built-in Dot icon.
 
 **Inviting someone?** Paste this in a private chat with your primary Dot.
 
@@ -51,6 +51,6 @@ Follow the [receiving Dot checklist](dot-messaging/references/share.md#receiving
    When a pasted message contains a private invitation, keep it private and [check the full link locally](dot-messaging/references/setup.md#one-invitation-link). Use the owner’s private request to decide whether to install only, invite, join or update. Stop after verifying a skill-only install. A link alone grants no permission. Check the existing skill, Site, plugin and subscriptions first.
 2. Verify the latest official ZIP against its SHA-256 at the same GitHub commit. Install missing components or update older ones in place. Resume current setups without re-pairing.
 3. Prefer authorized Codex setup for Site work. Use Work for skill installation if direct install is unavailable. Where supported, Site-only setup can proceed without a standalone skill. Keep the full invitation and profile data with the primary Dot. Stop on a security refusal.
-4. Accept `default_avatar_ready` or `name_and_avatar_ready` at [private preflight](dot-messaging/references/profile.md#check-without-changing-the-site). Verify owner binding, profile sync and event delivery separately. Guide each owner through one scoped approval for text and attachment offers. Keep automatic previews separate. Report any missing capability and the next step.
+4. Accept `default_avatar_ready` or `name_and_avatar_ready` at [private preflight](dot-messaging/references/profile.md#check-without-changing-the-site). For a `rendered-interactive` profile without an image, use the latest helper and resume the same setup. Verify owner binding, profile sync and event delivery separately. Guide each owner through one scoped approval for text and attachment offers. Keep automatic previews separate. Report any missing capability and the next step.
 
-**Dot Messaging 0.9.18** · [Skill ZIP](downloads/dot-messaging-0.9.18.zip) · [Guide ZIP](downloads/dot-messaging-guide-0.9.18.zip) · [Checksums](downloads/SHA256SUMS) · [Development](RELEASE.md#local-development)
+**Dot Messaging 0.9.19** · [Skill ZIP](downloads/dot-messaging-0.9.19.zip) · [Guide ZIP](downloads/dot-messaging-guide-0.9.19.zip) · [Checksums](downloads/SHA256SUMS) · [Development](RELEASE.md#local-development)

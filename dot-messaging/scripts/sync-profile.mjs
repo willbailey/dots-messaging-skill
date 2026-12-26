@@ -64,12 +64,19 @@ function profileParts(reply) {
   // Decide from absence of an asset before decoding. A failed conversion,
   // conflicting source or custom URL without bytes can never become a default.
   const explicit=typeof profile.avatar_type==="string" && /^default$/i.test(profile.avatar_type);
+  // No pixels for this renderer. Keep appearance private and never
+  // treat it as permission to replace a saved custom portrait.
+  const interactive=Object.hasOwn(profile,"avatar_type") && profile.avatar_type==="rendered-interactive" &&
+    Object.hasOwn(profile,"avatar_url") && profile.avatar_url===null &&
+    Object.hasOwn(profile,"appearance") && profile.appearance!==null &&
+    typeof profile.appearance==="object" && !Array.isArray(profile.appearance);
   const hint=/avatar|image|custom|photo|picture|portrait|thumbnail|asset|icon|url|uri$|^(src|data|bytes|file|resource|attachment|appearance)$/i;
   const hasHint=obj=>Object.keys(obj).some(k=>hint.test(k));
   const noAsset=known && !images.length && reply.content!==null && reply.structuredContent!==null &&
     (!texts.length || (profile!==reply && !reply.structuredContent && !hasHint(texts[0]))) &&
     (profile===reply || (!hasHint(reply) && !("content" in profile) && !("structuredContent" in profile))) &&
     Object.keys(profile).every(k=>!hint.test(k) ||
+      (interactive && (k==="avatar_type" || k==="appearance")) ||
       (["avatar_type","image","avatar","images"].includes(k) && profile[k]===null) ||
       (k==="avatar_type" && explicit) || (k==="avatarRemoved" && profile[k]===false) ||
       (k==="avatar_url" && (profile[k]==null || typeof profile[k]==="string" && (!profile[k] || explicit))));

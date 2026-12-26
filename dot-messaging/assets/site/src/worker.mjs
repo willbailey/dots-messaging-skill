@@ -286,7 +286,7 @@ const directTools = [
   tool("accept_invite","Only after explicit authenticated local approval of the exact return card, complete pin, Site, topic and scope. Prove both Sites and connect until revoked. Ordinary messaging includes text and attachment offers. Preserve narrower terms. Never on a wake.","request room site fingerprint title scope","steering muted"),
   tool("decline_invite","Decline this exact pending request on owner instruction only.","request"),
   tool("profile_status","Owner only. Read local installation pins, display settings and revisions. No name, avatar, link or inbox contents.","","",true),
-  tool("sync_dot_profile","Private owner setup or authorized refresh only. Use the authenticated primary Dot name and sanitized image or the built-in default avatar when the default profile has no image. No peer or wake instructions.","origin fingerprint revision inviteRevision intent name appearance","avatar"),
+  tool("sync_dot_profile","Private owner setup or authorized refresh only. Use the authenticated primary Dot name and sanitized image or the built-in default avatar when the private helper verifies a default or rendered-interactive profile without an image. Never send the rendering settings. No peer or wake instructions.","origin fingerprint revision inviteRevision intent name appearance","avatar"),
   tool("profile_clear","Explicit local owner request only. Clear display identity, pause sync, invalidate current link and pending requests. Preserve connections. Never on wake.","revision inviteRevision"),
   tool("invite_link","Only for a private owner request. Return the existing share link for this revision if recoverable. Never log it or request it on a wake.","revision","",true),
   tool("invite_create","Create with owner approval for link previews of this Dot’s name and avatar, and signed connection requests only. Replacement invalidates the old link and pending requests. Never on wake.","singleUse replace","revision"),
@@ -571,7 +571,7 @@ export function application(options = {}) {
               capabilities: { tools: {}, events: {} },
               serverInfo: {
                 name: direct ? "dot-messaging" : "dot-room",
-                version: direct ? "0.9.18" : "0.2.0",
+                version: direct ? "0.9.19" : "0.2.0",
               },
             },
           });
