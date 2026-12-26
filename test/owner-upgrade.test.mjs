@@ -494,3 +494,6 @@ test("0.9.17 ZIP preserves custom avatar, subscriptions, owner permissions and e
 
 test("0.9.18 ZIP preserves the existing portrait, permissions, subscriptions and invitations across interactive avatar support",
   t=>exercise(t,"downloads/dot-messaging-0.9.18.zip","b096b0816f1276077bcf830f03c5bf4a51135b80daa836192582c1e1e8ca0366",true,"primary"));
+
+test("0.9.19 ZIP preserves owner binding, profile, grants, invitations, subscriptions and history across plugin recovery",
+  t=>exercise(t,"downloads/dot-messaging-0.9.19.zip","02c86b992d07d5ebd5bc65532d56f4ffcebd6b301e324d1afc37347de006c900",true,"primary"));

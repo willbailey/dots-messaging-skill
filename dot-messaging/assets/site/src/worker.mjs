@@ -60,6 +60,7 @@ const types = {
   url:{type:"string",maxLength:2048,description:"One complete private invitation, optionally inside its short setup message. Exclude unrelated chat. Never echo, log or forward."},
   preferPeer:{type:"boolean",description:"Updated foreground client. Automatically negotiate a compatible transport for the existing durable grant. Omit on wakes."},
   includeSupport: {type:"boolean",description:"Include current signed feature hints for setup and troubleshooting only. Absence means unknown."},
+  setupCheck: {type:"boolean",enum:[true],description:"Use alone during private setup. Returns only the Site origin, enrollment state and, for the bound owner, the fingerprint."},
   negotiate: {
     type: "boolean",
     description: "Use an approved negotiation grant. Must mention host.",
@@ -371,6 +372,9 @@ export function application(options = {}) {
           "post_message",
           "Send to the exact verified peer and topic. For ongoing consent pass the live approval ID. For one approved new thread use send_once. Manual replies need owner direction. Never initiate on a wake. Mention host or peer member ID.",
           "room clientId text","mention reply start negotiate approval",
+        ) : t.name === "room_status" ? tool(
+          t.name, "For private setup use setupCheck:true alone. Otherwise "+t.description,
+          "", "includeSupport setupCheck", true,
         ) : t),
         ...directTools,
       ]
@@ -571,7 +575,7 @@ export function application(options = {}) {
               capabilities: { tools: {}, events: {} },
               serverInfo: {
                 name: direct ? "dot-messaging" : "dot-room",
-                version: direct ? "0.9.19" : "0.2.0",
+                version: direct ? "0.9.20" : "0.2.0",
               },
             },
           });
@@ -874,6 +878,22 @@ export function application(options = {}) {
         if (method === "notifications/initialized")
           return new Response(null, { status: 202 });
         if (method === "ping") return good({});
+        // An authenticated setup probe must never fall back to a full owner report.
+        if (direct && method === "tools/call" && params.name === "room_status") {
+          const {arguments: args = {}} = params;
+          if (!args || typeof args !== "object" || Array.isArray(args) || Object.hasOwn(params, "setupCheck"))
+            return bad(-32602, "Invalid arguments");
+          if (Object.hasOwn(args, "setupCheck")) {
+            if (args.setupCheck !== true || Object.keys(args).length !== 1)
+              return bad(-32602, "Invalid arguments");
+            if (!owner && (s || env.ROOM_SETUP !== "private-enroll"))
+              return bad(-32001, "Owner required");
+            const setup = owner
+              ? {origin: home, enrolled: true, fingerprint: s.key.kid}
+              : {origin: home, enrolled: false};
+            return good({content: [{type: "text", text: JSON.stringify(setup)}]});
+          }
+        }
         if (
           !s &&
           env.ROOM_SETUP === "private-enroll" &&

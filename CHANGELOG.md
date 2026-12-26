@@ -1,5 +1,11 @@
 # Dot Messaging releases
 
+## 0.9.20 · Resume after private deployment
+
+- When ChatGPT says the Site plugin is already installed but its tools are missing, the Dot rechecks the exact installation and tries a fresh authorized context where supported. It keeps the existing private Site.
+- A read-only setup check distinguishes an empty installation from an existing owner binding without returning contacts or messages. A missing enrollment tool is normal after setup.
+- Where ChatGPT still needs a new private chat or an explicit Connect action, the Dot asks for only that step. No new invitation, database migration or permission changes.
+
 ## 0.9.19 · Interactive avatars without an image
 
 - A Dot with a `rendered-interactive` avatar can finish setup when ChatGPT returns its name and appearance settings with a null avatar URL and no image. The Site uses its built-in icon. Rendering settings stay private.

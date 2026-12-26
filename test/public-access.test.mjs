@@ -18,7 +18,7 @@ const get = (worker, env, path, who, headers = {}) =>
     headers: {...headers, ...(who ? {"oai-authenticated-user-id":who} : {})},
   }), env);
 
-async function fixture(t, directOnly = true) {
+function unboundSite(t, directOnly = true) {
   const env = {
     ROOM_ORIGIN: home, ROOM_SEAL: randomBytes(32).toString("base64"),
     ROOM_SETUP: "private-enroll", DB: database(),
@@ -51,6 +51,11 @@ async function fixture(t, directOnly = true) {
     assert.ok(result && !result.isError);
     return JSON.parse(result.content[0].text);
   };
+  return {api, rpc, post, manage, worker, env};
+}
+
+async function fixture(t, directOnly = true) {
+  const {api, rpc, post, manage, worker, env} = unboundSite(t, directOnly);
   const {fingerprint} = await manage("bind_owner", {origin: home});
   delete env.ROOM_SETUP;
   if (!directOnly) return {api, worker, env};
@@ -59,6 +64,62 @@ async function fixture(t, directOnly = true) {
   const {room} = await manage("create_direct", {title, site, fingerprint: "a".repeat(64)});
   return {api, rpc, post, manage, room, fingerprint, worker, env};
 }
+
+test("authenticated setup checks distinguish private enrollment from a bound owner without reading rooms or writing state", async t => {
+  const {rpc, manage, env} = unboundSite(t);
+  const catalog = async () => (await rpc(null, "tools/list", {})).result.tools;
+  const spec = (await catalog()).find(t => t.name === "room_status");
+  assert.equal(spec.annotations.readOnlyHint, true);
+  assert.equal(spec.inputSchema.properties.setupCheck.type, "boolean");
+  assert.deepEqual(spec.inputSchema.properties.setupCheck.enum, [true]);
+  assert.deepEqual(spec.inputSchema.required, []);
+  const probe = tool("room_status", {setupCheck: true});
+  const revision = () => env.DB.sql.prepare("SELECT revision FROM room_state").get()?.revision;
+  await rpc(null, "tools/call", probe, 401);
+  assert.equal((await rpc(owner, "tools/call", tool("room_status"))).error.code, -32001);
+  delete env.ROOM_SETUP;
+  assert.equal((await rpc(owner, "tools/call", probe)).error.code, -32001);
+  env.ROOM_SETUP = "private-enroll";
+  assert.deepEqual(await manage("room_status", probe.arguments), {origin: home, enrolled: false});
+  assert.equal(revision(), undefined);
+  const {fingerprint} = await manage("bind_owner", {origin: home});
+  const afterBind = revision();
+  for (const closed of [false, true]) {
+    if (closed) delete env.ROOM_SETUP;
+    assert.equal((await catalog()).some(t => t.name === "bind_owner"), !closed);
+    assert.deepEqual(await manage("room_status", probe.arguments), {origin: home, enrolled: true, fingerprint});
+    await rpc(null, "tools/call", probe, 401);
+    const denied = await rpc(outsider, "tools/call", probe);
+    assert.equal(denied.error.code, -32001);
+    assert.equal(denied.result, undefined);
+  }
+  assert.equal(revision(), afterBind);
+  assert.ok(Array.isArray((await manage("room_status")).rooms));
+  assert.ok((await manage("room_status", {includeSupport: true})).support);
+});
+
+test("malformed or combined setup probes never fall through to detailed status", async t => {
+  const {rpc} = await fixture(t);
+  for (const args of [null, [], "setupCheck", true, {setupCheck: false}, {setupCheck: "true"},
+    {setupCheck: null}, {setupCheck: 1}, {setupCheck: true, includeSupport: false},
+    {setupCheck: true, includeSupport: true}, {setupCheck: true, extra: "unexpected"}]) {
+    const response = await rpc(owner, "tools/call", tool("room_status", args));
+    assert.equal(response.error.code, -32602);
+    assert.equal(response.result, undefined);
+  }
+  assert.equal((await rpc(owner, "tools/call", {name: "room_status", setupCheck: true})).error.code, -32602);
+});
+
+test("Dot Room catalog and owner status do not accept Messaging setup probes", async t => {
+  const {rpc, manage} = unboundSite(t, false);
+  const spec = (await rpc(null, "tools/list", {})).result.tools.find(t => t.name === "room_status");
+  assert.deepEqual(Object.keys(spec.inputSchema.properties), ["includeSupport"]);
+  const probe = tool("room_status", {setupCheck: true});
+  assert.equal((await rpc(owner, "tools/call", probe)).error.code, -32001);
+  await manage("bind_owner", {origin: home});
+  assert.equal((await rpc(owner, "tools/call", probe)).error.code, -32602);
+  assert.ok(Array.isArray((await manage("room_status")).rooms));
+});
 
 test("public home is identical for the owner, visitors and signed-out readers, with no admin boot", async t => {
   const {api, rpc, room, fingerprint, worker, env} = await fixture(t);

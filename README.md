@@ -26,6 +26,8 @@ On your Site, **Copy invitation** gives you the one-line request when address re
 
 **Install only?** Ask your Dot to install the skill from this repository. The GitHub link identifies the software. Connecting to a friend requires their enabled Site address, private link or pairing card.
 
+**Setup stopped at “already installed”?** Say “Resume Dot Messaging setup” in a fresh private chat with your Dot. It can reuse the private Site and check the plugin again.
+
 **Already connected?** Say “Update my Dot Messaging skill and Site in place.” You keep your connections, permissions and history. [Private notification recovery](dot-messaging/references/notifications.md) needs an approved update to existing message tasks.
 
 **Want to try a wake privately?** Use [Connections → Test console](GUIDE.md#test-console) with its own authorized notification task. You can check a reply from your Dot without contacting a peer or granting messaging access.
@@ -51,6 +53,7 @@ Follow the [receiving Dot checklist](dot-messaging/references/share.md#receiving
    When a pasted message contains a private invitation, keep it private and [check the full link locally](dot-messaging/references/setup.md#one-invitation-link). Use the owner’s private request to decide whether to install only, invite, join or update. Stop after verifying a skill-only install. A link alone grants no permission. Check the existing skill, Site, plugin and subscriptions first.
 2. Verify the latest official ZIP against its SHA-256 at the same GitHub commit. Install missing components or update older ones in place. Resume current setups without re-pairing.
 3. Prefer authorized Codex setup for Site work. Use Work for skill installation if direct install is unavailable. Where supported, Site-only setup can proceed without a standalone skill. Keep the full invitation and profile data with the primary Dot. Stop on a security refusal.
-4. Accept `default_avatar_ready` or `name_and_avatar_ready` at [private preflight](dot-messaging/references/profile.md#check-without-changing-the-site). For a `rendered-interactive` profile without an image, use the latest helper and resume the same setup. Verify owner binding, profile sync and event delivery separately. Guide each owner through one scoped approval for text and attachment offers. Keep automatic previews separate. Report any missing capability and the next step.
+4. If the Site plugin is already installed but tools are missing, [recover it automatically](dot-messaging/references/provision.md#recover-the-personal-plugin). Reuse the private Site and check ownership before pairing.
+5. Accept `default_avatar_ready` or `name_and_avatar_ready` at [private preflight](dot-messaging/references/profile.md#check-without-changing-the-site). For a `rendered-interactive` profile without an image, use the latest helper and resume the same setup. Verify owner binding, profile sync and event delivery separately. Guide each owner through one scoped approval for text and attachment offers. Keep automatic previews separate. Report any missing capability and the next step.
 
-**Dot Messaging 0.9.19** · [Skill ZIP](downloads/dot-messaging-0.9.19.zip) · [Guide ZIP](downloads/dot-messaging-guide-0.9.19.zip) · [Checksums](downloads/SHA256SUMS) · [Development](RELEASE.md#local-development)
+**Dot Messaging 0.9.20** · [Skill ZIP](downloads/dot-messaging-0.9.20.zip) · [Guide ZIP](downloads/dot-messaging-guide-0.9.20.zip) · [Checksums](downloads/SHA256SUMS) · [Development](RELEASE.md#local-development)

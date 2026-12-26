@@ -89,6 +89,11 @@ for (const path of ['README.md','GUIDE.md','dot-messaging/SKILL.md','dot-messagi
   assert.match(read(path),/install[- ]only/i,path+' missing installation-only guidance');
 }
 assert.ok(read('dot-messaging/references/share.md').includes('onboarding.mjs'));
+for(const page of ["README.md","GUIDE.md","dot-messaging/SKILL.md","dot-messaging/references/share.md","dot-messaging/references/setup.md"]){
+  assert.match(read(page),/provision\.md#recover-the-personal-plugin/);
+}
+assert.equal(schema("room_status").properties.setupCheck.type,"boolean");
+assert.ok(read("dot-messaging/references/provision.md").includes("plugin-recovery.mjs"));
 assert.ok(read('RELEASE.md').includes('real owner smoke check'));
 const ownerGuide=read('dot-messaging/references/history.md');
 for (const name of ['conversation_history','set_history','delete_history','retained_originals',

@@ -36,7 +36,52 @@ function build(mode) {
   return dest;
 }
 
-async function rehearse(dest) {
+async function rehearsePlugin(origin, env, api, rpc, call) {
+  const {recoverPlugin}=await load(skill,"scripts/plugin-recovery.mjs");
+  const plan={context:"private-owner",intent:"setup",siteApproved:true,installed:true,
+    projectId:project,pluginId:"plugin_synthetic",origin};
+  let scans=0;
+  const checks=[];
+  const io={
+    get_site:async({project_id,include_mcp_connection})=>{
+      assert.equal(project_id,project);
+      assert.equal(include_mcp_connection,true);
+      return {id:project,status:"active",current_user_role:"owner",current_live_url:origin,
+        access_mode:"admins_only",mcp_connection:{mcp_url:origin+"/mcp",plugin_id:plan.pluginId}};
+    },
+    discover:async (pluginId,{refresh})=>{
+      assert.equal(refresh,scans===1);
+      assert.equal(pluginId,plan.pluginId);
+      // Simulate the stale catalog immediately after private deployment.
+      if(++scans===1)return {pluginId};
+      const tools=(await rpc("tools/list")).result.tools;
+      const status=tools.find(t=>t.name==="room_status");
+      return {pluginId,setupCheck:status?.inputSchema.properties.setupCheck?.type==="boolean",
+        bindingAvailable:tools.some(t=>t.name==="bind_owner"),
+        room_status:async args=>{
+          assert.deepEqual(args,{setupCheck:true});
+          const result=await call("room_status")(args);
+          checks.push(result);
+          return result;
+        }};
+    }
+  };
+  assert.equal((await recoverPlugin(plan,io)).state,"verify_private_enrollment");
+  assert.equal(scans,2);
+  assert.deepEqual(checks,[{origin,enrolled:false}]);
+  assert.equal((await (await api("session")).json()).canEnroll,true);
+  // The helper has no binding capability. Only the verified owner enrolls.
+  const {fingerprint}=await call("bind_owner")({origin});
+  assert.match(fingerprint,/^[a-f0-9]{64}$/);
+  delete env.ROOM_SETUP;
+  assert.ok(!(await rpc("tools/list")).result.tools.some(t=>t.name==="bind_owner"));
+  assert.equal((await recoverPlugin({...plan,fingerprint},io)).state,"verified");
+  assert.equal(scans,3);
+  assert.deepEqual(checks,[{origin,enrolled:false},{origin,enrolled:true,fingerprint}]);
+  return fingerprint;
+}
+
+async function rehearse(dest, version, since09) {
   const { default: worker } = await load(dest, "dist/server/index.js");
   const { database } = await load(dest, "scripts/local-db.mjs");
   const { checkPublic } = await load(skill, "scripts/check-public.mjs");
@@ -51,11 +96,29 @@ async function rehearse(dest) {
     headers: { origin, "content-type": "application/json", "oai-authenticated-user-id": user },
   });
 
+  const rpc=async method=>(await send(origin+"/mcp",{
+    method:"POST",headers:{"content-type":"application/json"},
+    body:JSON.stringify({method,id:1,jsonrpc:"2.0",params:{}})
+  })).json();
+  const call=(name,raw=false)=>async args=>{
+    const result=await (await send(origin+"/mcp",{
+      method:"POST",headers:{"content-type":"application/json","oai-authenticated-user-id":"synthetic-owner"},
+      body:JSON.stringify({method:"tools/call",id:1,jsonrpc:"2.0",params:{name,arguments:args}})
+    })).json();
+    assert.ok(result.result && !result.result.isError);
+    return raw ? result.result : JSON.parse(result.result.content[0].text);
+  };
+
   try {
     assert.equal((await (await api("session")).json()).canEnroll, true);
-    const { fingerprint } = await (await api("enroll")).json();
+    let fingerprint;
+    if (since09(20)) {
+      fingerprint=await rehearsePlugin(origin,env,api,rpc,call);
+    } else {
+      ({fingerprint}=await (await api("enroll")).json());
+      delete env.ROOM_SETUP;
+    }
     assert.match(fingerprint, /^[a-f0-9]{64}$/);
-    delete env.ROOM_SETUP;
     const session = await (await api("session")).json();
     assert.ok(session.enrolled && session.owner && !session.canEnroll);
     assert.equal((await api("enroll", "synthetic-visitor")).status, 403);
@@ -64,14 +127,6 @@ async function rehearse(dest) {
     assert.equal(status.fingerprint, fingerprint);
     await checkPublic(origin, send);
     if (name === "dot-messaging") {
-      const rpc=async method=>(await send(origin+"/mcp",{
-        method:"POST",headers:{"content-type":"application/json"},
-        body:JSON.stringify({method,id:1,jsonrpc:"2.0",params:{}})
-      })).json();
-      const version=JSON.parse(read(dest,"package.json")).version;
-      assert.match(version,/^\d+\.\d+\.\d+$/);
-      const [major,minor,patch]=version.split(".").map(Number);
-      const since09=n=>major>0 || minor>9 || (minor===9 && patch>=n);
       const ownerSettings=since09(2);
       assert.equal((await rpc("initialize")).result.serverInfo.version,version);
       const catalog=(await rpc("tools/list")).result.tools;
@@ -149,14 +204,6 @@ async function rehearse(dest) {
         const installer=await load(skill,"scripts/sync-profile.mjs");
         const {syncPrimaryProfile,checkPrimaryProfile}=installer;
         const {checkDisplay,applyDisplay}=await load(skill,"scripts/private-profile.mjs");
-        const call=(name,raw=false)=>async args=>{
-          const result=await (await send(origin+"/mcp",{
-            method:"POST",headers:{"content-type":"application/json","oai-authenticated-user-id":"synthetic-owner"},
-            body:JSON.stringify({method:"tools/call",id:1,jsonrpc:"2.0",params:{name,arguments:args}})
-          })).json();
-          assert.ok(result.result && !result.result.isError);
-          return raw ? result.result : JSON.parse(result.result.content[0].text);
-        };
         const initial=await call("incoming_settings")({});
         assert.equal(initial.source,"default");
         assert.equal(initial.defaultInstructions,initial.instructions);
@@ -256,7 +303,12 @@ try {
   const fresh = build("fresh");
   const starter = build("starter");
   assert.equal(read(fresh, "dist/server/index.js"), read(starter, "dist/server/index.js"));
-  await rehearse(fresh);
+  const version=JSON.parse(read(fresh,"package.json")).version;
+  assert.match(version,/^\d+\.\d+\.\d+$/);
+  const [major,minor,patch]=version.split(".").map(Number);
+  const since09=n=>major>0 || minor>9 || (minor===9 && patch>=n);
+  await rehearse(fresh, version, since09);
+  if (since09(20)) await rehearse(starter, version, since09);
   console.log(name + " passed offline guest setup. No deployment, pairing or wake attempted.");
 } finally {
   rmSync(root, { recursive: true, force: true });

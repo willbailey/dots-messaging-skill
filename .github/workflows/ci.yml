@@ -52,6 +52,8 @@ jobs:
           node scripts/test-guest.mjs "$RUNNER_TEMP/home/dot-messaging"
           unzip -q "downloads/dot-messaging-0.9.18.zip" -d "$RUNNER_TEMP/portrait"
           node scripts/test-guest.mjs "$RUNNER_TEMP/portrait/dot-messaging"
+          unzip -q "downloads/dot-messaging-0.9.19.zip" -d "$RUNNER_TEMP/interactive"
+          node scripts/test-guest.mjs "$RUNNER_TEMP/interactive/dot-messaging"
           unzip -q "downloads/dot-messaging-$published.zip" -d "$RUNNER_TEMP/published"
           node scripts/test-guest.mjs "$RUNNER_TEMP/published/dot-messaging"
           unzip -q "downloads/dot-messaging-guide-$published.zip" -d "$RUNNER_TEMP/guide"

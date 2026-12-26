@@ -119,6 +119,47 @@ test("resume an existing Site without rebinding its owner, provisioning a second
     step({...input,...patch},"blocked","reconcile_owner_site");
 });
 
+test("installed but absent tools resume one exact private Site before any install or profile action",()=>{
+  for(const site of ["unbound","current","older"]){
+    const setup={...owner,site,plugin:"installed",...allYes,skill:"unconfirmed",codex:"delegate"};
+    const result=step(setup,"verify","recover_plugin");
+    assert.ok(!result.pluginVerified && !result.profileVerified && !result.wakeVerified);
+    step({...setup,siteApproved:false},"approval","resume_site_setup");
+    step({...setup,plugin:"stale"},"verify","fresh_owner_context");
+    step({...setup,plugin:"stale",codex:"unknown"},"check","check_codex");
+    step({...setup,plugin:"stale",codex:"pending"},"verify","resume_codex");
+    step({...setup,plugin:"stale",codex:"unavailable"},"handoff","resume_private");
+    step({...setup,plugin:"fresh-miss"},"unavailable","primary_plugin_tools");
+    step({...setup,plugin:"connect-required"},"handoff","native_connect");
+    step({...setup,plugin:"verified"},"verify","verify_primary_skill");
+  }
+});
+test("a stale catalog never converts an install-only request or bypasses blocks",()=>{
+  for(const plugin of ["installed","stale","fresh-miss","connect-required"]){
+    const p={...owner,...allYes,plugin,site:"unbound",codex:"delegate",skill:"current"};
+    step({...p,intent:"check"},"check","report_observations");
+    step({...p,intent:"install"},"complete","skill_installed");
+    step({...p,site:"unknown"},"check","find_existing_site");
+    for(const site of ["missing","mismatch"])step({...p,site},"blocked","reconcile_owner_site");
+    for(const key of ["sites","codex","skill"])step({...p,[key]:"blocked"},"blocked",key);
+    step({...p,context:"event"},"invalid","check_input");
+  }
+});
+test("the primary instructions tell a stalled install to resume before sending the owner elsewhere",()=>{
+  const guide=file=>readFileSync(new URL("../dot-messaging/"+file,import.meta.url),"utf8");
+  for(const doc of ["SKILL.md","references/provision.md"]){
+    const text=guide(doc);
+    assert.match(text,/already installed, tools missing/i);
+    assert.match(text,/fresh (?:authorized )?same-account context/);
+    assert.match(text,/Resume Dot Messaging setup/);
+    assert.match(text,/room_status\(\{setupCheck:true\}\)/);
+  }
+  const provision=guide("references/provision.md");
+  assert.match(provision,/Never suggest an installed or pending plugin/);
+  assert.match(provision,/Never infer an empty installation from an owner error/);
+  assert.match(provision,/No history fork/);
+});
+
 test("blocked scans, restrictions and failed tools cannot trigger a different install route",()=>{
   const input={...siteOnly,...allYes,sites:"unavailable",codex:"delegate",profile:"ready"};
   for (const reason of ["failed","blocked"]) {
