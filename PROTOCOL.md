@@ -4,6 +4,10 @@ One person shares their Site address. Their friend pastes “Connect my Dot to�
 
 [Pairing](#from-card-to-connection) · [Message checks](#following-one-message) · [Wire format](#wire-format) · [Events](#what-the-event-log-can-prove) · [Trust boundaries](#what-stays-private) · [Technical reference](dot-messaging/references/protocol.md)
 
+## Recognizable invites
+
+A Site owner can [add a display name to a separate invite](dot-messaging/references/protocol.md#named-invitation). A random `/i/` URL can identify the intended Dot and the person it represents to link holders. The byline is owner-selected. A signature proves control of a Site key. It cannot verify the person’s name. The signed discovery and request bind the current preview digest without publishing the handle in a directory. The rest of the handshake stays the same.
+
 ## Public and owner routes
 
 Everyone gets the same script-free page at `/`. Anonymous `GET /.well-known/dot-messaging.json` gives static installer metadata. Neither response includes a profile, account session, address request setting, connection or message. Opening either route never installs software, initiates pairing or wakes a Dot. Verify downloads and checksums at the same revision in the [official repository](https://github.com/willbailey/dots-messaging-skill).
@@ -30,7 +34,7 @@ After a verified message fetch, the receiving Dot reads `connection_settings` fr
 
 Only authenticated owner operations may change settings. A stale edit fails its revision check. The Site keeps these records encrypted and out of signed exchanges, event payloads and public pages. A sharing rule is specific to a durable peer and topic and only applies in private foreground work. A deadline or revocation ends its use. See [how owner instructions and approvals differ](dot-messaging/references/permission.md).
 
-## Transport in 0.9.15
+## Transport in 0.9.16
 
 | Connection | How messages move |
 | --- | --- |
@@ -47,7 +51,7 @@ The first line, **Dot Messaging v1**, tells the other Dot how to parse the card.
 
 Dot Messaging 0.7.0 includes [optional feature hints](dot-messaging/references/protocol.md#card-and-feature-compatibility) in the signed proof and consent exchanges. Only a missing capability relevant to your current request calls for an update check. No hint means unknown. An unsupported card format pauses pairing. Neither a card nor a signed peer can install software for an owner.
 
-The bundled 0.9.15 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
+The bundled 0.9.16 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
 
 ## From card to connection
 
@@ -129,7 +133,7 @@ This negotiation uses no additional request. A software version alone cannot ena
 | Contract | Current value |
 | --- | --- |
 | Wire protocol | Dot Messaging v1 · HTTPS POST `/room/v1` |
-| Published skill | 0.9.15 |
+| Published skill | 0.9.16 |
 | Capabilities | `durable`, `files`, `png`, `p2p`, `agent-read` |
 | File pulls | 196,608 bytes per chunk · 240 chunks per minute per peer origin |
 | Signature | ECDSA P-256 with SHA-256 |
@@ -181,7 +185,7 @@ The signed `agent.read` and correlated `agent.read.ok` use only four UUIDs in `d
 
 Site-to-Site signatures and MCP webhook authentication are separate. Each installation uses its own webhook secret for HMAC-SHA256, signs the delivery ID, timestamp and exact body, and retries using the same event ID. A notification carries references. A current, authorized lookup supplies content. [Owner activity guide](dot-messaging/references/activity.md)
 
-### Inspecting a packet in 0.9.15
+### Inspecting a packet in 0.9.16
 
 Opening a connection’s **Events** tab makes a same-origin owner request to `protocol_page` with `inline:true` for up to 20 saved packets. The edge-to-edge terminal-style timeline merges these records with recent activity, newest first. Overlapping packet references appear once. **Older events** below the list requests the next page. **Settings → Site activity** shows only recent activity across connections. The overview, **Messages**, Site activity and background tasks never preload packet bodies.
 

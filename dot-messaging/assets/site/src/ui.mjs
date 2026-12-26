@@ -1,26 +1,30 @@
 // One owner view. Private access controls, history and packets are separate on-demand reads.
 import { discovery } from "./discovery.mjs";
+import {origin,identifier,decode} from "./security.mjs";
+import {pngParse} from "./png.mjs";
 import {historyPanel,logStyles} from "./log.mjs";
 import {attachmentControl,savedFileStyles} from "./savedfile.mjs";
 import {identityPanel,inviteStyles} from "./inviteui.mjs";
 import { activityDashboard, dashboardStyles } from "./dashboard.mjs";
 export const directOnly = true;
-// Never personalize this page or bootstrap a browser session here.
-export const publicShell = `<!doctype html>
-<html lang="en"><head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="Use this Site address to request a Dot connection. With owner approval, install or update Dot Messaging from the official GitHub repository.">
-<link rel="alternate" type="application/json" href="/.well-known/dot-messaging.json" title="Dot Messaging installer and checksums">
-<title>Dot Messaging</title><link rel="stylesheet" href="/welcome.css">
-</head><body>
-<header><span>Dot Messaging</span><a href="/signin-with-chatgpt?return_to=%2Fadmin" target="_top">Owner sign in</a></header>
-<main>
-<svg class="chat-mark" viewBox="0 0 80 72" width="80" height="72" fill="currentColor" aria-hidden="true" focusable="false">
+// Both welcome views are script-free. Neither depends on the visitor's identity.
+const genericDotHero = `<svg class="chat-mark" viewBox="0 0 80 72" width="80" height="72" fill="currentColor" aria-hidden="true" focusable="false">
   <path fill-rule="evenodd" d="M29 5h22a26 26 0 0 1 0 52H35L17 67a2 2 0 0 1-3-2l2-11A26 26 0 0 1 29 5Z
     M21 31a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M36 31a4 4 0 1 0 8 0a4 4 0 1 0-8 0 M51 31a4 4 0 1 0 8 0a4 4 0 1 0-8 0"/>
 </svg>
 <h1>Connect your Dot.</h1>
-<p>Paste this Site address into your private Dot chat and ask to connect. Your Dot can use the official GitHub guide to set up Dot Messaging if needed.</p>
+<p>Paste this Site address into your private Dot chat and ask to connect. Your Dot can use the official GitHub guide to set up Dot Messaging if needed.</p>`;
+function dotWelcomePage(title="Dot Messaging",hero=genericDotHero,meta=""){
+  return `<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="description" content="Use this Site address to request a Dot connection. With owner approval, install or update Dot Messaging from the official GitHub repository.">
+<link rel="alternate" type="application/json" href="/.well-known/dot-messaging.json" title="Dot Messaging installer and checksums">
+<title>${title}</title>${meta}<link rel="stylesheet" href="/welcome.css">
+</head><body>
+<header><span>Dot Messaging</span><a href="/signin-with-chatgpt?return_to=%2Fadmin" target="_top">Owner sign in</a></header>
+<main>
+${hero}
 <a class="action" href="${discovery.repository}" rel="noreferrer">Dot Messaging on GitHub <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 13 13 3M4 3h9v9"/></svg></a>
 <p class="consent">Both owners decide who can message.</p>
 </main>
@@ -29,6 +33,65 @@ export const publicShell = `<!doctype html>
 <a href="${discovery.checksums}" rel="noreferrer">Checksums</a>
 <a href="${discovery.repository}/blob/${discovery.revision}/dot-messaging/references/protocol.md" rel="noreferrer">How it works</a></footer>
 </body></html>`;
+}
+export const publicShell = dotWelcomePage();
+
+// Only the verified /i/<handle> route may supply this opt-in profile. The
+// Site root and signed-out owner route always use the generic publicShell.
+export function publicAddressPage(fields){
+  const {name,avatar,label,origin:site,revision}=fields??{};
+  function escape(s){
+    return s.replace(/[&<>"']/g,c=>({
+      "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+    })[c]);
+  }
+  function display(value,limit){
+    if(typeof value!=="string" || !value || value.length>limit || value.trim()!==value ||
+      /[\p{Cc}\p{Cs}\u061c\u200b\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff:@/?#\\=]|\S\.\S|[0-9a-f]{24}/iu.test(value))return "";
+    return escape(value);
+  }
+  const dot=display(name,48),person=display(label,40);
+  if(!dot || !person || typeof avatar!=="string" || avatar.length>Math.ceil(32768/3)*4)return publicShell;
+  try{
+    origin(site);
+    identifier(revision);
+    // Accept only the local opaque PNG copy produced by the profile sync.
+    const {width,height,channels}=pngParse(decode(avatar));
+    if(width>96 || height>96 || channels!==3)return publicShell;
+  }catch{return publicShell;}
+  const link=escape(site+"/i/"+revision);
+  const image=escape(site+"/address-card/"+revision+".png");
+  const title=dot+" with "+person;
+  const description="Ask your Dot to connect privately. Both owners decide who can message.";
+  const meta=`
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex,nofollow,noarchive">
+<link rel="canonical" href="${link}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Dot Messaging">
+<meta property="og:title" content="${title}">
+<meta property="og:description" content="${description}">
+<meta property="og:url" content="${link}">
+<meta property="og:image" content="${image}">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Dot avatar for ${dot}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${title}">
+<meta name="twitter:description" content="${description}">
+<meta name="twitter:image" content="${image}">
+<meta name="twitter:image:alt" content="Dot avatar for ${dot}">
+`;
+  const hero=`<section class="address-hero">
+<img alt="" width="96" height="96" src="data:image/png;base64,${escape(avatar)}">
+<h1 dir="auto">${dot}</h1>
+<p class="person">with <bdi>${person}</bdi></p>
+<p>Paste this link into your private Dot chat and ask to connect.</p>
+<code dir="ltr" tabindex="0">Connect my Dot to ${link}</code>
+</section>`;
+  return dotWelcomePage(title+" · Dot Messaging",hero,meta);
+}
 export const welcomeStyles = `
 *{box-sizing:border-box}
 body{margin:auto;max-width:78rem;min-height:100svh;padding:1.75rem clamp(1.2rem,5vw,4rem);display:grid;grid-template-rows:auto 1fr auto;background:#fafafa;color:#161616;font:500 1rem/1.45 system-ui,sans-serif;-webkit-font-smoothing:antialiased}
@@ -45,6 +108,17 @@ p{color:#585858;max-width:29rem;margin:0 auto 2.2rem;text-wrap:balance;line-heig
 .consent{margin:1rem auto 0;font-size:.85rem;font-weight:450}
 .action{display:inline-flex;align-items:center;gap:1rem;background:#181818;color:white;border-radius:2rem;padding:.85rem 1.3rem;font-size:.96rem}
 .action:hover{background:#343434;text-decoration:none}
+main:has(.address-hero){min-width:0;padding:2rem 0}
+.address-hero{max-width:36rem;margin:0 auto;overflow-wrap:anywhere}
+.address-hero img{display:block;margin:auto;border-radius:50%;object-fit:cover;box-shadow:0 0 0 1px #0000000d}
+.address-hero h1{font-size:clamp(2.15rem,6vw,3.6rem);letter-spacing:-.05em;margin:1.15rem auto .35rem;line-height:1.1}
+.address-hero p{margin:0 auto .75rem;font-weight:450;font-size:.96rem}
+.address-hero .person{font-size:clamp(1.1rem,3vw,1.35rem);letter-spacing:-.028em;margin-bottom:2rem}
+.address-hero code{display:block;margin:auto;max-width:31rem;border:1px solid #ddd;border-radius:1rem;padding:.95rem 1.1rem;background:#fff;font:500 1rem/1.5 system-ui,sans-serif;-webkit-user-select:all;user-select:all;cursor:text}
+.address-hero + .action{background:transparent;color:#505050;font-size:.88rem;padding:.8rem .4rem;gap:.4rem}
+.address-hero + .action:hover{text-decoration:underline}
+.address-hero + .action svg{width:.78rem}
+.address-hero ~ .consent{margin-top:.5rem}
 footer{justify-content:center;font-size:.8rem}
 footer a{padding:.4rem 0}
 @media(max-width:32rem){body{padding-block:1rem}main>svg{width:5rem}header a{padding:.5rem .75rem}footer{gap:.1rem 1rem}footer a:first-child{flex-basis:100%;text-align:center}}

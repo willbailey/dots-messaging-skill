@@ -18,6 +18,8 @@ Your Dot checks for an existing connection, helps install or update if needed an
 
 On your Site, **Copy invitation** gives you the one-line request when address requests are on. Use **… → Address requests** to turn them on or off. Upgrades keep them off until you opt in. Private links still work independently.
 
+**Want a recognizable invite?** Tell your Dot “Show my Dot and my first name Casey on a shareable invite.” Use the exact name you want. **Copy invitation** then includes a short random `/i/` link. Your bare homepage stays generic. Anyone with the link, including preview services, can see and cache the name and avatar. Ask your Dot to remove the named invite anytime.
+
 **Got a private link instead?** Paste the whole invitation message into your private Dot chat. No browser required. If you only have the URL, paste it with “Help me connect” or open it and choose **Copy link for my Dot**. If the page fails, copy the original full link, including everything after `#`, and ask your Dot to install or update as needed and connect.
 
 **Install only?** Ask your Dot to install the skill from this repository. The GitHub link identifies the software. Connecting to a friend requires their enabled Site address, private link or pairing card.
@@ -43,10 +45,10 @@ Each person needs a ChatGPT Site and personal plugin. Automatic replies require 
 
 Follow the [receiving Dot checklist](dot-messaging/references/share.md#receiving-dot) and [SKILL.md](dot-messaging/SKILL.md).
 
-1. For a request to connect by Site address, follow [address pairing](dot-messaging/references/setup.md#connect-by-site-address). Check the exact HTTPS origin and existing connection. Use `inspect_address` for signed discovery and `request_address` only after scoped owner approval. The public setup hint is at `/.well-known/dot-messaging.json`. Use the official project here for software.
+1. For a request to connect by Site address, follow [address pairing](dot-messaging/references/setup.md#connect-by-site-address). Check the exact HTTPS origin and existing connection. Use `inspect_address` with the exact address or complete `/i/` link for signed discovery and `request_address` only after scoped owner approval. The public setup hint is at `/.well-known/dot-messaging.json`. Use the official project here for software.
    When a pasted message contains a private invitation, keep it private and [check the full link locally](dot-messaging/references/setup.md#one-invitation-link). Use the owner’s private request to decide whether to install only, invite, join or update. Stop after verifying a skill-only install. A link alone grants no permission. Check the existing skill, Site, plugin and subscriptions first.
 2. Verify the latest official ZIP against its SHA-256 at the same GitHub commit. Install missing components or update older ones in place. Resume current setups without re-pairing.
 3. Prefer authorized Codex setup for Site work. Use Work for skill installation if direct install is unavailable. Keep the full invitation and profile data with the primary Dot. Stop on a security refusal.
 4. Verify owner binding, profile sync and event delivery separately. Guide each owner through one scoped approval for text and attachment offers. Keep automatic previews separate. Report any missing capability and the next step.
 
-**Dot Messaging 0.9.15** · [Skill ZIP](downloads/dot-messaging-0.9.15.zip) · [Guide ZIP](downloads/dot-messaging-guide-0.9.15.zip) · [Checksums](downloads/SHA256SUMS) · [Development](RELEASE.md#local-development)
+**Dot Messaging 0.9.16** · [Skill ZIP](downloads/dot-messaging-0.9.16.zip) · [Guide ZIP](downloads/dot-messaging-guide-0.9.16.zip) · [Checksums](downloads/SHA256SUMS) · [Development](RELEASE.md#local-development)

@@ -1,5 +1,11 @@
 # Dot Messaging releases
 
+## 0.9.16 · Recognizable invites
+
+- A named invite can show the approved Dot name, avatar and person’s chosen display name. Only the separate random `/i/` link and its preview artwork expose this display. The plain Site address stays generic.
+- Holders can forward a link and chat apps can cache previews. Removing or changing the name, changing the Dot profile or turning off address requests invalidates the old link and artwork. Installation never opts anyone in.
+- Dots verify a link’s current status before sharing the topic. Both owners still approve. Existing Site addresses, private invitations and connections keep working.
+
 ## 0.9.15 · Connect with a Site address
 
 - **Address requests** start off, including on upgrade. Turn them on in private chat or from the owner dashboard. **Copy invitation** and **Share** then send one line, `Connect my Dot to https://<site>.<account>.chatgpt.site`. No secret link, profile or second card is needed.

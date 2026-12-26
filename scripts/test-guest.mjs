@@ -114,6 +114,7 @@ async function rehearse(dest) {
       if (catalog.some(t=>t.name==="conversation_history")) {
         if(ownerSettings)for(const op of ["profile_status","profile_clear","sync_dot_profile","invite_link","incoming_settings","set_incoming","connection_settings","set_connection_instructions"])
           assert.ok(catalog.some(t=>t.name===op));
+        if(since09(16))assert.ok(catalog.some(t=>t.name==="set_address_display"));
         if(since09(15)){
           for(const op of ["address_status","set_address","inspect_address","request_address"])
             assert.ok(catalog.some(t=>t.name===op),op);

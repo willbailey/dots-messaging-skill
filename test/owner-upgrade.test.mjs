@@ -198,7 +198,9 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
         assert.deepEqual(await tool("profile_status"),status);
         const {address,...previousFields}=await readIdentity();
         assert.deepEqual(address,{enabled:false,revision:"none"});
-        assert.equal(digest(previousFields),digest(identity));
+        const {address:previousAddress,...oldFields}=identity;
+        if(previousAddress)assert.deepEqual(address,previousAddress);
+        assert.equal(digest(previousFields),digest(oldFields));
         assert.equal(digest(await tool("invite_link",{revision:invite.revision})),digest(invite));
         assert.equal(await card(),imageDigest);
         assert.equal((await request("/api",{op:"invite_link",revision:invite.revision},"outsider")).status,403);
@@ -480,3 +482,6 @@ test("0.9.13 ZIP preserves existing profile, invitation, signed receipts, grants
 
 test("0.9.14 ZIP preserves subscription, invitation, profile, grants and history before enabling address requests",
   t=>exercise(t,"downloads/dot-messaging-0.9.14.zip","f84e30bd85e951e0cfd8c64394ba8e19934323ae2a81a3dde110eed613ddcd64",true,"primary"));
+
+test("0.9.15 ZIP preserves profile, invitation, subscriptions, settings and private history with no default identity sharing",
+  t=>exercise(t,"downloads/dot-messaging-0.9.15.zip","c458c080d0be827f6c8445a1c3355753d2d2bd7d057cbced88d5c667dc12ddc6",true,"primary"));

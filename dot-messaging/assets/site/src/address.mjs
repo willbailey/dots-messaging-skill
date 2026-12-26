@@ -10,9 +10,47 @@ function exactAddressKeys(obj,allowed){
   check(obj && typeof obj==="object" && !Array.isArray(obj) &&
     keys.length===Object.keys(obj).length && keys.every(k=>Object.hasOwn(obj,k)),"invalid_address");
 }
+// An owner-selected public byline is descriptive only. Never derive a
+// person's identity from an origin, account claim or messaging profile.
+function validByline(label){
+  return typeof label==="string" && label.length>0 && label.length<=40 &&
+    label===label.trim() && /^[\p{L}\p{M}\p{N} '’\-]+$/u.test(label) && /\p{L}/u.test(label);
+}
+export function visibleAddress(s){
+  const a=s?.address, d=s?.dotProfile;
+  if(!s?.directOnly || !s.owner || !a?.epoch || a.key!==s.key.kid ||
+     !d?.primary || !d.avatar || !d.revision || d.revision!==a.displayProfile ||
+     !a.handle || !validByline(a.label))return null;
+  return {name:d.name,avatar:d.avatar,label:a.label,revision:a.handle};
+}
+export async function setAddressDisplay(ctx,who,args){
+  exactAddressKeys(args,"revision profileRevision label");
+  const {label,revision,profileRevision}=args;
+  check(label==="" || validByline(label),"invalid_display_label");
+  return ctx.db.change(s=>{
+    check(who && s?.owner===who && s.directOnly,"owner_required",403);
+    const current=addressStatus(s);
+    check(current.enabled && revision===current.revision,"address_changed",409);
+    const d=s.dotProfile;
+    check(d?.primary && d.avatar && d.revision && d.revision===profileRevision,"profile_changed",409);
+    if((current.label??"")===label)return current;
+    s.address.revision=uid();
+    if(label){
+      s.address.handle=uid();
+      s.address.label=label;
+      s.address.displayProfile=d.revision;
+    }else{
+      delete s.address.handle;
+      delete s.address.label;
+      delete s.address.displayProfile;
+    }
+    audit(s,label?"address_display_enabled":"address_display_removed",null,null,ctx.clock());
+    return addressStatus(s);
+  },ctx.clock());
+}
 export function addressStatus(s){
   return {enabled:!!s?.directOnly && !!s.owner && !!s.address?.epoch && s.address.key===s.key.kid,
-    revision:s?.address?.revision??"none"};
+    revision:s?.address?.revision??"none",...(visibleAddress(s)?{label:s.address.label,handle:s.address.handle}:{})};
 }
 export function currentAddressCard(s,c){
   return c.address===true && addressStatus(s).enabled && c.epoch===s.address.epoch;
@@ -76,18 +114,22 @@ export async function addressAction(ctx,who,op,a){
   const {s}=await db.read();
   const owner=st=>check(who && st?.directOnly && st.owner===who && st.key.kid===s.key.kid,"owner_required",403);
   owner(s);
-  async function identify(site){
+  async function identify(site,display){
     const nonce=uid();
     check(!s.declinedSites?.includes(site),"invitation_blocked",403);
-    const packet=await addressPost(ctx,site,{op:"discover",site:home,nonce});
+    const packet=await addressPost(ctx,site,{op:"discover",site:home,nonce,...(display?{display}:{})});
     const p=await verify(packet,home,clock(),{from:site,kind:"address.identity",reply:nonce});
-    exactAddressKeys(p.data,"epoch");
+    exactAddressKeys(p.data,display?"epoch display":"epoch");
+    check(p.data.display===display,"address_changed",409);
     const fingerprint=await hash(p.pub), epoch=identifier(p.data.epoch);
     return {p,fingerprint,epoch};
   }
   if(op==="inspect_address"){
-    const site=addressSite(a.site,home);
-    const {p,fingerprint,epoch}=await identify(site);
+    // A separate preview handle is never part of a network target or proof URL.
+    const m=typeof a.site==="string" && /^(https:\/\/[^\/?#]+)\/i\/([0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12})$/.exec(a.site);
+    const site=addressSite(m?m[1]:a.site,home);
+    const display=m?await hash(m[2]):undefined;
+    const {p,fingerprint,epoch}=await identify(site,display);
     return db.change(st=>{
       owner(st);
       const now=clock();
@@ -98,7 +140,7 @@ export async function addressAction(ctx,who,op,a){
       check(!old || old.fingerprint===fingerprint,"pin_changed",403);
       check(old || list.length<20,"address_limit",429);
       st.addressChecks=list.filter(x=>x.site!==site);
-      st.addressChecks.push({site,fingerprint,epoch,exp:now+900000});
+      st.addressChecks.push({site,fingerprint,epoch,...(display?{display}:{}),exp:now+900000});
       return {site,fingerprint};
     },clock());
   }
@@ -109,7 +151,8 @@ export async function addressAction(ctx,who,op,a){
   check(checked && checked.fingerprint===first.fingerprint,"inspect_address_first",409);
   check(!first.addressEpoch || checked.epoch===first.addressEpoch,"address_changed",409);
   // Re-check the origin immediately before releasing the topic.
-  const fresh=await identify(first.site);
+  check(!first.display || first.display===checked.display,"address_changed",409);
+  const fresh=await identify(first.site,checked.display);
   check(fresh.fingerprint===first.fingerprint,"pin_changed",403);
   check(fresh.epoch===checked.epoch,"address_changed",409);
   // Commit a digest before sending. Proof reads expose no signed body,
@@ -124,10 +167,12 @@ export async function addressAction(ctx,who,op,a){
     const observation=st.addressChecks?.find(c=>c.site===site && c.exp>now);
     check(observation && observation.fingerprint===fingerprint,"inspect_address_first",409);
     const epoch=observation.epoch;
+    check(observation.display===checked.display,"address_changed",409);
+    const source=checked.display?{display:checked.display}:{};
     check(epoch===fresh.epoch && (!reservation.addressEpoch || reservation.addressEpoch===epoch),"address_changed",409);
     reservation.addressEpoch=epoch;
     rate(st,"address:send",now,12);
-    const packet=await sign(st,site,"address.request",{epoch,fingerprint,room,title,scope},now);
+    const packet=await sign(st,site,"address.request",{epoch,fingerprint,room,title,scope,...source},now);
     const {id,exp}=JSON.parse(packet.body);
     st.addressProofs=(st.addressProofs??[]).filter(x=>x.exp>now);
     check(st.addressProofs.length<16,"address_limit",429);
@@ -170,6 +215,11 @@ async function proveAddress(ctx,p,body){
     check(doc.digest===await hash(body));
   }catch{check(false,"invalid_address_proof",403);}
 }
+async function verifyDisplay(s,d){
+  if(!Object.hasOwn(d,"display"))return;
+  const profile=visibleAddress(s);
+  check(profile && d.display===await hash(profile.revision),"address_unavailable",404);
+}
 function requireAddress(s,p){
   check(addressStatus(s).enabled && s.address.epoch===p.data.epoch &&
     p.data.fingerprint===s.key.kid,"address_unavailable",404);
@@ -179,23 +229,26 @@ export async function incomingAddress(ctx,input,admit){
   const {s}=await db.read();
   check(addressStatus(s).enabled,"address_unavailable",404);
   if(input.op==="discover"){
-    exactAddressKeys(input,"op site nonce");
+    exactAddressKeys(input,Object.hasOwn(input,"display")?"op site nonce display":"op site nonce");
+    await verifyDisplay(s,input);
     const to=origin(input.site);
     check(to!==home,"own_invite");
-    return sign(s,to,"address.identity",{epoch:s.address.epoch},clock(),identifier(input.nonce));
+    return sign(s,to,"address.identity",{epoch:s.address.epoch,...(input.display?{display:input.display}:{})},clock(),identifier(input.nonce));
   }
   exactAddressKeys(input,"body sig");
   const p=await verify(input,home,clock(),{kind:"address.request"});
   const d=p.data,pin=await hash(p.pub);
-  exactAddressKeys(d,"epoch fingerprint room title scope");
+  exactAddressKeys(d,"epoch fingerprint room title scope"+(Object.hasOwn(d,"display")?" display":""));
+  await verifyDisplay(s,d);
   check(JSON.stringify(p)===input.body && identifier(d.room) && bounded(d.title,60)===d.title &&
     !/[\r\n\t]/.test(d.title) && ["post","negotiate"].includes(d.scope),"bad_invitation");
   requireAddress(s,p);
   // Spend a separate, durable public ingress budget BEFORE any read back.
   // Failed proofs cannot consume slots in the private invitation inbox.
-  await db.change(st=>{
+  await db.change(async st=>{
     const now=clock();
     requireAddress(st,p);
+    await verifyDisplay(st,d);
     const list=(st.addressAttempts??[]).filter(x=>x.until>now);
     check(!list.some(x=>x.id===p.id) && p.exp>now,"replayed_or_expired",409);
     check(list.length<12 && list.filter(x=>x.site===p.from || x.pin===pin).length<3,"invitation_busy",429);
@@ -206,6 +259,7 @@ export async function incomingAddress(ctx,input,admit){
   return db.change(async st=>{
     const now=clock();
     requireAddress(st,p);
+    await verifyDisplay(st,d);
     check(st.addressAttempts?.some(x=>x.id===p.id) && p.exp>now,"replayed_or_expired",409);
     const card=admit(st,p,pin,now);
     return sign(st,p.from,"address.request.ok",{room:d.room,request:card.request},now,p.id);

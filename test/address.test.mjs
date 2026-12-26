@@ -623,3 +623,354 @@ for(const cancel of ["address","legacy"]){
     assert.equal(events.length,2);
   });
 }
+
+// Optional identity on an unlisted invitation. All values are synthetic.
+// Reuse the isolated Workers, canonical origins and owner MCP sessions above.
+const displayName='Juniper & "Aster"';
+const displayLabel="Casey Rowan";
+const addressCard=handle=>"/address-card/"+handle+".png";
+const identityPath=handle=>"/i/"+handle;
+const handlePattern=/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+async function displayArgs(side,label=displayLabel){
+  const {revision}=await side.tool("address_status");
+  const {revision:profileRevision}=await side.tool("profile_status");
+  return {revision,profileRevision,label};
+}
+async function publishDisplay(side,label=displayLabel){
+  await side.tool("set_address_display",await displayArgs(side,label));
+  const status=await side.tool("address_status");
+  assert.equal(status.enabled,true);
+  assert.equal(status.label,label||undefined);
+  if(label){
+    assert.match(status.handle,handlePattern);
+    assert.notEqual(status.handle,status.revision);
+  }else assert.ok(!Object.hasOwn(status,"handle"));
+  return status;
+}
+async function renameProfile(side,name){
+  const {revision,inviteRevision}=await side.tool("profile_status");
+  return side.tool("sync_dot_profile",{origin:side.site,fingerprint:side.fingerprint,
+    revision,inviteRevision,intent:"refresh",name,appearance:"keep"});
+}
+async function anonymousPage(side,path="/"){
+  const response=await side.get(path);
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get("cache-control"),"no-store");
+  assert.equal(response.headers.get("referrer-policy"),"no-referrer");
+  return response.text();
+}
+async function genericHome(side,handle){
+  const html=await anonymousPage(side);
+  assert.doesNotMatch(html,/Synthetic Dot|Juniper|Aster|Casey Rowan|Jordan Vale|address-card\/|data:image\/png/);
+  assert.ok(!html.includes(side.owner)&&!html.includes(side.fingerprint));
+  if(handle)assert.ok(!html.includes(handle));
+  return html;
+}
+async function unavailableHandle(side,handle){
+  for(const path of [identityPath(handle),addressCard(handle)]){
+    const response=await side.get(path);
+    assert.equal(response.status,404);
+    assert.doesNotMatch(await response.text(),/Synthetic Dot|Juniper|Aster|Casey Rowan|Jordan Vale/);
+  }
+}
+async function anonymousFallback(side,oldHandle){
+  await genericHome(side,oldHandle);
+  if(oldHandle)await unavailableHandle(side,oldHandle);
+  const status=await side.tool("address_status");
+  assert.ok(!Object.hasOwn(status,"label")&&!Object.hasOwn(status,"handle"));
+}
+
+test("display publication requires the authenticated owner, enabled address and current profile",async t=>{
+  const {sender,receiver,install,posts,events}=await fixture(t);
+  const name="set_address_display",group=await install("shared",false);
+  const find=async side=>(await side.rpc("tools/list",{})).tools.find(tool=>tool.name===name);
+  const spec=await find(receiver);
+  assert.ok(spec,"The direct owner catalog must include set_address_display");
+  assert.deepEqual([...spec.inputSchema.required].sort(),["label","profileRevision","revision"]);
+  assert.equal(await find(group),undefined);
+  await receiver.enable();
+  await assert.rejects(receiver.tool(name,await displayArgs(receiver)));
+  await anonymousFallback(receiver);
+  await receiver.enable(false);
+  await legacyLink(receiver);
+  await assert.rejects(receiver.tool(name,await displayArgs(receiver)));
+  await anonymousFallback(receiver);
+  const enabled=await receiver.enable();
+  const args=await displayArgs(receiver);
+  const rpc={jsonrpc:"2.0",id:1,method:"tools/call",params:{name,arguments:args}};
+  assert.equal((await receiver.post("/mcp",rpc)).status,401);
+  assert.equal((await (await receiver.post("/mcp",rpc,sender.owner)).json()).error.code,-32001);
+  assert.ok(!(await receiver.post("/mcp",rpc,receiver.owner,sender.site)).ok);
+  for(const path of ["/address","/invite","/api"]){
+    assert.ok(!(await receiver.post(path,{op:name,...args})).ok);
+  }
+  await assert.rejects(receiver.tool(name,{...args,owner:receiver.owner}),/Invalid arguments/);
+  for(const changes of [{revision:uuid()},{profileRevision:uuid()}]){
+    await assert.rejects(receiver.tool(name,{...args,...changes}));
+  }
+  assert.deepEqual(await receiver.tool("address_status"),enabled);
+  await anonymousFallback(receiver);
+  assert.equal(posts.length+events.length,0);
+});
+
+test("address display rejects invalid human labels without publishing or changing revisions",async t=>{
+  const {receiver}=await fixture(t);
+  await legacyLink(receiver);
+  const initial=await receiver.enable();
+  const args=await displayArgs(receiver);
+  for(const label of ["x".repeat(41),"owner@example.invalid","https://example.invalid",
+    "www.example.invalid","A\nB","A\u0000B","A\u202eB","<img src=x>",null,42,{}]){
+    await assert.rejects(receiver.tool("set_address_display",{...args,label}));
+  }
+  assert.deepEqual(await receiver.tool("address_status"),initial);
+  await anonymousFallback(receiver);
+  const before=await publishDisplay(receiver);
+  assert.notEqual(before.revision,initial.revision);
+  await assert.rejects(receiver.tool("set_address_display",{...args,label:""}));
+  await assert.rejects(receiver.tool("set_address",{revision:initial.revision,enabled:false}));
+  assert.deepEqual(await receiver.tool("address_status"),before);
+});
+
+test("only the current unlisted invitation shows the escaped Dot and person together",async t=>{
+  const {receiver,sender,posts,events}=await fixture(t);
+  const {url,revision:inviteRevision}=await legacyLink(receiver);
+  const {pathname,hash}=new URL(url),token=hash.slice(1).split(".")[0];
+  await renameProfile(receiver,displayName);
+  await receiver.enable();
+  await anonymousFallback(receiver);
+  const staticPath="/.well-known/dot-messaging.json";
+  const before=await (await receiver.get(staticPath)).text();
+  const beforeHome=await genericHome(receiver),beforeLegacy=await anonymousPage(receiver,pathname);
+  const {revision,handle}=await publishDisplay(receiver);
+  receiver.restart();
+  assert.equal((await receiver.tool("address_status")).handle,handle);
+  assert.equal(await genericHome(receiver,handle),beforeHome);
+  const legacy=await anonymousPage(receiver,pathname);
+  assert.equal(legacy,beforeLegacy);
+  assert.match(legacy,/Juniper &amp;/);
+  assert.ok(!legacy.includes(displayLabel)&&!legacy.includes(handle));
+  const html=await anonymousPage(receiver,identityPath(handle));
+  const body=html.slice(html.indexOf("<body")).replace(/<[^>]+>/g," ").replace(/\s+/g," ");
+  assert.match(body,/Juniper &amp;/);
+  assert.match(body,/with Casey Rowan/i);
+  assert.ok(!html.includes(displayName));
+  for(const secret of [receiver.owner,receiver.fingerprint,token,inviteRevision,revision,pathname])
+    assert.ok(!html.includes(secret));
+  const og=(html.match(/<meta\b[^>]*\bproperty=["']og:[^>]+>/gi)??[]).join("\n");
+  assert.match(og,/Juniper &amp;/);
+  assert.match(og,/Casey Rowan/);
+  const card=addressCard(handle);
+  assert.ok(og.includes(receiver.site+card));
+  assert.ok(og.includes(receiver.site+identityPath(handle)));
+  const art=await receiver.get(card);
+  assert.equal(art.status,200);
+  assert.equal(art.headers.get("content-type"),"image/png");
+  assert.equal(art.headers.get("cache-control"),"no-store");
+  const bytes=Buffer.from(await art.arrayBuffer());
+  assert.equal(bytes.subarray(0,8).toString("hex"),"89504e470d0a1a0a");
+  assert.deepEqual([bytes.readUInt32BE(16),bytes.readUInt32BE(20)],[1200,630]);
+  await unavailableHandle(receiver,uuid());
+  await unavailableHandle(receiver,revision);
+  for(const path of [card+"?preview=1",card+"/x",identityPath(handle)+"/x"]){
+    assert.ok(!(await receiver.get(path)).ok);
+  }
+  assert.equal((await receiver.get("/admin")).status,401);
+  assert.equal(await (await receiver.get(staticPath)).text(),before);
+  for(const path of ["/invite","/invite.js",staticPath,"/invite/"+("a".repeat(43))]){
+    const text=await (await receiver.get(path)).text();
+    assert.doesNotMatch(text,/Casey Rowan|Juniper|Aster/);
+    assert.ok(!text.includes(handle));
+  }
+  const reply=await receiver.post("/address",{op:"discover",site:sender.site,nonce:uuid()});
+  assert.equal(reply.status,200);
+  const packet=await reply.json();
+  assert.deepEqual(Object.keys(JSON.parse(packet.body).data),["epoch"]);
+  assert.doesNotMatch(JSON.stringify(packet),/Casey Rowan|Juniper|Aster/);
+  assert.ok(!JSON.stringify(packet).includes(handle));
+  assert.equal(posts.length+events.length,0);
+  assert.deepEqual(await sender.tool("inspect_address",{site:receiver.site}),pin(receiver));
+  assert.equal((await receiver.tool("invite_link",{revision:inviteRevision})).url,url);
+  await noTrust(receiver);
+});
+
+test("inspection accepts only an exact live invitation and rechecks the signed origin after reset",async t=>{
+  const {sender,receiver,posts,events,proofs,wire}=await fixture(t);
+  await legacyLink(receiver);
+  await receiver.enable();
+  const first=await publishDisplay(receiver);
+  const url=receiver.site+identityPath(first.handle);
+  const inspect=site=>sender.tool("inspect_address",{site});
+  for(const bad of [url+"/",url+"?x=y",url+"#other",url+"/x",url+"\n",url.slice(0,-1),
+    receiver.site+"/i/not-a-uuid",receiver.site+"/i/00000000-0000-0000-0000-000000000000",
+    receiver.site+"/a/../i/"+first.handle,sender.site+identityPath(first.handle),
+    url.replace("https://","https://x@"),url.replace(".site/",".site.example/")]){
+    await assert.rejects(inspect(bad));
+  }
+  assert.equal(posts.length,0);
+  await assert.rejects(inspect(receiver.site+identityPath(uuid())));
+  const send=wire.post;
+  let captured;
+  wire.post=async(...args)=>{
+    const res=await send(...args);
+    captured=await res.clone().json();
+    return res;
+  };
+  assert.deepEqual(await inspect(url),pin(receiver));
+  assert.ok(captured.sig);
+  wire.post=send;
+  await publishDisplay(receiver,"");
+  await unavailableHandle(receiver,first.handle);
+  await assert.rejects(inspect(url));
+  const next=await publishDisplay(receiver);
+  assert.notEqual(next.handle,first.handle);
+  const fresh=receiver.site+identityPath(next.handle);
+  sender.restart();
+  receiver.restart();
+  await assert.rejects(inspect(url));
+  wire.post=async()=>Response.json(captured);
+  await assert.rejects(inspect(fresh));
+  wire.post=send;
+  assert.deepEqual(await inspect(fresh),pin(receiver));
+  assert.deepEqual(await inspect(receiver.site),pin(receiver));
+  assert.ok(posts.every(x=>x.url===receiver.site+"/address" && x.packet.op==="discover"));
+  assert.equal(new Set(posts.map(x=>x.packet.nonce)).size,posts.length);
+  assert.equal(posts.at(-2).packet.display,sha(next.handle));
+  assert.ok(!Object.hasOwn(posts.at(-1).packet,"display"));
+  assert.ok(![first.handle,next.handle,displayLabel].some(value=>JSON.stringify(posts).includes(value)));
+  assert.equal(events.length+proofs.length,0);
+  await noTrust(sender);
+  await noTrust(receiver);
+});
+
+test("an unlisted invitation binds one signed request to the handle digest and still requires both owners",async t=>{
+  const {sender,receiver,posts,proofs,events}=await fixture(t);
+  await legacyLink(receiver);
+  await receiver.enable();
+  const {handle}=await publishDisplay(receiver);
+  const {inbox}=await receiver.inbox();
+  await receiver.watch(inbox);
+  const observed=await sender.tool("inspect_address",{site:receiver.site+identityPath(handle)});
+  const {room}=await reserve(sender,observed);
+  const {request}=await sender.tool("request_address",{room});
+  assert.equal(posts.length,3);
+  assert.equal(posts[0].packet.display,sha(handle));
+  assert.equal(posts[1].packet.display,sha(handle));
+  const signed=JSON.parse(posts[2].packet.body);
+  assert.equal(signed.kind,"address.request");
+  assert.equal(signed.data.display,sha(handle));
+  assert.deepEqual(proofs,[sender.site+proofRoot+signed.id]);
+  assert.deepEqual(events,[{room:inbox,message:request}]);
+  assert.ok(![handle,displayLabel,"Synthetic Dot"].some(value=>
+    JSON.stringify({posts,proofs,events}).includes(value)));
+  await noTrust(receiver);
+  const {requests}=await receiver.inbox();
+  assert.deepEqual(approval(requests[0]),{request,...pin(sender),room,title,scope:"post"});
+  assert.equal((await receiver.tool("accept_invite",approval(requests[0]))).state,"active");
+});
+
+test("reset during proof prevents admission, and a stale reservation cannot fall back to the bare Site",async t=>{
+  const {sender,receiver,posts,proofs,events,wire}=await fixture(t);
+  await legacyLink(receiver);
+  await receiver.enable();
+  const {handle}=await publishDisplay(receiver);
+  await receiver.watch((await receiver.inbox()).inbox);
+  const observed=await sender.tool("inspect_address",{site:receiver.site+identityPath(handle)});
+  const {room}=await reserve(sender,observed);
+  const proof=wire.proof;
+  wire.proof=async url=>{
+    const result=await proof(url);
+    await publishDisplay(receiver,"");
+    return result;
+  };
+  const send=()=>sender.tool("request_address",{room});
+  await assert.rejects(send());
+  wire.proof=proof;
+  await unavailableHandle(receiver,handle);
+  await assert.rejects(send());
+  await sender.tool("inspect_address",{site:receiver.site});
+  await assert.rejects(send(),/address_changed/);
+  const next=await publishDisplay(receiver);
+  await sender.tool("inspect_address",{site:receiver.site+identityPath(next.handle)});
+  await assert.rejects(send(),/address_changed/);
+  assert.equal(posts.filter(x=>x.packet.sig).length,1);
+  assert.equal(proofs.length,1);
+  assert.deepEqual((await receiver.inbox()).requests,[]);
+  assert.equal(events.length,0);
+  await noTrust(receiver);
+});
+
+test("display edits preserve the approval epoch, sealed invitation, pending card and inbox subscription",async t=>{
+  const {receiver,sender,events}=await fixture(t);
+  const {url,revision}=await legacyLink(receiver);
+  await receiver.enable();
+  const {inbox}=await receiver.inbox();
+  await receiver.watch(inbox);
+  const subs=(await receiver.tool("room_status")).subscriptions;
+  const {room}=await prepare(sender,receiver);
+  const first=await publishDisplay(receiver);
+  const sent=await sender.tool("request_address",{room});
+  const {requests}=await receiver.inbox();
+  assert.equal(requests.length,1);
+  const edited=await publishDisplay(receiver,"Jordan Vale");
+  assert.notEqual(edited.revision,first.revision);
+  assert.notEqual(edited.handle,first.handle);
+  await unavailableHandle(receiver,first.handle);
+  await genericHome(receiver,edited.handle);
+  const updated=await anonymousPage(receiver,identityPath(edited.handle));
+  assert.match(updated,/Jordan Vale/);
+  assert.doesNotMatch(updated,/Casey Rowan/);
+  const cleared=await publishDisplay(receiver,"");
+  assert.notEqual(cleared.revision,edited.revision);
+  receiver.restart();
+  await anonymousFallback(receiver,edited.handle);
+  const legacy=await anonymousPage(receiver,new URL(url).pathname);
+  assert.match(legacy,/Synthetic Dot/);
+  assert.doesNotMatch(legacy,/Casey Rowan|Jordan Vale/);
+  assert.equal((await receiver.tool("invite_link",{revision})).url,url);
+  assert.deepEqual((await receiver.tool("room_status")).subscriptions,subs);
+  assert.deepEqual(await sender.tool("request_address",{room}),sent);
+  assert.deepEqual((await receiver.inbox()).requests,requests);
+  assert.deepEqual(events,[{room:inbox,message:sent.request}]);
+  await noTrust(receiver);
+  assert.equal((await receiver.tool("accept_invite",approval(requests[0]))).state,"active");
+});
+
+test("a changed profile suspends display until a fresh owner decision, even after restart",async t=>{
+  const {receiver}=await fixture(t);
+  const {url,revision:inviteRevision}=await legacyLink(receiver);
+  await receiver.enable();
+  const first=await publishDisplay(receiver);
+  const stale=await displayArgs(receiver);
+  await renameProfile(receiver,displayName);
+  receiver.restart();
+  await anonymousFallback(receiver,first.handle);
+  assert.equal((await receiver.tool("address_status")).enabled,true);
+  assert.equal((await receiver.tool("invite_link",{revision:inviteRevision})).url,url);
+  assert.doesNotMatch(await anonymousPage(receiver,new URL(url).pathname),/Casey Rowan/);
+  const {revision}=await receiver.tool("address_status");
+  await assert.rejects(receiver.tool("set_address_display",{...stale,revision}));
+  const next=await publishDisplay(receiver);
+  assert.notEqual(next.revision,first.revision);
+  assert.notEqual(next.handle,first.handle);
+  assert.match(await anonymousPage(receiver,identityPath(next.handle)),/Juniper &amp;/);
+  await unavailableHandle(receiver,first.handle);
+  const profile=await receiver.tool("profile_status");
+  await receiver.tool("profile_clear",{revision:profile.revision,inviteRevision});
+  await anonymousFallback(receiver,next.handle);
+  assert.equal((await receiver.get(new URL(url).pathname)).status,404);
+});
+
+test("address opt-out immediately removes the label and old artwork without revoking a private invite",async t=>{
+  const {receiver}=await fixture(t);
+  const {url,revision}=await legacyLink(receiver);
+  await receiver.enable();
+  const shown=await publishDisplay(receiver);
+  await receiver.enable(false);
+  await anonymousFallback(receiver,shown.handle);
+  assert.equal((await receiver.tool("invite_link",{revision})).url,url);
+  const page=await anonymousPage(receiver,new URL(url).pathname);
+  assert.match(page,/Synthetic Dot/);
+  assert.doesNotMatch(page,/Casey Rowan/);
+  await receiver.enable();
+  await anonymousFallback(receiver,shown.handle);
+});

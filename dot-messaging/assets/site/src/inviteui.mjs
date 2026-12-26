@@ -56,6 +56,7 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
   // profile, existing private link or browser URL.
   const address=identity.address;
   const byAddress=address?.enabled===true;
+  const handle=byAddress && validRevision(address.handle)?address.handle:null;
   let uncertain=((active || pending || revision!=null) && !validRevision(revision)) ||
     (address!==undefined && (typeof address?.enabled!=="boolean" ||
       ((byAddress || address.revision!=="none") && !validRevision(address.revision))));
@@ -196,7 +197,8 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
       const enabled=!byAddress;
       const title=add(content,"strong",byAddress?"Turn off address requests?":"Allow requests by Site address?");
       add(content,"p",(byAddress?
-        "This cancels pending requests made through your Site address.":
+        "This cancels pending requests made through your Site address."+
+          (handle?" Your identity link will stop working. Saved previews may remain.":""):
         "Anyone with your Site address can request a connection. Both owners must approve before messaging. Requests use your invitation alerts if enabled.")+
         " Private links and existing connections stay unchanged.").id="address-review";
       const row=actions();
@@ -278,8 +280,8 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
         notice.textContent="";
         const only=kind==="link", useAddress=byAddress && !only;
         // The worker serves the dashboard only on its configured origin.
-        // Address sharing uses that origin alone, never a profile field,
-        // current path, query, fragment or sealed private invitation.
+        // Only the verified owner snapshot can supply an identity handle.
+        // Never copy the current path, query, fragment or a profile field.
         if(useAddress && !/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(location.origin)){
           notice.textContent="Open your secure Site to share its address.";
           return;
@@ -304,7 +306,7 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
         if(!stillHere())return;
         // Share a single plain-text payload. Separate URL and text fields
         // can be reordered or dropped by the receiving app.
-        const text=useAddress?"Connect my Dot to "+location.origin:only?link:
+        const text=useAddress?"Connect my Dot to "+location.origin+(handle?"/i/"+handle:""):only?link:
           "Paste this whole message into your private Dot chat.\n\n"+
           "Help me connect to this Dot. If needed, install or update Dot Messaging from willbailey/dots-messaging-skill on GitHub.\n"+link;
         if(kind==="share"){
@@ -319,7 +321,7 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
           if(!stillHere())return;
           // A single-line input would strip the invitation's line breaks.
           const box=field=add(content,"textarea","","dot-url");
-          box.rows=useAddress?2:only?3:7;
+          box.rows=useAddress?(handle?4:2):only?3:7;
           box.readOnly=true;box.autocomplete="off";box.spellcheck=false;
           box.setAttribute("translate","no");
           box.setAttribute("aria-label",useAddress?"Site address invitation":

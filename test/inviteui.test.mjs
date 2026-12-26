@@ -99,6 +99,41 @@ test("address invitations copy and share exactly one Site origin without touchin
   }
 });
 
+test("only an active owner-approved identity handle adds a path to copy and share",async()=>{
+  const handle="20000000-0000-4000-9000-000000000001";
+  const text=addressText+"/i/"+handle;
+  const ui=mount({...active,address:{...address,handle}},readLink);
+  await ui.click("Copy invitation");
+  await ui.click("Share");
+  assert.deepEqual(ui.copied,[text]);
+  assert.deepEqual(ui.shared,[{text}]);
+  assert.deepEqual(ui.calls,[]);
+  assert.ok(!ui.text().includes(handle));
+  ui.click("…");ui.click("Address requests · On");
+  assert.match(ui.text(),/identity link will stop working/);
+  assert.match(ui.text(),/Private links and existing connections stay unchanged/);
+  ui.click("Cancel");
+  await ui.click("Copy private link");
+  assert.deepEqual(ui.copied,[text,url]);
+  ui.nav.clipboard=undefined;
+  await ui.click("Copy invitation");
+  const field=ui.css("dot-url");
+  assert.equal(field.value,text);
+  ui.doc.hide();
+  assert.equal(field.value,"");
+  for(const invalid of [null,{},url,handle+"?x",handle+"#x",handle+"/other",handle.replace("-4","-1")]){
+    const other=mount({...active,address:{...address,handle:invalid}},readLink);
+    await other.click("Copy invitation");
+    await other.click("Share");
+    assert.deepEqual(other.copied,[addressText]);
+    assert.deepEqual(other.shared,[{text:addressText}]);
+    assert.deepEqual(other.calls,[]);
+  }
+  const disabled=mount({...active,address:{...address,handle,enabled:false}},readLink);
+  await disabled.click("Copy invitation");
+  assert.deepEqual(disabled.copied,[invitation(url)]);
+});
+
 test("private links remain a deliberate menu action and never override address sharing",async()=>{
   const ui=mount({...active,address},readLink);
   ui.click("…");

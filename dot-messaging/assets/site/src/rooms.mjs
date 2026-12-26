@@ -311,6 +311,7 @@ export function manage(s, op, a, now, newKey) {
           steering,muted:a.muted===true};
         const checked=s.addressChecks?.find(c=>c.site===site && c.fingerprint===a.fingerprint && c.exp>now);
         if(checked)r.invitation.addressEpoch=checked.epoch;
+        if(checked?.display)r.invitation.display=checked.display;
         if (a.muted) r.mode="off";
       } else check(a.durable===undefined && a.scope===undefined && a.muted===undefined &&
         a.steering===undefined,"explicit_decision_required");
