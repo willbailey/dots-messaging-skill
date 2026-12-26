@@ -52,7 +52,13 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
   let revision=identity.invite.revision, pending=identity.invite.pending===true;
   const validRevision=id=>typeof id==="string" &&
     /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(id);
-  let uncertain=(active || pending || revision!=null) && !validRevision(revision);
+  // Older snapshots have no address setting. Never infer consent from a
+  // profile, existing private link or browser URL.
+  const address=identity.address;
+  const byAddress=address?.enabled===true;
+  let uncertain=((active || pending || revision!=null) && !validRevision(revision)) ||
+    (address!==undefined && (typeof address?.enabled!=="boolean" ||
+      ((byAddress || address.revision!=="none") && !validRevision(address.revision))));
   let unavailable=false,busy=false, closed=false, link="", field=null, generation=0, view="";
   const live=()=>!closed && valid() && !document.hidden;
   function validLink(url) {
@@ -101,7 +107,7 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
     const ready=()=>stillHere() && !busy;
     view=mode==="menu"?"":mode;
     const canClear=name && (profileRevision==="legacy" || validRevision(profileRevision));
-    options.hidden=more.hidden=!canClear && !complete && !active && !pending;
+    options.hidden=more.hidden=!address && !canClear && !complete && !active && !pending;
     more.disabled=uncertain || mode==="loading";
     content.replaceChildren();
     if(!keepNotice)notice.textContent="";
@@ -137,12 +143,16 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
         if(!stillHere())return;
         if(!validRevision(response?.revision) || response.revision===revision || !validLink(response.url))throw Error();
         unavailable=false;pending=false;
+        // A private-link reset only cancels requests made with that link.
+        // Refresh the aggregate count if there can also be address requests.
+        if(byAddress && identity.pending>0)return refresh();
         pendingNotice.textContent="";
         revision=response.revision;
         active=true;
         single=singleUse;
         link=response.url;
         draw();
+        if(byAddress)notice.textContent="Private link ready. Copy it from the menu.";
       },"Invite status unknown. Reopen the Site before trying again.");
     }
     if(uncertain){
@@ -167,20 +177,49 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
           draw(next);
         };
       }
+      if(address)item("Address requests · "+(byAddress?"On":"Off"),"address");
       if(active || pending){
-        if(active && !unavailable)item("Copy link only",()=>useLink("link"));
+        if(active && !unavailable)item(byAddress?"Copy private link":"Copy link only",()=>shareInvitation("link"));
         if(complete)item("Reset link","reset");
         item("Revoke link","revoke",true);
-      }else if(complete)item("Single-use link","once");
+      }else if(complete){
+        if(address)item("Create private link","private");
+        item("Single-use link","once");
+      }
       if(canClear)item("Clear profile","clear",true);
       menu.hidden=false;
       more.setAttribute("aria-expanded","true");
       document.addEventListener("click",outside,true);
       menu.children[0].focus();
     }
+    if(mode==="address"){
+      const enabled=!byAddress;
+      const title=add(content,"strong",byAddress?"Turn off address requests?":"Allow requests by Site address?");
+      add(content,"p",(byAddress?
+        "This cancels pending requests made through your Site address.":
+        "Anyone with your Site address can request a connection. Both owners must approve before messaging. Requests use your invitation alerts if enabled.")+
+        " Private links and existing connections stay unchanged.").id="address-review";
+      const row=actions();
+      action(row,byAddress?"Turn off":"Turn on",()=>run(async()=>{
+        const result=await call("set_address",{enabled,revision:address.revision});
+        if(!stillHere())return;
+        if(result?.enabled!==enabled || !validRevision(result.revision) || result.revision===address.revision)throw Error();
+        close();
+        try{await refresh();}
+        catch{
+          if(valid() && !document.hidden)add(card,"p","Address setting saved. Reopen the Site to check it.");
+        }
+      },"Change unconfirmed. Reopen the Site to check address requests."),byAddress?"danger":"");
+      action(row,"Cancel",()=>draw("menu"));
+      title.tabIndex=-1;
+      title.setAttribute("aria-describedby","address-review");
+      title.focus();
+      return;
+    }
     if(mode==="clear"){
       add(content,"strong","Clear this profile?");
-      add(content,"p","This removes your Dot’s name and avatar from this Site, disables the current invite link and cancels all pending requests. Existing connections stay open.");
+      add(content,"p","This removes your Dot’s name and avatar from this Site, disables the current invite link and cancels all pending requests"+
+        (byAddress?" from that link. Address requests stay on.":".")+" Existing connections stay open.");
       const row=actions();
       action(row,"Confirm removal",()=>run(async()=>{
         const result=await call("profile_clear",{revision:profileRevision,inviteRevision:revision??null});
@@ -195,11 +234,11 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
       action(row,"Cancel",()=>draw("menu"));
       return;
     }
-    if(mode==="reset" || mode==="once"){
-      const replace=mode==="reset";
-      add(content,"strong",replace?"Replace this invite?":"Create a single-use invite?");
-      add(content,"p",replace?"The old link will stop working immediately. This cancels all pending requests from that link. Existing connections stay open. New previews show your Dot’s profile.":
-        "Link previews show your Dot’s profile. Only one connection request is allowed. Both owners still approve messaging.");
+    if(mode==="reset" || mode==="once" || mode==="private"){
+      const replace=mode==="reset",singleUse=mode==="once";
+      add(content,"strong",replace?"Replace this private link?":singleUse?"Create a single-use invite?":"Create a private link?");
+      add(content,"p",replace?"The old link will stop working immediately. This cancels all pending requests from that link. Existing connections stay open. New previews show your Dot’s profile."+(byAddress?" Address requests stay on.":""):
+        "Link previews show your Dot’s profile. "+(singleUse?"Only one connection request is allowed.":"Anyone with this link can request a connection until you revoke it.")+" Both owners still approve messaging.");
       let once;
       if(replace){
         const opt=add(content,"label","Single use","dot-option");
@@ -207,19 +246,21 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
         once.type="checkbox";once.checked=single;
       }
       const row=actions();
-      action(row,replace?"Replace link":"Create single-use link",()=>create(!replace || once.checked===true,replace),"");
+      action(row,replace?"Replace link":singleUse?"Create single-use link":"Create link",()=>create(replace?once.checked===true:singleUse,replace),"");
       action(row,"Cancel",()=>draw());
       return;
     }
     if(mode==="revoke"){
-      add(content,"strong","Revoke this link?");
-      add(content,"p","This cancels all pending requests from that link. Existing connections stay open.");
+      add(content,"strong","Revoke this private link?");
+      add(content,"p","This cancels all pending requests from that link. Existing connections stay open."+(byAddress?" Address requests stay on.":""));
       const row=actions();
       action(row,"Confirm revocation",()=>run(async()=>{
         const result=await call("invite_revoke",{revision});
         if(!stillHere())return;
         if(result?.revoked!==true)throw Error();
-        link="";pending=false;pendingNotice.textContent="";
+        link="";pending=false;
+        if(byAddress && identity.pending>0)return refresh();
+        pendingNotice.textContent="";
         revision=null;active=false;single=false;
         draw();
         notice.textContent="Invite link revoked.";
@@ -229,13 +270,21 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
     }
     // Only a deliberate action requests the sealed link. Serialize clipboard
     // writes so an earlier request cannot overwrite a newer selection.
-    async function useLink(kind){
+    async function shareInvitation(kind){
       if(!ready())return;
       busy=true;
       try{
         eraseField();
         notice.textContent="";
-        if(!link){
+        const only=kind==="link", useAddress=byAddress && !only;
+        // The worker serves the dashboard only on its configured origin.
+        // Address sharing uses that origin alone, never a profile field,
+        // current path, query, fragment or sealed private invitation.
+        if(useAddress && !/^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(location.origin)){
+          notice.textContent="Open your secure Site to share its address.";
+          return;
+        }
+        if(!useAddress && !link){
           try{
             const response=await call("invite_link",{revision});
             if(!stillHere())return;
@@ -255,8 +304,7 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
         if(!stillHere())return;
         // Share a single plain-text payload. Separate URL and text fields
         // can be reordered or dropped by the receiving app.
-        const only=kind==="link";
-        const text=only?link:
+        const text=useAddress?"Connect my Dot to "+location.origin:only?link:
           "Paste this whole message into your private Dot chat.\n\n"+
           "Help me connect to this Dot. If needed, install or update Dot Messaging from willbailey/dots-messaging-skill on GitHub.\n"+link;
         if(kind==="share"){
@@ -271,10 +319,11 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
           if(!stillHere())return;
           // A single-line input would strip the invitation's line breaks.
           const box=field=add(content,"textarea","","dot-url");
-          box.rows=only?3:7;
+          box.rows=useAddress?2:only?3:7;
           box.readOnly=true;box.autocomplete="off";box.spellcheck=false;
           box.setAttribute("translate","no");
-          box.setAttribute("aria-label",(single?"Single-use":"Private")+(only?" invitation link":" invitation"));
+          box.setAttribute("aria-label",useAddress?"Site address invitation":
+            (single?"Single-use":"Private")+(only?" invitation link":" invitation"));
           box.value=text;
           box.onclick=()=>{if(ready() && field===box)box.select();};
           box.focus();box.select();
@@ -282,11 +331,14 @@ export function identityPanel({parent,call,add,valid,identity,refresh}) {
         }
       }finally{busy=false;}
     }
-    if(active && !unavailable){
+    if(byAddress || (active && !unavailable)){
       const row=add(content,"div","","dot-link");
-      action(row,"Copy invitation",()=>useLink("invite"),"");
-      if(typeof navigator.share==="function")action(row,"Share",()=>useLink("share"));
-      if(single)add(content,"p","Single-use link");
+      action(row,"Copy invitation",()=>shareInvitation("invite"),"");
+      if(typeof navigator.share==="function")action(row,"Share",()=>shareInvitation("share"));
+      if(!byAddress && (single || address))add(content,"p",single?"Single-use link":"Private link");
+      if(byAddress && unavailable)add(content,"p","Your earlier private link still works. Reset it to get a new one.");
+    }else if(address && !active && !pending){
+      action(actions(),"Allow address requests",()=>draw("address"),"");
     }else if(active){
       add(content,"p","Your earlier link still works. Reset it to get a new one.");
     }else if(pending){
@@ -353,7 +405,7 @@ export const inviteStyles=`
 .dot-card button.secondary,.dot-card button.danger{background:#fff;color:#222;border:1px solid #ccc}
 .dot-card button.dot-more{font-size:1.3rem;line-height:1;display:grid;place-items:center;background:#f4f4f4;border:none;color:#181818;min-width:44px;padding:0 .6rem .42rem}
 .dot-options{position:relative;flex:none}
-.dot-menu{position:absolute;right:0;top:calc(100% + .38rem);z-index:2;width:min(11.5rem,calc(100vw - 3.5rem));max-height:max(5rem,calc(100dvh - 9rem));overflow:auto;background:#fff;border:1px solid #e6e6e6;border-radius:.9rem;box-shadow:0 4px 18px #00000012,0 1px 4px #00000008;padding:.3rem}
+.dot-menu{position:absolute;right:0;top:calc(100% + .38rem);z-index:2;width:min(13.5rem,calc(100vw - 3.5rem));max-height:max(5rem,calc(100dvh - 9rem));overflow:auto;background:#fff;border:1px solid #e6e6e6;border-radius:.9rem;box-shadow:0 4px 18px #00000012,0 1px 4px #00000008;padding:.3rem}
 .dot-card .dot-menu button[role=menuitem]{width:100%;text-align:left;border:0;border-radius:.6rem;font-weight:500;font-size:.92rem;padding:.55rem .75rem;overflow-wrap:anywhere}
 .dot-card .dot-menu button.danger{color:#b11b24}
 .dot-card button:not(:disabled):hover{background:#444}

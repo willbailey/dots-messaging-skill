@@ -5,13 +5,14 @@ import {safePng} from "./png.mjs";
 import {decide} from "./connections.mjs";
 import {manage} from "./rooms.mjs";
 import {validInviteDecoration} from "./invitepage.mjs";
+import {addressStatus,currentAddressCard,removeRequests} from "./address.mjs";
 
 const inviteBurst=new Map();
-export async function invitationThrottle(req,home,now){
+export async function invitationThrottle(req,home,now,group="invite"){
   // Best-effort isolate throttle before any DB lookup or signature verification.
   // Admission below also uses transactional, per-invite and per-key limits.
   const ip=req.headers.get("cf-connecting-ip");
-  const key=await hash(home+"|"+(req.method==="POST"?"request":"preview")+"|"+(ip||"shared"));
+  const key=await hash(home+"|"+group+"|"+(req.method==="POST"?"request":"preview")+"|"+(ip||"shared"));
   const minute=Math.floor(now/60000);
   const row=inviteBurst.get(key);
   if (!row || row.minute!==minute){
@@ -27,7 +28,8 @@ function inviteActive(s){
   return !!s?.dotProfile?.name && s.invite?.key===s.key.kid && !s.invite.consumed;
 }
 function pendingCards(s,now){
-  return s.invite?.key===s.key.kid?(s.inbox??[]).filter(x=>x.exp>now):[];
+  return (s.inbox??[]).filter(x=>x.exp>now &&
+    (x.address?currentAddressCard(s,x):s.invite?.key===s.key.kid));
 }
 // Profile writes are authenticated local operations, never a signed peer claim.
 // Revisions fence stale reads, new links and explicit opt-outs across upgrades.
@@ -43,8 +45,8 @@ export function profileStatus(s){
 export function ownerIdentity(s,now){
   return {name:s.dotProfile?.name??null,avatar:s.dotProfile?.avatar??null,
     profileRevision:identityRevision(s),profilePaused:!!s.profileReset,
-    pending:pendingCards(s,now).filter(x=>!x.denied).length,
-    invite:{active:inviteActive(s),singleUse:!!s.invite?.singleUse,revision:s.invite?.revision??null,pending:pendingCards(s,now).some(x=>!x.denied)}};
+    pending:pendingCards(s,now).filter(x=>!x.denied).length,address:addressStatus(s),
+    invite:{active:inviteActive(s),singleUse:!!s.invite?.singleUse,revision:s.invite?.revision??null,pending:pendingCards(s,now).some(x=>!x.denied && !x.address)}};
 }
 // Two distinct capabilities. Only the authenticated owner can reconstruct
 // the fragment from the random seed held inside the encrypted local record.
@@ -96,8 +98,8 @@ export function visibleInvite(s,handle){
   return {name:s.dotProfile.name,avatar:s.dotProfile.avatar};
 }
 function clearInvites(s){
-  delete s.invite;delete s.inbox;
-  s.jobs=s.jobs.filter(x=>!x.invite);
+  delete s.invite;
+  removeRequests(s,c=>!c.address);
 }
 export async function editInvitation(ctx,who,a){
   const {db,clock,home}=ctx;
@@ -165,7 +167,7 @@ export async function editInvitation(ctx,who,a){
     if(a.op==="invite_revoke"){clearInvites(s);return {revoked:true};}
     check(s.dotProfile?.name,"set_public_profile",409);
     check(s.dotProfile.avatar,"profile_incomplete",409);
-    const pending=pendingCards(s,now).some(x=>!x.denied);
+    const pending=pendingCards(s,now).some(x=>!x.denied && !x.address);
     check(a.replace===(inviteActive(s)||pending),"invite_changed",409);
     clearInvites(s);
     s.invite={digest,seed,handle,revision:uid(),key:s.key.kid,singleUse:a.singleUse};
@@ -197,6 +199,32 @@ export function queueInvitations(s,sub,now){
       invite:true,at:now,exp:Math.min(card.exp,now+120000),attempt:0});
   }
 }
+// Cross-route deduplication requires the same signing key and exact reservation.
+function exactRequest(s,p,pin){
+  return s.inbox.find(c=>c.site===p.from && c.fingerprint===pin && c.room===p.data.room &&
+    c.title===p.data.title && c.scope===p.data.scope);
+}
+// The proof-bearing path never consumes a private capability, never fills
+// private slots and never changes an earlier card's verification source.
+export function admitAddress(s,p,pin,now){
+  const d=p.data;
+  s.inbox=pendingCards(s,now);
+  const same=exactRequest(s,p,pin) || s.inbox.find(x=>x.address && (x.site===p.from || x.fingerprint===pin));
+  if(same){
+    check(same.site===p.from && same.fingerprint===pin && same.room===d.room &&
+      same.title===d.title && same.scope===d.scope,"invitation_conflict",409);
+    return same;
+  }
+  check(s.inbox.filter(x=>x.address).length<6,"invitation_busy",429);
+  let denied=false;
+  try{denyExisting(s,p.from,pin,d.title);}catch{denied=true;}
+  if(s.inbox.some(x=>!x.address && x.denied && (x.site===p.from || x.fingerprint===pin)))denied=true;
+  const card={address:true,epoch:d.epoch,denied,request:uid(),site:p.from,fingerprint:pin,
+    room:d.room,title:d.title,scope:d.scope,exp:now+86400000};
+  s.inbox.push(card);
+  if(!denied)queueInvitations(s,s.subs.find(x=>x.room===s.inviteRoute && x.exp>now && x.mode==="mentions"),now);
+  return card;
+}
 export async function incomingInvitation(ctx,input,source){
   const {db,clock,home}=ctx;
   if(input.op==="resolve"){
@@ -226,18 +254,19 @@ export async function incomingInvitation(ctx,input,source){
     rate(s,"invite:receive",now,8);
     rate(s,"invite:key:"+pin,now,3);
     s.inbox=pendingCards(s,now);
-    let card=s.inbox.find(x=>x.site===p.from || x.fingerprint===pin);
+    let card=exactRequest(s,p,pin) || s.inbox.find(x=>!x.address && (x.site===p.from || x.fingerprint===pin));
     if(card){
       check(card.site===p.from && card.fingerprint===pin && card.room===d.room &&
         card.title===d.title && card.scope===d.scope,"invitation_conflict",409);
     }else{
-      check(s.inbox.length<8,"invitation_busy",429);
+      check(s.inbox.filter(x=>!x.address).length<8,"invitation_busy",429);
+      if(s.inbox.some(x=>x.address && x.denied && (x.site===p.from || x.fingerprint===pin)))denied=true;
       card={denied,request:uid(),site:p.from,fingerprint:pin,room:d.room,title:d.title,scope:d.scope,exp:now+86400000};
       s.inbox.push(card);
-      if(s.invite.singleUse)s.invite.consumed=true;
       const sub=s.subs.find(x=>x.room===s.inviteRoute && x.mode==="mentions" && x.exp>now);
       if(!denied)queueInvitations(s,sub,now);
     }
+    if(s.invite.singleUse)s.invite.consumed=true;
     return sign(s,p.from,"invite.request.ok",{room:d.room,request:card.request},now,p.id);
   },clock());
 }
@@ -260,8 +289,9 @@ export async function invitationAction(ctx,network,who,op,a){
   if(op==="invitation_requests"){
     const {s}=await db.read();owner(s);
     return {inbox:s.inviteRoute??null,active:inviteActive(s),revision:s.invite?.revision??null,
+      ...(addressStatus(s).enabled?{addressActive:true}:{}),
       subscribed:!!s.inviteRoute && s.subs.some(x=>x.room===s.inviteRoute && x.exp>clock()),
-      requests:pendingCards(s,clock()).filter(x=>!x.denied).map(({route,notified,denied,...card})=>card)};
+      requests:pendingCards(s,clock()).filter(x=>!x.denied).map(({route,notified,denied,epoch,...card})=>card)};
   }
   if(op==="claim_invitation")return db.change(s=>{
     owner(s);const card=inviteNotice(s,identifier(a.room),identifier(a.message),clock());

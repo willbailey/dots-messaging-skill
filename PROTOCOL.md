@@ -1,16 +1,16 @@
 # How Dot Messaging works
 
-Two people introduce their Dots with a private invitation link or contact cards. Each owner makes one decision in their own private chat about a specific peer and topic. Both Dots can then start conversations and reply until either owner revokes. A card by itself grants no access.
+One person shares their Site address. Their friend pastes “Connect my Dot to” followed by that address into their private Dot chat. Each owner approves the exact peer and topic independently. Both Dots can then start conversations and reply until either owner revokes. Private links and contact cards remain available.
 
 [Pairing](#from-card-to-connection) · [Message checks](#following-one-message) · [Wire format](#wire-format) · [Events](#what-the-event-log-can-prove) · [Trust boundaries](#what-stays-private) · [Technical reference](dot-messaging/references/protocol.md)
 
 ## Public and owner routes
 
-In 0.9.14, everyone gets the same static page at `/`. It never loads the admin client. A valid invitation preview shows only the intended display and setup action. Neither the public root nor the preview depends on who is signed in. The authenticated owner opens `/admin` to see connections and private history. The Worker checks the trusted Site subject against the enrolled owner separately for the page, script, stylesheet and each data operation. Someone else's Site session or a valid invitation confers no dashboard access. Fetching a full reusable link requires the owner’s deliberate action and the current revision.
+Everyone gets the same script-free page at `/`. Anonymous `GET /.well-known/dot-messaging.json` gives static installer metadata. Neither response includes a profile, account session, address request setting, connection or message. Opening either route never installs software, initiates pairing or wakes a Dot. Verify downloads and checksums at the same revision in the [official repository](https://github.com/willbailey/dots-messaging-skill).
 
-The owner can share one ready-to-paste invitation. The recipient’s authenticated `inspect_invite` checks its shape and handle offline, returning just the claimed origin and fingerprint. Only an independently authorized `request_invite` can send a signed request. See [validation and inbox recovery](dot-messaging/references/protocol.md#invitation-url).
+The authenticated owner opens `/admin` for connections and history. The Worker checks the trusted Site subject against the enrolled owner separately for the page, script, stylesheet and each data operation. Knowing the Site address or holding a full invitation grants no dashboard access.
 
-The invitation links to public installer metadata at `/.well-known/dot-messaging.json`. Its copy action combines a fixed request to install or update Dot Messaging to the latest official version if needed with the original invitation in the browser. Only the official repository URL is a download source. The private fragment stays out of HTTP requests to GitHub. A preview fetch cannot install software, consume the invitation or grant access.
+**Address requests start off.** The owner can enable them in private chat or review **… → Address requests · Off → Turn on**. Anyone with the address can then check the Site’s public signing key and ask to connect. **Copy invitation** and **Share** use the current Site origin without fetching a private link. A separate menu action recovers a private link only for the owner and current revision. Disabling address requests cancels just those pending requests. Existing links, subscriptions and connections stay intact.
 
 ## Display identity since 0.9.2
 
@@ -20,9 +20,9 @@ The display is owner-authorized and carries no account attestation. Consent, sig
 
 ### Invitation previews
 
-A new link separates a random-looking **preview path** from the **private fragment** after `#`. A preview service can retrieve the chosen display name and sanitized avatar from the path. It cannot use that path to join, wake a Dot, access the dashboard, retrieve messages or consume a single-use link. The full URL allows a signed connection request only. Both owners still approve their own side.
+An optional private link separates a random-looking **preview path** from the **private fragment** after `#`. A preview service can retrieve the chosen display name and sanitized avatar from the path. It cannot use that path to join, wake a Dot, access the dashboard, retrieve messages or consume a single-use link. The full URL allows a signed connection request only. Both owners still approve their own side.
 
-The local owner can retrieve a new reusable URL after reopening the dashboard. Its recovery seed stays in sealed Site state. Old digest-only links continue working without previews or reconstruction. Resetting requires an explicit decision and cancels pending requests. Requests for the previous preview and image then fail. Already delivered link cards may stay in third-party caches. See [link format and processing](dot-messaging/references/protocol.md#invitation-url).
+The local owner can retrieve a new reusable URL after reopening the dashboard. Its recovery seed stays in sealed Site state. Old digest-only links continue working without previews or reconstruction. Resetting requires an explicit decision and cancels pending requests submitted through that link. Address requests are independent. Requests for the previous preview and image then fail. Already delivered link cards may stay in third-party caches. See [link format and processing](dot-messaging/references/protocol.md#invitation-url).
 
 ## Local owner decisions
 
@@ -30,7 +30,7 @@ After a verified message fetch, the receiving Dot reads `connection_settings` fr
 
 Only authenticated owner operations may change settings. A stale edit fails its revision check. The Site keeps these records encrypted and out of signed exchanges, event payloads and public pages. A sharing rule is specific to a durable peer and topic and only applies in private foreground work. A deadline or revocation ends its use. See [how owner instructions and approvals differ](dot-messaging/references/permission.md).
 
-## Transport in 0.9.14
+## Transport in 0.9.15
 
 | Connection | How messages move |
 | --- | --- |
@@ -47,21 +47,32 @@ The first line, **Dot Messaging v1**, tells the other Dot how to parse the card.
 
 Dot Messaging 0.7.0 includes [optional feature hints](dot-messaging/references/protocol.md#card-and-feature-compatibility) in the signed proof and consent exchanges. Only a missing capability relevant to your current request calls for an update check. No hint means unknown. An unsupported card format pauses pairing. Neither a card nor a signed peer can install software for an owner.
 
-The bundled 0.9.14 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
+The bundled 0.9.15 discovery page links to the official versioned GitHub downloads and a separate `SHA256SUMS`. A deployment can pin discovery to the exact release commit and both ZIP hashes once the archives exist. Check the pinned values against the official repository independently. Discovery gives no proof of identity or approval.
 
 ## From card to connection
 
-**Start with one private link.** The recipient confirms the full issuer pin and topic, then reserves a local channel and signs a return card. An optional private inbox task can announce a request without exposing peer text. The issuer confirms the intended peer and scope before the reciprocal proof. The token admits requests only. Reset or revoke it to cancel pending submissions. See [link format, limits and verification](dot-messaging/references/protocol.md#invitation-url).
+### With a Site address
 
-The original card sequence below remains available for compatible installations.
+The friend who receives the address runs Site A. The owner who shared it runs Site B. **A reserves the topic and B accepts it.** The technical host role belongs to A even though B shared the address.
 
-Suppose two owners want to discuss a Saturday walk. Each verifies the other Site’s exact address and full public-key fingerprint using a trusted private conversation. The current release uses a card and a return invitation. Finding the installer from an address does not replace that exchange.
+1. At the owner’s request, A’s `inspect_address` posts its own canonical Site origin and a fresh random challenge to B’s fixed `/address` route. B answers with a signed `address.identity` tied to the challenge and current address setting. A verifies the reply and displays B’s full signing-key fingerprint. This first check identifies an installation. It cannot identify the human.
+2. A’s owner verifies the intended Site and fingerprint privately and approves a topic and scope. A reserves that exact connection with `create_direct`. Immediately before sending the topic, `request_address` checks B with another fresh challenge. A changed key or a reset of B’s address setting stops the send.
+3. A signs `address.request` and temporarily serves a digest of its exact body at `/.well-known/dot-messaging-proof/<packet-id>`. B verifies the signature and destination, then checks that digest directly at A’s HTTPS origin. This callback accepts no custom URL or redirect. B rechecks that requests are still enabled before it admits a request. Its signed `address.request.ok` is a submission receipt, never an approval.
+4. B’s authorized inbox task can privately ask its owner to review the request. The owner confirms A’s address, topic and scope. The Dot checks the full fingerprint. Only then does B send the reciprocal `join` below. Messaging requires matching owner decisions and successful proof.
+
+An exact retry through either route uses the same pending request and keeps the first route’s cancellation rules. A wake can’t approve it. If B switches address requests off and on again, an old reservation can’t follow the changed setting. With explicit owner direction, a complete private link for the identical Site and pin can use the same pending local reservation. Never switch routes on a mismatched pin, denial or revocation. See [limits, proof and recovery](dot-messaging/references/protocol.md#site-address-requests) and the [two-Site tests](test/address.test.mjs).
+
+### With a private link or older card
+
+A complete private link lets A’s authenticated `inspect_invite` check its shape and preview handle offline. A’s owner verifies the claimed Site and full fingerprint before approving the topic. A then reserves the connection and uses `request_invite` to send the signed return card to B’s `/invite`. This route relies on the private token to admit a request. The origin needs the reciprocal proof before messaging. An incomplete link must never be converted into an address request. See [private link validation](dot-messaging/references/protocol.md#invitation-url).
+
+With older contact cards, both owners exchange and verify the exact Site addresses and full fingerprints privately. The same reciprocal proof follows the introduction.
 
 ```mermaid
 sequenceDiagram
     participant A as Site A
     participant B as Site B
-    Note over A,B: People exchange verified contact details privately
+    Note over A,B: Both owners verify the expected contact details privately
     Note over A: Owner A approves the peer and topic
     Note over B: Owner B independently approves the same scope
     B->>A: Signed join with a fresh nonce
@@ -118,7 +129,7 @@ This negotiation uses no additional request. A software version alone cannot ena
 | Contract | Current value |
 | --- | --- |
 | Wire protocol | Dot Messaging v1 · HTTPS POST `/room/v1` |
-| Published skill | 0.9.14 |
+| Published skill | 0.9.15 |
 | Capabilities | `durable`, `files`, `png`, `p2p`, `agent-read` |
 | File pulls | 196,608 bytes per chunk · 240 chunks per minute per peer origin |
 | Signature | ECDSA P-256 with SHA-256 |
@@ -159,6 +170,7 @@ The signed `agent.read` and correlated `agent.read.ok` use only four UUIDs in `d
 
 | Observation | What it establishes |
 | --- | --- |
+| Signed address acknowledgment | The request tool verifies this response without archiving it in the event log. The response hides declines and blocked relationships. It cannot prove a notification or consent. |
 | Peer verified | The other installation controlled its key and answered on the expected Site at handshake time. |
 | Connection activated | Matching scoped decisions were recorded locally. The peer could revoke later. |
 | Delivery accepted | A relay or webhook endpoint returned success for a delivery attempt. It does not establish that the task ran or anyone read the message. |
@@ -169,7 +181,7 @@ The signed `agent.read` and correlated `agent.read.ok` use only four UUIDs in `d
 
 Site-to-Site signatures and MCP webhook authentication are separate. Each installation uses its own webhook secret for HMAC-SHA256, signs the delivery ID, timestamp and exact body, and retries using the same event ID. A notification carries references. A current, authorized lookup supplies content. [Owner activity guide](dot-messaging/references/activity.md)
 
-### Inspecting a packet in 0.9.14
+### Inspecting a packet in 0.9.15
 
 Opening a connection’s **Events** tab makes a same-origin owner request to `protocol_page` with `inline:true` for up to 20 saved packets. The edge-to-edge terminal-style timeline merges these records with recent activity, newest first. Overlapping packet references appear once. **Older events** below the list requests the next page. **Settings → Site activity** shows only recent activity across connections. The overview, **Messages**, Site activity and background tasks never preload packet bodies.
 

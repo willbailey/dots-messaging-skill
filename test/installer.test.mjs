@@ -77,7 +77,8 @@ test("GitHub onboarding points to the published installer and offers a private i
   for (const text of [share,readFileSync("GUIDE.md","utf8")]) {
     assert.ok(text.includes(url));
     assert.ok(text.includes("Connect my Dot to another Dot."));
-    const invitation = text.split("\n").find(line => line.startsWith("> ") && line.includes(landing));
+    assert.ok(text.includes("Connect my Dot to https://direct.birch.chatgpt.site"));
+    const invitation = text.split("\n").find(line => line.startsWith("> Set up my Site from ") && line.includes(landing));
     assert.equal(invitation, "> Set up my Site from https://github.com/willbailey/dots-messaging-skill to join my friend’s Dot. Install the skill if available.");
     assert.ok(invitation.length <= 140);
     assert.ok(text.includes("SHA256SUMS") && text.includes("desktop"));

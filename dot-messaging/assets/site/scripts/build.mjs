@@ -38,6 +38,7 @@ for (const file of [
   "discovery",
   "log",
   "savedfile",
+  "address",
   "invites",
   "invitepage",
   "inviteart",

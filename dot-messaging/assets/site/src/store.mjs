@@ -149,6 +149,9 @@ export function audit(s, action, room, subject, at, source) {
   s.audit.length = Math.min(s.audit.length, 120);
 }
 function prune(s, now) {
+  if(s.addressChecks)s.addressChecks=s.addressChecks.filter(x=>x.exp>now);
+  if(s.addressProofs)s.addressProofs=s.addressProofs.filter(x=>x.exp>now);
+  if(s.addressAttempts)s.addressAttempts=s.addressAttempts.filter(x=>x.until>now);
   // Direct payloads are a delivery buffer. Reads also enforce this cutoff.
   for (const r of s.rooms)
     if (r.direct) r.messages = r.messages.filter((m) => m.at + 900000 > now);

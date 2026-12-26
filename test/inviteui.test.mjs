@@ -63,12 +63,135 @@ function mount(overrides={},respond=()=>({url,revision}),siteOrigin=origin,optio
 }
 
 const active={invite:{active:true,singleUse:false,revision:prior,pending:false}};
+const address={enabled:true,revision:profileRevision};
+const addressText="Connect my Dot to "+origin;
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 function readLink(action,args){
   assert.equal(action,"invite_link");
   assert.deepEqual(args,{revision:prior});
   return {url,revision:prior};
 }
+
+test("address invitations copy and share exactly one Site origin without touching the private link",async()=>{
+  for(const state of [active,{name:null,avatar:null,profilePaused:true,profileRevision:"none"},
+    {invite:{...active.invite,singleUse:true}},{invite:{...active.invite,active:false,pending:true,singleUse:true}}]){
+    const ui=mount({...state,address},readLink);
+    await ui.click("Copy invitation");
+    await ui.click("Share");
+    assert.deepEqual(ui.copied,[addressText]);
+    assert.deepEqual(ui.shared,[{text:addressText}]);
+    assert.deepEqual(ui.calls,[]);
+    assert.ok(!ui.text().includes(origin));
+    ui.nav.clipboard=undefined;
+    await ui.click("Copy invitation");
+    const field=ui.css("dot-url");
+    assert.equal(field.value,addressText);
+    assert.equal(field["aria-label"],"Site address invitation");
+    assert.ok(field.selected && field.readOnly && field.focused);
+    ui.doc.hide();
+    assert.equal(field.value,"");
+  }
+  for(const source of ["null",origin.replace("https:","http:"),origin+"/admin",origin+"?q",origin+"#key","https://name@host.invalid"]){
+    const ui=mount({...active,address},readLink,source);
+    await ui.click("Copy invitation");
+    await ui.click("Share");
+    assert.deepEqual([ui.calls,ui.copied,ui.shared],[[],[],[]]);
+  }
+});
+
+test("private links remain a deliberate menu action and never override address sharing",async()=>{
+  const ui=mount({...active,address},readLink);
+  ui.click("…");
+  assert.deepEqual(ui.css("dot-menu").children.map(n=>n.textContent),
+    ["Address requests · On","Copy private link","Reset link","Revoke link","Clear profile"]);
+  assert.deepEqual(ui.calls,[]);
+  await ui.click("Copy private link");
+  await ui.click("Copy invitation");
+  await ui.click("Share");
+  assert.deepEqual(ui.calls,[["invite_link",{revision:prior}]]);
+  assert.deepEqual(ui.copied,[url,addressText]);
+  assert.deepEqual(ui.shared,[{text:addressText}]);
+  ui.click("…");
+  ui.click("Clear profile");
+  assert.match(ui.text(),/Address requests stay on/);
+  const fresh=mount({address});
+  fresh.click("…");
+  fresh.click("Create private link");
+  assert.match(fresh.text(),/Link previews show/);
+  assert.deepEqual(fresh.calls,[]);
+  await fresh.click("Create link");
+  await fresh.click("Copy invitation");
+  fresh.click("…");
+  await fresh.click("Copy private link");
+  assert.deepEqual(fresh.copied,[addressText,url]);
+  assert.deepEqual(fresh.calls,[["invite_create",{singleUse:false,replace:false}]]);
+  const legacy=mount({...active,address},()=>({revision:prior,unavailable:true}));
+  legacy.click("…");
+  await legacy.click("Copy private link");
+  assert.match(legacy.text(),/earlier private link still works/);
+  await legacy.click("Copy invitation");
+  assert.deepEqual(legacy.copied,[addressText]);
+});
+
+test("changing address requests is a reviewed revision-fenced owner choice, independent of private links",async()=>{
+  for(const enabled of [false,true]){
+    const setting=enabled?address:{enabled:false,revision:"none"};
+    const ui=mount({...active,address:setting},()=>({enabled:!enabled,revision}));
+    const item=enabled?"Address requests · On":"Address requests · Off";
+    const save=enabled?"Turn off":"Turn on";
+    ui.click("…");ui.click(item);
+    assert.match(ui.text(),enabled?/cancels pending requests made through your Site address/:
+      /Anyone with your Site address can request a connection. Both owners must approve before messaging/);
+    assert.match(ui.text(),/Private links and existing connections stay unchanged/);
+    const stale=ui.get(save);
+    ui.click("Cancel");
+    await stale.click();
+    assert.deepEqual(ui.calls,[]);
+    ui.click(item);
+    const confirm=ui.get(save);
+    await Promise.all([confirm.click(),confirm.click()]);
+    assert.deepEqual(ui.calls,[["set_address",{enabled:!enabled,revision:setting.revision}]]);
+    assert.equal(ui.state.refreshes,1);
+    assert.deepEqual([ui.copied,ui.shared],[[],[]]);
+  }
+  const disabled={enabled:false,revision:"none"};
+  const legacy=mount({...active,address:disabled},readLink);
+  assert.match(legacy.text(),/Private link/);
+  await legacy.click("Copy invitation");
+  assert.deepEqual(legacy.copied,[invitation(url)]);
+  const fresh=mount({address:disabled,name:null,avatar:null,profileRevision:"none"});
+  assert.equal(fresh.get("Copy invitation"),undefined);
+  fresh.click("Allow address requests");
+  assert.ok(fresh.get("Turn on"));
+  assert.deepEqual(fresh.calls,[]);
+});
+
+test("uncertain or superseded address edits cannot trigger sharing or update an expired view",async()=>{
+  for(const response of [null,{enabled:false,revision:address.revision},{enabled:true,revision},{enabled:false,revision:url}]){
+    const ui=mount({...active,address},()=>response);
+    ui.click("…");ui.click("Address requests · On");
+    const save=ui.get("Turn off");
+    await save.click();
+    assert.match(ui.text(),/Change unconfirmed/);
+    assert.ok(!ui.text().includes(url) && !ui.get("Copy invitation"));
+    await save.click();
+    assert.equal(ui.calls.length,1);
+    assert.equal(ui.state.refreshes,0);
+  }
+  for(const invalid of [null,{enabled:"yes",revision},{enabled:true,revision:"bad"},{enabled:true,revision:"none"}]){
+    const ui=mount({...active,address:invalid});
+    assert.ok(!ui.get("Copy invitation") && ui.get("…").disabled);
+  }
+  const pending=Promise.withResolvers(),ui=mount({...active,address},()=>pending.promise);
+  const staleCopy=ui.get("Copy invitation");
+  ui.click("…");ui.click("Address requests · On");
+  const save=ui.click("Turn off");
+  ui.doc.hide();
+  pending.resolve({enabled:false,revision});
+  await save;await staleCopy.click();
+  assert.equal(ui.state.refreshes,0);
+  assert.deepEqual(ui.copied,[]);
+});
 
 test("missing, malformed and paused profiles have no prompt or manual setup form",async()=>{
   for(const profilePaused of [false,true]){

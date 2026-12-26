@@ -42,6 +42,8 @@ jobs:
           node scripts/test-guest.mjs "$RUNNER_TEMP/prior/dot-messaging"
           unzip -q "downloads/dot-messaging-0.9.13.zip" -d "$RUNNER_TEMP/previous"
           node scripts/test-guest.mjs "$RUNNER_TEMP/previous/dot-messaging"
+          unzip -q "downloads/dot-messaging-0.9.14.zip" -d "$RUNNER_TEMP/handoff"
+          node scripts/test-guest.mjs "$RUNNER_TEMP/handoff/dot-messaging"
           unzip -q "downloads/dot-messaging-$published.zip" -d "$RUNNER_TEMP/published"
           node scripts/test-guest.mjs "$RUNNER_TEMP/published/dot-messaging"
           unzip -q "downloads/dot-messaging-guide-$published.zip" -d "$RUNNER_TEMP/guide"

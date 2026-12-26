@@ -196,7 +196,9 @@ async function exercise(t,archive,checksum,protocol,scenario=null) {
       // No additional self lookup, syncing, link creation or write is needed on upgrade.
       return async()=>{
         assert.deepEqual(await tool("profile_status"),status);
-        assert.equal(digest(await readIdentity()),digest(identity));
+        const {address,...previousFields}=await readIdentity();
+        assert.deepEqual(address,{enabled:false,revision:"none"});
+        assert.equal(digest(previousFields),digest(identity));
         assert.equal(digest(await tool("invite_link",{revision:invite.revision})),digest(invite));
         assert.equal(await card(),imageDigest);
         assert.equal((await request("/api",{op:"invite_link",revision:invite.revision},"outsider")).status,403);
@@ -475,3 +477,6 @@ test("0.9.7 ZIP preserves the primary profile, invitations, grants, subscription
 
 test("0.9.13 ZIP preserves existing profile, invitation, signed receipts, grants, subscriptions and history across the handoff update",
   t=>exercise(t,"downloads/dot-messaging-0.9.13.zip","95033b399d59460c82b2848f5f95579b11734be2fec0b9e3f01c9324fe70eb9a",true,"primary"));
+
+test("0.9.14 ZIP preserves subscription, invitation, profile, grants and history before enabling address requests",
+  t=>exercise(t,"downloads/dot-messaging-0.9.14.zip","f84e30bd85e951e0cfd8c64394ba8e19934323ae2a81a3dde110eed613ddcd64",true,"primary"));

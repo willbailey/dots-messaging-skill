@@ -19,6 +19,7 @@ const demo=readFileSync(example,'utf8');
 const preview='https://dot.birch.example/admin';
 const sample=[...demo.matchAll(/"data":"(iVBOR[A-Za-z0-9+/=]+)"/g)].at(-1)[1];
 const origin='https://private.synthetic.chatgpt.site';
+const repo='https://github.com/willbailey/dots-messaging-skill';
 const site=application({directOnly:true,send:()=>assert.fail('external send')});
 const env={DB:database(),ROOM_ORIGIN:origin,ROOM_SETUP:'private-enroll',ROOM_SEAL:randomBytes(32).toString('base64')};
 const owner='synthetic';
@@ -48,7 +49,8 @@ async function recipient(engine,options){
     }}));
     await page.route('**/*',async route=>{
       const req=route.request(),target=new URL(req.url()),headers=new Headers(req.headers());
-      if(target.origin!==origin || target.hash || !target.pathname.startsWith('/invite') ||
+      const welcome=req.method()==='GET' && ['/', '/welcome.css'].includes(target.pathname);
+      if(target.origin!==origin || target.hash || (!welcome && !target.pathname.startsWith('/invite')) ||
         headers.has('referer') || headers.has('cookie') || headers.has('authorization')){
         unexpected.push('unexpected destination or header');
         return route.abort();
@@ -63,6 +65,11 @@ async function recipient(engine,options){
     });
     const full=new URL(url);
     const status=await tool('profile_status',{});
+    await page.goto(origin);
+    assert.match(await page.locator('main').innerText(),/Paste this Site address into your private Dot chat/);
+    assert.equal(await page.getByRole('link',{name:'Dot Messaging on GitHub'}).getAttribute('href'),repo);
+    assert.equal(await page.locator('script,form,button,.dot-card').count(),0);
+    assert.deepEqual([observed,unexpected],[[],[]]);
     await page.goto(url);
     await page.waitForFunction(()=>document.querySelector('#notice') && !document.querySelector('#notice').textContent.includes('Checking'));
     assert.deepEqual(unexpected,[]);
@@ -84,7 +91,7 @@ async function recipient(engine,options){
     assert.deepEqual(observed[1],{sameSite:true,status:200});
     assert.deepEqual(unexpected,[]);
     assert.deepEqual(await tool('profile_status',{}),status);
-    console.log(engine.name()+' anonymous invite, copy, reload and reopen passed.');
+    console.log(engine.name()+' public address page, anonymous invite, copy, reload and reopen passed.');
   }finally{await browser.close();}
 }
 if(process.env.CHECK_WEBKIT==='1')await recipient(webkit,{executablePath:webkit.executablePath()});
@@ -97,7 +104,9 @@ try{
   // Intercept clipboard writes in the synthetic admin and invitation tabs. Never touch the real clipboard.
   await context.addInitScript(()=>{
     window.testCopies=[];
+    window.testShares=[];
     Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>window.testCopies.push(text)}});
+    Object.defineProperty(navigator,'share',{value:async data=>window.testShares.push(data)});
   });
   const page=await context.newPage();
   page.setDefaultTimeout(4000);
@@ -122,6 +131,9 @@ try{
   }
   await page.goto(origin);
   await page.getByText('Owner sign in',{exact:true}).waitFor();
+  assert.match(await page.locator('main').innerText(),/Paste this Site address into your private Dot chat/);
+  assert.equal(await page.getByRole('link',{name:'Dot Messaging on GitHub'}).getAttribute('href'),repo);
+  assert.equal(await page.locator('link[rel=alternate]').getAttribute('href'),'/.well-known/dot-messaging.json');
   const mark=page.locator('main > svg.chat-mark');
   await mark.waitFor();
   assert.equal(await mark.getAttribute('aria-hidden'),'true');
@@ -159,7 +171,7 @@ try{
     const anchor=await profileMore.boundingBox(), box=await menu.boundingBox();
     assert.ok(box.x>=0 && box.x+box.width<=width && box.y+box.height<=844);
     assert.ok(box.y>=anchor.y+anchor.height && Math.abs(box.x+box.width-anchor.x-anchor.width)<1);
-    assert.deepEqual(await items.allTextContents(),['Copy link only','Reset link','Revoke link','Clear profile']);
+    assert.deepEqual(await items.allTextContents(),['Address requests · Off','Copy link only','Reset link','Revoke link','Clear profile']);
     assert.ok(await items.evaluateAll(rows=>rows.every(row=>getComputedStyle(row).textAlign==='left' && getComputedStyle(row).outlineStyle==='none')));
     if(width===390)await shot('menu');
     await page.keyboard.press('ArrowDown');
@@ -177,9 +189,41 @@ try{
   assert.equal(await menu.isVisible(),false);
   assert.equal(await page.locator('.dot-url').count(),0);
   assert.ok(!operations.includes('invite_link'));
+  const beforeAddress=await tool('profile_status',{});
+  await profileMore.click();
+  await menu.getByRole('menuitem',{name:'Address requests · Off'}).click();
+  await page.getByText(/Anyone with your Site address/).waitFor();
+  await shot('allow-address');
+  await button('Cancel').click();
+  assert.ok(!operations.includes('set_address'));
+  await menu.getByRole('menuitem',{name:'Address requests · Off'}).click();
+  await button('Turn on').click();
+  await button('Copy invitation').waitFor();
+  assert.equal((await tool('address_status',{})).enabled,true);
+  await shot('owner-address');
+  await button('Copy invitation').click();
+  await button('Share').click();
+  const address='Connect my Dot to '+origin;
+  assert.deepEqual(await page.evaluate(()=>window.testCopies),[address]);
+  assert.deepEqual(await page.evaluate(()=>window.testShares),[{text:address}]);
+  assert.ok(!operations.includes('invite_link'));
+  await profileMore.click();
+  await menu.getByRole('menuitem',{name:'Copy private link'}).click();
+  await page.waitForFunction(value=>window.testCopies.at(-1)===value,url);
+  assert.equal(operations.filter(x=>x==='invite_link').length,1);
+  await button('Copy invitation').click();
+  assert.deepEqual(await page.evaluate(()=>window.testCopies),[address,url,address]);
+  await profileMore.click();
+  await menu.getByRole('menuitem',{name:'Address requests · On'}).click();
+  await page.getByText(/cancels pending requests made through your Site address/).waitFor();
+  await button('Turn off').click();
+  await button('Copy invitation').waitFor();
+  assert.equal((await tool('address_status',{})).enabled,false);
+  assert.equal(operations.filter(x=>x==='set_address').length,2);
+  assert.deepEqual(await tool('profile_status',{}),beforeAddress);
   await button('Copy invitation').click();
   await page.waitForFunction(()=>document.querySelector('.dot-card output').textContent!=='');
-  assert.equal(operations.filter(x=>x==='invite_link').length,1);
+  assert.equal(operations.filter(x=>x==='invite_link').length,2);
   const shared=await page.evaluate(()=>window.testCopies.at(-1));
   assert.match(shared,/install or update Dot Messaging/i);
   assert.equal(shared.split('\n').at(-1),url);
@@ -235,7 +279,6 @@ try{
   await shot('invitation');
   await page.setViewportSize({width:1240,height:860});
   await shot('invitation-desktop');
-  const repo='https://github.com/willbailey/dots-messaging-skill';
   assert.equal(await page.locator('link[rel=alternate]').getAttribute('href'),'/.well-known/dot-messaging.json');
   await button('Copy link for my Dot').click();
   assert.deepEqual(await page.evaluate(()=>window.testCopies),[
@@ -267,6 +310,10 @@ try{
       const response=await site.fetch(new Request(target.href),env);
       await route.fulfill({status:response.status,headers:Object.fromEntries(response.headers),body:Buffer.from(await response.arrayBuffer())});
     });
+    await bare.goto(origin);
+    assert.match(await bare.locator('main').innerText(),/private Dot chat/);
+    assert.equal(await bare.getByRole('link',{name:'Dot Messaging on GitHub'}).getAttribute('href'),repo);
+    assert.equal(await bare.locator('script,form,button,.dot-card').count(),0);
     await bare.goto(url);
     const install=bare.getByRole('link',{name:'Dot Messaging on GitHub'});
     assert.ok(await install.isVisible());

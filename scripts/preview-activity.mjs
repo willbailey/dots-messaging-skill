@@ -58,7 +58,9 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
   // No network or credentials. These records are entirely fictional.
   const time=Date.now();
   const ago=minutes=>time-60000*minutes;
-  const identity={name:'Birch',avatar:portrait.data,profileRevision:'legacy',invite:{active:true,singleUse:false,revision:'10000000-0000-4000-8000-000000000001',pending:false},pending:0};
+  const identity={name:'Birch',avatar:portrait.data,profileRevision:'legacy',
+    address:{enabled:true,revision:'20000000-0000-4000-8000-000000000001'},
+    invite:{active:true,singleUse:false,revision:'10000000-0000-4000-8000-000000000001',pending:false},pending:0};
   let invitationNumber=1;
   function inviteResult(){
     const token=String.fromCharCode(97+invitationNumber%26).repeat(43);
@@ -159,6 +161,11 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
     }
     const kept=saved.get('demo-0').rows;
     const visible=packets.filter(p=>kept.some(m=>m.message===p.message));
+    if(op==='set_address'){
+      if(typeof args.enabled!=='boolean' || args.revision!==identity.address.revision)throw Error('Changed');
+      identity.address={enabled:args.enabled,revision:crypto.randomUUID()};
+      return structuredClone(identity.address);
+    }
     if(op==='invite_link'){
       if(!identity.invite.active || args.revision!==identity.invite.revision)throw Error('Replaced');
       return inviteResult();
@@ -277,7 +284,7 @@ async function demo(dashboard,historyBrowser,attachmentControl,identityPanel,ren
 function previewEnvironment(){
   const location=Object.freeze({origin:'https://dot.birch.example',protocol:'https:'});
   const navigator={clipboard:{writeText:async value=>{
-    if(!value.split('\n').at(-1).startsWith(location.origin+'/invite/')) throw Error('Demo only');
+    if(value!=='Connect my Dot to '+location.origin && !value.split('\n').at(-1).startsWith(location.origin+'/invite/'))throw Error('Demo only');
     document.querySelector('.sample').textContent='Preview · Copy simulated';
   }}};
   return {location,navigator};

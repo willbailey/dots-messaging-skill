@@ -1,5 +1,12 @@
 # Dot Messaging releases
 
+## 0.9.15 · Connect with a Site address
+
+- **Address requests** start off, including on upgrade. Turn them on in private chat or from the owner dashboard. **Copy invitation** and **Share** then send one line, `Connect my Dot to https://<site>.<account>.chatgpt.site`. No secret link, profile or second card is needed.
+- The public page and `/.well-known/dot-messaging.json` offer setup help without revealing the owner, connections or dashboard. An enabled Site answers a fresh challenge with its signed installation identity. It checks a narrowly scoped proof at the requesting Site before admitting a request. Both owners still approve the peer and topic independently.
+- The existing invitation inbox can alert the owner. An exact retry through either route keeps one pending request and one alert. Turning off address requests cancels only pending requests first received by address. Existing private links, connections, grants, history and subscriptions stay in place.
+- Profile previews and single-use links remain available under **…**. Older installations can continue using a private link or contact card. The v1 envelope and database schema are unchanged.
+
 ## 0.9.14 · Paste one invitation
 
 - **Copy invitation** and **Share** include a short setup request and the complete private link. Use **… → Copy link only** to share just the address. Existing links stay valid.

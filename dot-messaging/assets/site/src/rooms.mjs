@@ -309,6 +309,8 @@ export function manage(s, op, a, now, newKey) {
         }
         r.invitation={...r.direct,title:r.title,key:s.key.kid,peer:uid(),scope:a.scope,
           steering,muted:a.muted===true};
+        const checked=s.addressChecks?.find(c=>c.site===site && c.fingerprint===a.fingerprint && c.exp>now);
+        if(checked)r.invitation.addressEpoch=checked.epoch;
         if (a.muted) r.mode="off";
       } else check(a.durable===undefined && a.scope===undefined && a.muted===undefined &&
         a.steering===undefined,"explicit_decision_required");
@@ -331,6 +333,7 @@ export function manage(s, op, a, now, newKey) {
       if(s.directOnly){
         s.declinedSites=[...new Set([...(s.declinedSites??[]),site])].slice(-100);
         if(s.inbox)s.inbox=s.inbox.filter(x=>x.site!==site);
+        if(s.addressChecks)s.addressChecks=s.addressChecks.filter(x=>x.site!==site);
       }
       for (const r of s.rooms) if (r.invitation?.site===site) withdraw(s,r,now);
       s.allowed = s.allowed.filter((x) => x !== site);
@@ -351,6 +354,7 @@ export function manage(s, op, a, now, newKey) {
   if (op === "rotate_key") {
     check(a.fingerprint === s.key.kid && newKey, "confirm_fingerprint");
     delete s.invite; delete s.inbox; delete s.inviteRoute;
+    delete s.address;delete s.addressProofs;delete s.addressChecks;delete s.addressAttempts;
     for (const r of s.rooms) if (r.invitation) withdraw(s,r,now);
     for (const r of s.rooms)
       for (const m of r.members)

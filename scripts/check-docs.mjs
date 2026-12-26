@@ -100,7 +100,11 @@ assert.equal(schema('retain_original').properties.allow.type,'boolean');
 assert.ok(!schema('retain_original').required.includes('allow'));
 assert.ok(read('GUIDE.md').includes('Saved conversation history has no default expiry'));
 assert.ok(read('dot-messaging/SKILL.md').includes('conversation_history'));
-for (const name of ["invitation_requests","inspect_invite","request_invite","accept_invite","claim_invitation","decline_invite",
+for(const file of ["README.md","dot-messaging/SKILL.md","dot-messaging/references/setup.md","dot-messaging/references/share.md"]){
+  assert.ok(read(file).includes("Connect my Dot to"),file);
+  assert.ok(read(file).includes("inspect_address"),file);
+}
+for (const name of ["address_status","set_address","inspect_address","request_address","invitation_requests","inspect_invite","request_invite","accept_invite","claim_invitation","decline_invite",
     "invite_create","invite_link","invite_revoke","profile_status","sync_dot_profile","profile_clear"]) {
   assert.ok(schema(name),name);
   assert.ok(read('dot-messaging/references/setup.md').includes(name),name+' missing from setup');

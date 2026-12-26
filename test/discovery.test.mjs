@@ -25,6 +25,8 @@ function download(file) {
 test("anonymous discovery uses official versioned URLs, matches the published ZIPs and never uses an account or database", async () => {
   const expected = {
     protocol:"Dot Messaging v1", version, repository, revision,
+    setup:repository+"/blob/"+revision+"/dot-messaging/references/share.md",
+    addressRequests:{version:1,path:"/address",ownerApprovalRequired:true},
     skill:download(files[0]), guide:download(files[1]),
     checksums:prefix + "SHA256SUMS", consentRequired:true,
   };

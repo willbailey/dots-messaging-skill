@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {randomBytes, randomUUID} from "node:crypto";
 import {database} from "../dot-messaging/assets/site/scripts/local-db.mjs";
 import {application} from "../dot-messaging/assets/site/src/worker.mjs";
+import {discovery} from "../dot-messaging/assets/site/src/discovery.mjs";
 
 // Simulate the trusted Sites edge: no subject for anonymous visitors and
 // a distinct, Site-scoped subject for each signed-in visitor.
@@ -85,6 +86,36 @@ test("public home is identical for the owner, visitors and signed-out readers, w
   }
   await api(owner, "session", {}, 403, "https://other.synthetic.chatgpt.site");
   await api(outsider, "enroll", {}, 403);
+});
+
+test("public address guidance is static, credential-free and pinned to the official installer",async t=>{
+  const {api,worker,env}=await fixture(t);
+  const publicHome=async who=>(await get(worker,env,"/",who)).text();
+  const html=await publicHome(null);
+  assert.match(html,/Paste this Site address into your private Dot chat and ask to connect/);
+  assert.match(html,/official GitHub guide/);
+  assert.ok(html.includes('href="/.well-known/dot-messaging.json"'));
+  for(const url of [discovery.repository,discovery.skill.url,discovery.guide.url,discovery.checksums])
+    assert.ok(html.includes('href="'+url+'"'));
+  assert.ok(!html.includes(home));
+  assert.doesNotMatch(html,/<script\b|<form\b|<img\b|\/invite\b|set_address|profile_status|fingerprint|avatar/i);
+  const {identity}=await api(owner,"activity");
+  assert.deepEqual(identity.address,{enabled:false,revision:"none"});
+  const change={enabled:true,revision:identity.address.revision};
+  await api(null,"set_address",change,401);
+  await api(outsider,"set_address",change,403);
+  await api(owner,"set_address",change,403,"https://other.synthetic.chatgpt.site");
+  const result=await api(owner,"set_address",change);
+  assert.equal(result.enabled,true);
+  assert.notEqual(result.revision,change.revision);
+  assert.deepEqual((await api(owner,"activity")).identity.address,result);
+  for(const who of [null,outsider,owner]){
+    assert.equal(await publicHome(who),html);
+    assert.equal(await (await get(worker,env,"/?q=never-reflect-this",who)).text(),html);
+  }
+  const stopped=await api(owner,"set_address",{enabled:false,revision:result.revision});
+  assert.equal(stopped.enabled,false);
+  assert.equal(await publicHome(null),html);
 });
 
 test("public invitation assets never load the admin client, even for the signed-in owner", async t => {
